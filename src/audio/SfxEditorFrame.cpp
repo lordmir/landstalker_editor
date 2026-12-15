@@ -14,7 +14,7 @@
 #include <wx/textctrl.h>
 
 #include <audio/SoundEventMidi.h>
-#include <audio/SoundEventYaml.h>
+#include <landstalker/audio/SoundEventYaml.h>
 #include <audio/YamlIo.h>
 #include <misc/SpinCtrlSize.h>
 
@@ -480,9 +480,11 @@ void SfxEditorFrame::OnExportYaml()
 	{
 		return;
 	}
-	const auto& entry = m_gd->GetMusicData()->GetSfxPool()[m_index];
-	ExportYamlWithDialog(this, "Export SFX as YAML", entry.name + ".yaml",
-		[&](YAML::Emitter& out) { EmitSfxEntryYaml(out, entry); });
+	const auto md = m_gd->GetMusicData();
+	const auto& entry = md->GetSfxPool()[m_index];
+	// A fixed name, the same whatever the effect is called, matching the disassembly's sfx{NN}_*.asm
+	ExportYamlWithDialog(this, "Export SFX as YAML", md->GetSfxFileName(m_index) + ".yaml",
+		[&](YAML::Emitter& out) { Landstalker::EmitSfxEntryYaml(out, entry); });
 }
 
 void SfxEditorFrame::OnImportYaml()
@@ -493,7 +495,7 @@ void SfxEditorFrame::OnImportYaml()
 	}
 	ImportYamlWithDialog(this, "Import SFX from YAML", [&](const YAML::Node& root)
 	{
-		auto imported = SfxPoolEntryFromYaml(root);
+		auto imported = Landstalker::SfxPoolEntryFromYaml(root);
 		auto md = m_gd->GetMusicData();
 		auto pool = md->GetSfxPool();
 		if (m_index >= pool.size())

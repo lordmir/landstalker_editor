@@ -19,8 +19,4 @@ bool ExportYamlWithDialog(wxWindow* parent, const wxString& title, const wxStrin
 bool ImportYamlWithDialog(wxWindow* parent, const wxString& title,
     const std::function<void(const YAML::Node&)>& apply);
 
-// Reads a scalar int field, rethrowing yaml-cpp's error (or an out-of-range value) as a
-// std::runtime_error prefixed with `context` - the shared field reader for the audio YAML codecs.
-int ReadYamlInt(const YAML::Node& node, const std::string& context, int min, int max);
-
 #endif // _AUDIO_YAML_IO_H_

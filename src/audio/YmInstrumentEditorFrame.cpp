@@ -15,7 +15,7 @@
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 
-#include <audio/YmInstrumentYaml.h>
+#include <landstalker/audio/YmInstrumentYaml.h>
 #include <audio/YamlIo.h>
 #include <landstalker/misc/Labels.h>
 #include <misc/SpinCtrlSize.h>
@@ -351,7 +351,7 @@ void YmInstrumentEditorFrame::OnExportYaml()
 		return;
 	}
 	ExportYamlWithDialog(this, "Export Instruments as YAML", "instruments.yaml",
-		[&](YAML::Emitter& out) { EmitYmInstrumentsYaml(out, m_gd->GetMusicData()->GetYmInstruments()); });
+		[&](YAML::Emitter& out) { Landstalker::EmitYmInstrumentsYaml(out, m_gd->GetMusicData()->GetYmInstruments()); });
 }
 
 void YmInstrumentEditorFrame::OnImportYaml()
@@ -364,7 +364,7 @@ void YmInstrumentEditorFrame::OnImportYaml()
 	{
 		auto md = m_gd->GetMusicData();
 		auto instruments = md->GetYmInstruments();
-		ApplyYmInstrumentsFromYaml(root, instruments);
+		Landstalker::ApplyYmInstrumentsFromYaml(root, instruments);
 		md->SetYmInstruments(instruments);
 	});
 	if (ok)

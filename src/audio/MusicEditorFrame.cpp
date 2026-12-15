@@ -14,7 +14,7 @@
 #include <wx/textctrl.h>
 
 #include <audio/SoundEventMidi.h>
-#include <audio/SoundEventYaml.h>
+#include <landstalker/audio/SoundEventYaml.h>
 #include <audio/YamlIo.h>
 #include <misc/SpinCtrlSize.h>
 
@@ -473,9 +473,11 @@ void MusicEditorFrame::OnExportYaml()
 	{
 		return;
 	}
-	const auto& entry = m_gd->GetMusicData()->GetMusicTrackPool()[m_index];
-	ExportYamlWithDialog(this, "Export Track as YAML", entry.name + ".yaml",
-		[&](YAML::Emitter& out) { EmitMusicTrackYaml(out, entry); });
+	const auto md = m_gd->GetMusicData();
+	const auto& entry = md->GetMusicTrackPool()[m_index];
+	// A fixed name, the same whatever the track is called, matching the disassembly's music{XX}.asm
+	ExportYamlWithDialog(this, "Export Track as YAML", md->GetMusicTrackFileName(m_index) + ".yaml",
+		[&](YAML::Emitter& out) { Landstalker::EmitMusicTrackYaml(out, entry); });
 }
 
 void MusicEditorFrame::OnImportYaml()
@@ -486,7 +488,7 @@ void MusicEditorFrame::OnImportYaml()
 	}
 	ImportYamlWithDialog(this, "Import Track from YAML", [&](const YAML::Node& root)
 	{
-		auto imported = MusicTrackEntryFromYaml(root);
+		auto imported = Landstalker::MusicTrackEntryFromYaml(root);
 		auto md = m_gd->GetMusicData();
 		auto pool = md->GetMusicTrackPool();
 		if (m_index >= pool.size())

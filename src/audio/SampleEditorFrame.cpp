@@ -3,7 +3,7 @@
 #include <fstream>
 #include <sstream>
 
-#include <audio/AudioTablesYaml.h>
+#include <landstalker/audio/AudioTablesYaml.h>
 #include <audio/YamlIo.h>
 
 #include <algorithm>
@@ -329,7 +329,7 @@ void SampleEditorFrame::OnExportYaml()
 	}
 	CommitPendingEdits();
 	ExportYamlWithDialog(this, "Export Sample Table as YAML", "samples.yaml",
-		[&](YAML::Emitter& out) { EmitPcmSampleTableYaml(out, m_gd->GetAudioData()->GetPcmSampleTable()); });
+		[&](YAML::Emitter& out) { Landstalker::EmitPcmSampleTableYaml(out, m_gd->GetAudioData()->GetPcmSampleTable()); });
 }
 
 void SampleEditorFrame::OnImportYaml()
@@ -340,7 +340,7 @@ void SampleEditorFrame::OnImportYaml()
 	}
 	if (ImportYamlWithDialog(this, "Import Sample Table from YAML", [&](const YAML::Node& root)
 		{
-			const auto table = PcmSampleTableFromYaml(root);
+			const auto table = Landstalker::PcmSampleTableFromYaml(root);
 			auto ad = m_gd->GetAudioData();
 			if (table.size() > ad->GetMaxPcmSampleCount())
 			{

@@ -12,7 +12,7 @@
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 
-#include <audio/AudioTablesYaml.h>
+#include <landstalker/audio/AudioTablesYaml.h>
 #include <audio/YamlIo.h>
 
 enum MENU_IDS
@@ -179,7 +179,7 @@ void AudioBankMappingFrame::OnExportYaml()
 		return;
 	}
 	ExportYamlWithDialog(this, "Export Bank Mapping as YAML", "bank_mapping.yaml",
-		[&](YAML::Emitter& out) { EmitBankMappingYaml(out, *m_gd->GetMusicData()); });
+		[&](YAML::Emitter& out) { Landstalker::EmitBankMappingYaml(out, *m_gd->GetMusicData()); });
 }
 
 void AudioBankMappingFrame::OnImportYaml()
@@ -193,7 +193,7 @@ void AudioBankMappingFrame::OnImportYaml()
 			auto md = m_gd->GetMusicData();
 			auto music_map = md->GetMusicSlotMap();
 			auto sfx_map = md->GetSfxSlotMap();
-			ApplyBankMappingFromYaml(root, *md, music_map, sfx_map);
+			Landstalker::ApplyBankMappingFromYaml(root, *md, music_map, sfx_map);
 			md->SetMusicSlotMap(music_map);
 			md->SetSfxSlotMap(sfx_map);
 		}))

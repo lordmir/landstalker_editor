@@ -127,7 +127,7 @@ function(InstallWxwidgets)
     FetchContent_Declare(
         wx
         GIT_REPOSITORY https://github.com/wxWidgets/wxWidgets.git
-        GIT_TAG "v3.3.3.1" # "wxWidgets-3.3.3"
+        GIT_TAG "v3.4.0" # "wxWidgets-3.3.3"
         GIT_SHALLOW TRUE
         EXCLUDE_FROM_ALL
     )
@@ -144,8 +144,23 @@ function(InstallWxwidgets)
     set(wxUSE_RIBBON OFF CACHE BOOL "" FORCE)
     set(wxUSE_MEDIACTRL OFF CACHE BOOL "" FORCE)
     set(wxUSE_DEBUGREPORT OFF CACHE BOOL "" FORCE)
+    set(wxUSE_WAYLAND OFF CACHE BOOL "" FORCE)
     message("Configuring wxWidgets...")
     FetchContent_MakeAvailable(wx)
+
+    # With the EGL backend disabled, GLX is wxGLCanvas's only backend under GTK3, and wx only
+    # enables it if its GDK_WINDOWING_X11 check passes. If that check fails, wx 3.4 still builds,
+    # but with no GL backend: wxGLBackend::Init() falls off its end and the editor crashes
+    # creating the room viewer's GL canvas when a ROM is opened. A failed check is cached, so
+    # it also survives later reconfigures - stop here instead.
+    if(UNIX AND NOT APPLE AND wxBUILD_TOOLKIT STREQUAL "gtk3" AND NOT wxHAVE_GDK_X11)
+        message(FATAL_ERROR
+            "wxWidgets did not detect GDK X11 support, so wxGLCanvas would have no OpenGL "
+            "backend (GLX) and the editor would crash when opening a ROM.\n"
+            "Make sure the GTK 3 development files are installed (gdk/gdk.h must be found), then "
+            "clear the cached check and reconfigure:\n"
+            "    cmake -U 'wxHAVE_GDK_*' ${CMAKE_BINARY_DIR}")
+    endif()
 endfunction()
 
 function(InstallGlew)
