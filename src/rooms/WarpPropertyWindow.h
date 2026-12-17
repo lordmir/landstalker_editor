@@ -29,11 +29,20 @@ private:
 
     void OnClickOK(wxCommandEvent& e);
     void OnClickCancel(wxCommandEvent& e);
+    void OnDestinationChanged(wxCommandEvent& e);
+    void OnRoom1Toggled(wxCommandEvent& e);
+
+    // The room the destination control names (0xFFFF for <UNKNOWN>).
+    uint16_t GetSelectedDestinationRoom() const;
+    // A warp within this room is always forward, so the room 1 checkbox is then checked and
+    // disabled; otherwise it shows the user's choice.
+    void UpdateRoom1Control();
 
     Landstalker::WarpList::Warp* m_warp;
     int m_id;
     bool m_unknown_selectable;
     uint16_t m_room_src;
+    bool m_room1_choice;
 
     wxStaticText* m_ctrl_dialog_header;
     LookupChoiceControl* m_ctrl_src_room;
@@ -44,6 +53,7 @@ private:
     wxSpinCtrl* m_ctrl_dst_y;
     wxChoice* m_ctrl_type;
     wxChoice* m_ctrl_size;
+    wxCheckBox* m_ctrl_room1;
     wxStdDialogButtonSizer* m_sizer_btn;
     wxButton* m_btn_ok;
     wxButton* m_btn_cancel;

@@ -1672,6 +1672,7 @@ bool TilesetEditor::UpdateRowCount()
 	{
 		m_columns = columns;
 		m_rows = rows;
+		m_redraw_all = true;
 		SetRowCount(m_rows);
 		return true;
 	}

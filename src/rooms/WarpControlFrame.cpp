@@ -71,18 +71,20 @@ void WarpControlFrame::MoveDown()
 
 std::wstring WarpControlFrame::MakeLabel(int index) const
 {
+    // The arrow points from the warp's room 1 to its room 2 (the order of the ROM's warp
+    // table): "->" when this room is room 1, "<-" when it is room 2. This room comes first.
     uint16_t room = m_rvf->GetRoomNum();
     const auto& warp = m_warps.at(index);
     if (warp.IsValid())
     {
         if (room == warp.room1)
         {
-            return Landstalker::StrWPrintf(L"%02d: %03d (%02d,%02d) <-> %03d (%02d, %02d)", index + 1, warp.room1,
+            return Landstalker::StrWPrintf(L"%02d: %03d (%02d,%02d) -> %03d (%02d, %02d)", index + 1, warp.room1,
                 warp.x1, warp.y1, warp.room2, warp.x2, warp.y2);
         }
         else
         {
-            return Landstalker::StrWPrintf(L"%02d: %03d (%02d,%02d) <-> %03d (%02d, %02d)", index + 1, warp.room2,
+            return Landstalker::StrWPrintf(L"%02d: %03d (%02d,%02d) <- %03d (%02d, %02d)", index + 1, warp.room2,
                 warp.x2, warp.y2, warp.room1, warp.x1, warp.y1);
         }
     }
@@ -90,24 +92,25 @@ std::wstring WarpControlFrame::MakeLabel(int index) const
     {
         if (room == warp.room1)
         {
-            return Landstalker::StrWPrintf(L"%02d: %03d (%02d,%02d) <-> PENDING", index + 1, warp.room1,
+            return Landstalker::StrWPrintf(L"%02d: %03d (%02d,%02d) -> PENDING", index + 1, warp.room1,
                 warp.x1, warp.y1);
         }
         else if (room == warp.room2)
         {
-            return Landstalker::StrWPrintf(L"%02d: %03d (%02d,%02d) <-> PENDING", index + 1, warp.room2,
+            return Landstalker::StrWPrintf(L"%02d: %03d (%02d,%02d) <- PENDING", index + 1, warp.room2,
                 warp.x2, warp.y2);
         }
         else
         {
             if (warp.room1 == 0xFFFF)
             {
-                return Landstalker::StrWPrintf(L"%02d: PENDING <-> %03d (%02d,%02d)", index + 1, warp.room2,
+                // The pending end is room 1.
+                return Landstalker::StrWPrintf(L"%02d: PENDING -> %03d (%02d,%02d)", index + 1, warp.room2,
                     warp.x2, warp.y2);
             }
             else
             {
-                return Landstalker::StrWPrintf(L"%02d: PENDING <-> %03d (%02d,%02d)", index + 1, warp.room1,
+                return Landstalker::StrWPrintf(L"%02d: PENDING <- %03d (%02d,%02d)", index + 1, warp.room1,
                     warp.x1, warp.y1);
             }
         }

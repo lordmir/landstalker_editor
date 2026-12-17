@@ -30,13 +30,14 @@ enum ID
     ID_DST_X,
     ID_DST_Y,
     ID_TYPE,
-    ID_SIZE
+    ID_SIZE,
+    ID_ROOM1
 };
 
 #if defined(__WXMSW__)
-#define DLG_SIZE wxSize(500, 250)
+#define DLG_SIZE wxSize(500, 280)
 #else
-#define DLG_SIZE wxSize(500, 350)
+#define DLG_SIZE wxSize(500, 385)
 #endif
 
 WarpPropertyWindow::WarpPropertyWindow(wxWindow* parent, uint16_t src_room, int id, Landstalker::WarpList::Warp* warp, Landstalker::GameData& gd)
@@ -122,6 +123,20 @@ WarpPropertyWindow::WarpPropertyWindow(wxWindow* parent, uint16_t src_room, int 
     m_ctrl_size = new wxChoice(this, ID_SIZE, wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), size_names, 0);
     m_ctrl_size->SetSelection(warp->y_size > 1 ? warp->y_size + 1 : warp->x_size - 1);
     szr2c->Add(m_ctrl_size, 1, wxALL | wxEXPAND, 5);
+
+    // Which of the two rooms is room 1 in the ROM's warp table. The source and destination
+    // fields stay "this room" and "the other room" either way; this only decides their order.
+    m_ctrl_room1 = new wxCheckBox(this, ID_ROOM1, "This room is first (room 1)");
+    m_room1_choice = warp->room1 == src_room;
+    m_ctrl_room1->SetToolTip("Checked: this room is room 1 of the warp in the ROM's warp table, and "
+        "the destination room is room 2. Unchecked: the destination room is room 1.\n"
+        "For a normal warp this is only the table order. For stairs it decides which way the "
+        "arrival cell moves. The player never arrives on the other room's stairs cell but one "
+        "cell past it: -1 along the stairs (Y for Stairs SE, X for Stairs SW) when going from "
+        "room 1, +1 when going from room 2.\n"
+        "A warp within this room always has this room first.");
+    szr1->Add(m_ctrl_room1, 0, wxALL, 5);
+    UpdateRoom1Control();
     
     wxWrapSizer* szr3 = new wxWrapSizer(wxHORIZONTAL);
     szr1->Add(szr3, 0, wxEXPAND, 0);
@@ -175,12 +190,56 @@ WarpPropertyWindow::WarpPropertyWindow(wxWindow* parent, uint16_t src_room, int 
 
     m_btn_ok->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(WarpPropertyWindow::OnClickOK), NULL, this);
     m_btn_cancel->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(WarpPropertyWindow::OnClickCancel), NULL, this);
+    m_ctrl_dst_room->Bind(wxEVT_CHOICE, &WarpPropertyWindow::OnDestinationChanged, this);
+    m_ctrl_room1->Bind(wxEVT_CHECKBOX, &WarpPropertyWindow::OnRoom1Toggled, this);
 }
 
 WarpPropertyWindow::~WarpPropertyWindow()
 {
     m_btn_ok->Disconnect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(WarpPropertyWindow::OnClickOK), NULL, this);
     m_btn_cancel->Disconnect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(WarpPropertyWindow::OnClickCancel), NULL, this);
+    m_ctrl_dst_room->Unbind(wxEVT_CHOICE, &WarpPropertyWindow::OnDestinationChanged, this);
+    m_ctrl_room1->Unbind(wxEVT_CHECKBOX, &WarpPropertyWindow::OnRoom1Toggled, this);
+}
+
+uint16_t WarpPropertyWindow::GetSelectedDestinationRoom() const
+{
+    const uint16_t current_dst_room = (m_warp->room1 == m_room_src) ? m_warp->room2 : m_warp->room1;
+    const int fallback_dst_selection = m_unknown_selectable ?
+        (current_dst_room == 0xFFFF ? 0 : static_cast<int>(current_dst_room) + 1) :
+        static_cast<int>(current_dst_room);
+    const int dst_selection = ComboSelectionOrParsed(m_ctrl_dst_room, fallback_dst_selection);
+    if (m_unknown_selectable)
+    {
+        return dst_selection == 0 ? 0xFFFF : static_cast<uint16_t>(dst_selection - 1);
+    }
+    return static_cast<uint16_t>(dst_selection);
+}
+
+void WarpPropertyWindow::UpdateRoom1Control()
+{
+    if (GetSelectedDestinationRoom() == m_room_src)
+    {
+        m_ctrl_room1->SetValue(true);
+        m_ctrl_room1->Enable(false);
+    }
+    else
+    {
+        m_ctrl_room1->SetValue(m_room1_choice);
+        m_ctrl_room1->Enable(true);
+    }
+}
+
+void WarpPropertyWindow::OnDestinationChanged(wxCommandEvent& evt)
+{
+    UpdateRoom1Control();
+    evt.Skip();
+}
+
+void WarpPropertyWindow::OnRoom1Toggled(wxCommandEvent& evt)
+{
+    m_room1_choice = m_ctrl_room1->GetValue();
+    evt.Skip();
 }
 
 void WarpPropertyWindow::OnClickOK(wxCommandEvent& /*evt*/)
@@ -199,55 +258,30 @@ void WarpPropertyWindow::OnClickOK(wxCommandEvent& /*evt*/)
         m_warp->y_size = 1;
     }
 
-    const uint16_t current_dst_room = (m_warp->room1 == m_room_src) ? m_warp->room2 : m_warp->room1;
-    const int fallback_dst_selection = m_unknown_selectable ?
-        (current_dst_room == 0xFFFF ? 0 : static_cast<int>(current_dst_room) + 1) :
-        static_cast<int>(current_dst_room);
-    const int dst_selection = ComboSelectionOrParsed(m_ctrl_dst_room, fallback_dst_selection);
+    const uint16_t dst_room = GetSelectedDestinationRoom();
 
-    if (m_warp->room1 == m_room_src)
+    // Both ends are written in full, so toggling the checkbox swaps room1/room2 and their
+    // coordinates: this room and its cell go to whichever side the checkbox chose. A warp
+    // within this room is always forward: the game only reads room 1's cell, so swapping
+    // would turn it into the opposite one-way warp.
+    const bool this_room_first = dst_room == m_room_src || m_ctrl_room1->GetValue();
+    if (this_room_first)
     {
+        m_warp->room1 = m_room_src;
         m_warp->x1 = m_ctrl_src_x->GetValue();
         m_warp->y1 = m_ctrl_src_y->GetValue();
+        m_warp->room2 = dst_room;
         m_warp->x2 = m_ctrl_dst_x->GetValue();
         m_warp->y2 = m_ctrl_dst_y->GetValue();
-        if (m_unknown_selectable)
-        {
-            if (dst_selection == 0)
-            {
-                m_warp->room2 = 0xFFFF;
-            }
-            else
-            {
-                m_warp->room2 = dst_selection - 1;
-            }
-        }
-        else
-        {
-            m_warp->room2 = dst_selection;
-        }
     }
     else
     {
+        m_warp->room2 = m_room_src;
         m_warp->x2 = m_ctrl_src_x->GetValue();
         m_warp->y2 = m_ctrl_src_y->GetValue();
+        m_warp->room1 = dst_room;
         m_warp->x1 = m_ctrl_dst_x->GetValue();
         m_warp->y1 = m_ctrl_dst_y->GetValue();
-        if (m_unknown_selectable)
-        {
-            if (dst_selection == 0)
-            {
-                m_warp->room1 = 0xFFFF;
-            }
-            else
-            {
-                m_warp->room1 = dst_selection - 1;
-            }
-        }
-        else
-        {
-            m_warp->room1 = dst_selection;
-        }
     }
 
     EndModal(wxID_OK);
