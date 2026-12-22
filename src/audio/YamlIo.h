@@ -1,6 +1,7 @@
 #ifndef _AUDIO_YAML_IO_H_
 #define _AUDIO_YAML_IO_H_
 
+#include <audio/AudioPoolYaml.h>
 #include <functional>
 #include <string>
 
@@ -18,5 +19,8 @@ bool ExportYamlWithDialog(wxWindow* parent, const wxString& title, const wxStrin
     const std::function<void(YAML::Emitter&)>& emit);
 bool ImportYamlWithDialog(wxWindow* parent, const wxString& title,
     const std::function<void(const YAML::Node&)>& apply);
+
+void ExportPoolWithDialog(wxWindow* parent, const Landstalker::MusicData& data, AudioPoolYaml::Kind kind);
+bool ImportPoolWithDialog(wxWindow* parent, Landstalker::MusicData& data, AudioPoolYaml::Kind kind);
 
 #endif // _AUDIO_YAML_IO_H_

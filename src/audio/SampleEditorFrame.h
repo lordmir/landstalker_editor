@@ -134,7 +134,7 @@ private:
 	void ResetPlaybackState();
 
 	wxAuiManager m_mgr;
-	wxPanel* m_panel = nullptr;
+	wxScrolledWindow* m_panel = nullptr;
 	WaveformPanel* m_waveform[2] = { nullptr, nullptr };
 	wxStaticText* m_bank_size[2] = { nullptr, nullptr };
 	wxButton* m_import_btn[2] = { nullptr, nullptr };

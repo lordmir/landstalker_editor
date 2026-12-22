@@ -27,6 +27,37 @@ namespace
 	}
 }
 
+// Keep a snapshot for paint callbacks so scrolling never copies the channel
+// or reads a different track while the editor is switching selections.
+class SoundEventListColumn::EventList : public wxListView
+{
+public:
+	explicit EventList(wxWindow* parent)
+		: wxListView(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+			wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_VIRTUAL)
+	{
+	}
+
+	void SetEvents(SoundEventChannelKind kind, EventStream events)
+	{
+		SetItemCount(0);
+		m_kind = kind;
+		m_events = std::move(events);
+		SetItemCount(static_cast<long>(m_events.size()));
+		Refresh();
+	}
+
+private:
+	wxString OnGetItemText(long item, long column) const override
+	{
+		if (item < 0 || static_cast<std::size_t>(item) >= m_events.size()) return {};
+		return column == 0 ? wxString::Format("%ld", item) : DescribeSoundEvent(m_kind, m_events[item]);
+	}
+
+	SoundEventChannelKind m_kind{};
+	EventStream m_events;
+};
+
 SoundEventListColumn::SoundEventListColumn(wxWindow* parent, const wxString& label, SoundEventChannelKind kind,
 	GetEventsFn get_events, SetEventsFn set_events)
 	: m_kind(kind)
@@ -59,10 +90,10 @@ SoundEventListColumn::SoundEventListColumn(wxWindow* parent, const wxString& lab
 	// (computed the normal way, from its child's real min size) is what the static box sizer sees.
 	auto* list_wrap = new wxPanel(box);
 	auto* list_wrap_sizer = new wxBoxSizer(wxVERTICAL);
-	m_list = new wxListView(list_wrap, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL);
+	m_list = new EventList(list_wrap);
 	m_list->AppendColumn("#", wxLIST_FORMAT_RIGHT, 45);
 	m_list->AppendColumn("Event", wxLIST_FORMAT_LEFT, 100);
-	m_list->SetMinSize(wxSize(45 + 100 + 24, -1));
+	m_list->SetMinSize(wxSize(45 + 100 + 24, m_list->FromDIP(160)));
 	m_list->Bind(wxEVT_LIST_ITEM_ACTIVATED, &SoundEventListColumn::OnItemActivated, this);
 	m_list->Bind(wxEVT_CONTEXT_MENU, &SoundEventListColumn::OnContextMenu, this);
 	list_wrap_sizer->Add(m_list, 1, wxEXPAND);
@@ -92,15 +123,7 @@ void SoundEventListColumn::SetChannelKind(SoundEventChannelKind kind)
 
 void SoundEventListColumn::Refresh()
 {
-	const auto events = m_get();
-	m_list->Freeze();
-	m_list->DeleteAllItems();
-	for (std::size_t i = 0; i < events.size(); ++i)
-	{
-		const long row = m_list->InsertItem(static_cast<long>(i), wxString::Format("%zu", i));
-		m_list->SetItem(row, 1, DescribeSoundEvent(m_kind, events[i]));
-	}
-	m_list->Thaw();
+	m_list->SetEvents(m_kind, m_get());
 }
 
 bool SoundEventListColumn::HasListFocus() const

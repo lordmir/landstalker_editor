@@ -21,7 +21,6 @@
 
 #include <landstalker/audio/InstrumentParamsYaml.h>
 #include <audio/YamlIo.h>
-#include <misc/SpinCtrlSize.h>
 
 enum MENU_IDS
 {
@@ -138,7 +137,7 @@ wxSizer* InstrumentParamsFrame::BuildStepGroup(StepGroup& group, const wxString&
 	if (is_envelope)
 	{
 		fields->Add(new wxStaticText(parent, wxID_ANY, "Amplitude"), 0, wxALIGN_CENTER_VERTICAL);
-		group.amplitude = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(90),
+		group.amplitude = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, 127, 0);
 		group.amplitude->Bind(wxEVT_SPINCTRL, [this, &group](wxSpinEvent&) { CommitStepControls(group); });
 		fields->Add(group.amplitude, 0);
@@ -157,7 +156,7 @@ wxSizer* InstrumentParamsFrame::BuildStepGroup(StepGroup& group, const wxString&
 		group.kind->Bind(wxEVT_CHOICE, [this, &group](wxCommandEvent&) { CommitStepControls(group); });
 		fields->Add(group.kind, 0);
 		fields->Add(new wxStaticText(parent, wxID_ANY, "Delta"), 0, wxALIGN_CENTER_VERTICAL);
-		group.delta = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(90),
+		group.delta = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, -127, 127, 0);
 		group.delta->Bind(wxEVT_SPINCTRL, [this, &group](wxSpinEvent&) { CommitStepControls(group); });
 		fields->Add(group.delta, 0);
@@ -177,7 +176,7 @@ wxSizer* InstrumentParamsFrame::BuildByteTable(const wxString& title, std::vecto
 	for (std::size_t i = 0; i < count; ++i)
 	{
 		grid->Add(new wxStaticText(parent, wxID_ANY, wxString::Format("%zXh", i)), 0, wxALIGN_CENTER_VERTICAL);
-		ctrls[i] = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(90),
+		ctrls[i] = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, max, 0);
 		ctrls[i]->SetBase(16);
 		ctrls[i]->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { CommitTables(); });
@@ -205,7 +204,7 @@ wxSizer* InstrumentParamsFrame::BuildWordTable(const wxString& title, std::vecto
 		{
 			grid->Add(new wxStaticText(parent, wxID_ANY, wxString::Format("+%zu", i / 12)), 0, wxALIGN_CENTER_VERTICAL);
 		}
-		ctrls[i] = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(100),
+		ctrls[i] = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, 0xFFFF, 0);
 		ctrls[i]->SetBase(16);
 		ctrls[i]->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { CommitTables(); });

@@ -17,6 +17,9 @@ InstallDependencies()
 find_package(OpenGL REQUIRED)
 
 add_subdirectory(modules/liblandstalker EXCLUDE_FROM_ALL)
+InstallEditorAudio()
+set(CUBE_AUDIO_BUILD_SHARED OFF)
+add_subdirectory(modules/cube_audio_driver EXCLUDE_FROM_ALL)
 
 add_executable(${CMAKE_PROJECT_NAME} WIN32)
 
@@ -64,6 +67,8 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE
     yaml-cpp::yaml-cpp
     pugixml::static
     landstalker
+    cube_audio_driver
+    SDL3::SDL3
 )
 
 # On the GTK port some controls need to reach beneath wx to the native GtkTreeView (see

@@ -226,3 +226,26 @@ function(InstallDependencies)
         include(${wxWidgets_USE_FILE})
     endif()
 endfunction()
+
+# Only the audio backend is needed for live Cube previews.
+function(InstallEditorAudio)
+    if(NOT INSTALL_DEPS)
+        find_package(SDL3 3.2 CONFIG REQUIRED)
+        return()
+    endif()
+    FetchContent_Declare(sdl3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+        GIT_TAG b31c4b70b3031dc4eb873612d65595a31b439a30
+        EXCLUDE_FROM_ALL
+    )
+    set(SDL_SHARED OFF)
+    set(SDL_STATIC ON)
+    set(SDL_TEST_LIBRARY OFF)
+    set(SDL_UNIX_CONSOLE_BUILD ON)
+    set(SDL_VIDEO OFF)
+    set(SDL_RENDER OFF)
+    set(SDL_GPU OFF)
+    set(SDL_CAMERA OFF)
+    set(SDL_DIALOG OFF)
+    FetchContent_MakeAvailable(sdl3)
+endfunction()

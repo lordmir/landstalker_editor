@@ -1,3 +1,4 @@
+#include <audio/AudioTransport.h>
 #include <audio/SfxEditorFrame.h>
 
 #include <algorithm>
@@ -16,7 +17,6 @@
 #include <audio/SoundEventMidi.h>
 #include <landstalker/audio/SoundEventYaml.h>
 #include <audio/YamlIo.h>
-#include <misc/SpinCtrlSize.h>
 
 enum MENU_IDS
 {
@@ -24,7 +24,9 @@ enum MENU_IDS
 	ID_FILE_DELETE_SFX,
 	ID_FILE_EXPORT_YAML,
 	ID_FILE_IMPORT_YAML,
-	ID_FILE_EXPORT_MIDI
+	ID_FILE_EXPORT_MIDI,
+	ID_FILE_EXPORT_ALL,
+	ID_FILE_IMPORT_ALL
 };
 
 namespace
@@ -98,12 +100,9 @@ void SfxEditorFrame::SetChannelEvents(std::size_t channel, const EventStream& ev
 void SfxEditorFrame::BuildUI()
 {
 	Freeze();
-	// See MusicEditorFrame for why this is a wxScrolledWindow with a manual size handler rather
-	// than a plain panel or a FitInside()-based one: fills vertically, scrolls horizontally only
-	// when the visible columns are wider than the window (all ten, for a full-type SFX).
 	m_panel = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-		wxHSCROLL | wxTAB_TRAVERSAL);
-	m_panel->SetScrollRate(16, 0);
+		wxHSCROLL | wxVSCROLL | wxTAB_TRAVERSAL);
+	m_panel->SetScrollRate(16, 16);
 
 	auto* top = new wxBoxSizer(wxVERTICAL);
 
@@ -126,7 +125,7 @@ void SfxEditorFrame::BuildUI()
 
 	detail_grid->Add(new wxStaticText(detail_panel, wxID_ANY, "Type"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* type_sizer = new wxBoxSizer(wxHORIZONTAL);
-	m_type_ctrl = new wxSpinCtrl(detail_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(70),
+	m_type_ctrl = new wxSpinCtrl(detail_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, 1, 255, 2);
 	m_type_ctrl->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { CommitDetailFields(); });
 	m_type_ctrl->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) { e.Skip(); CommitDetailFields(); });
@@ -163,15 +162,16 @@ void SfxEditorFrame::BuildUI()
 	top->Add(channels_box, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
 	m_panel->SetSizer(top);
-	m_panel->Bind(wxEVT_SIZE, [this](wxSizeEvent& evt)
-	{
-		evt.Skip();
-		const wxSize min = m_panel->GetSizer() ? m_panel->GetSizer()->GetMinSize() : wxSize(0, 0);
-		const wxSize client = m_panel->GetClientSize();
-		m_panel->SetVirtualSize(std::max(min.GetWidth(), client.GetWidth()), client.GetHeight());
-	});
+	m_panel->FitInside();
 
 	auto* outer = new wxBoxSizer(wxVERTICAL);
+	m_transport = new AudioTransport(this, AudioTransport::Kind::Sfx, [this] { CommitPendingEdits(); });
+	outer->Add(m_transport, 0, wxEXPAND);
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event)
+	{
+		if (!event.IsShown()) m_transport->Select(nullptr, 0);
+		event.Skip();
+	});
 	outer->Add(m_panel, 1, wxEXPAND);
 	SetSizer(outer);
 
@@ -245,6 +245,7 @@ void SfxEditorFrame::UpdateChannelColumnVisibility(uint8_t type)
 	m_type_note->SetLabel(full ? "Full effect (10 channels)" : "Overlay (3 channels: FM4-6)");
 	if (m_panel)
 	{
+		m_panel->FitInside();
 		m_panel->Layout();
 	}
 }
@@ -265,6 +266,7 @@ void SfxEditorFrame::RefreshChannelLists()
 
 void SfxEditorFrame::LoadDetail()
 {
+	m_transport->Select(m_have_selection ? m_gd : nullptr, m_index);
 	if (!m_name_ctrl)
 	{
 		return;
@@ -298,6 +300,8 @@ void SfxEditorFrame::RefreshMenuEnable() const
 	EnableMenuItem(ID_FILE_EXPORT_YAML, m_have_selection);
 	EnableMenuItem(ID_FILE_IMPORT_YAML, m_have_selection);
 	EnableMenuItem(ID_FILE_EXPORT_MIDI, m_have_selection);
+	EnableMenuItem(ID_FILE_EXPORT_ALL, m_have_selection);
+	EnableMenuItem(ID_FILE_IMPORT_ALL, m_have_selection);
 }
 
 void SfxEditorFrame::CommitDetailFields()
@@ -387,6 +391,8 @@ void SfxEditorFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
 	AddMenuItem(fileMenu, 2, ID_FILE_EXPORT_YAML, "Export SFX as YAML...");
 	AddMenuItem(fileMenu, 3, ID_FILE_IMPORT_YAML, "Import SFX from YAML...");
 	AddMenuItem(fileMenu, 4, ID_FILE_EXPORT_MIDI, "Export SFX as MIDI...");
+	AddMenuItem(fileMenu, 5, ID_FILE_EXPORT_ALL, "Export All SFX as YAML...");
+	AddMenuItem(fileMenu, 6, ID_FILE_IMPORT_ALL, "Import All SFX from YAML...");
 	RefreshMenuEnable();
 }
 
@@ -406,6 +412,22 @@ void SfxEditorFrame::OnMenuClick(wxMenuEvent& evt)
 	case ID_FILE_IMPORT_YAML:
 		OnImportYaml();
 		break;
+	case ID_FILE_EXPORT_ALL:
+	case ID_FILE_IMPORT_ALL:
+	{
+		if (!m_gd || !m_have_selection) break;
+		CommitPendingEdits();
+		auto md = m_gd->GetMusicData();
+		if (evt.GetId() == ID_FILE_EXPORT_ALL)
+		{
+			ExportPoolWithDialog(this, *md, AudioPoolYaml::Kind::Sfx);
+		}
+		else if (ImportPoolWithDialog(this, *md, AudioPoolYaml::Kind::Sfx))
+		{
+			FireEvent(EVT_REBUILD_NAV_TREE, wxString("Audio/SFX/" + md->GetSfxPool()[m_index].name), 0);
+		}
+		break;
+	}
 	case ID_FILE_EXPORT_MIDI:
 		OnExportMidi();
 		break;

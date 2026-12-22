@@ -29,3 +29,17 @@ target_include_directories(assembly_reference_tests PRIVATE
 )
 target_link_libraries(assembly_reference_tests PRIVATE GTest::gtest_main)
 gtest_discover_tests(assembly_reference_tests)
+
+add_executable(editor_audio_tests
+    test_audio.cpp
+    ${CMAKE_SOURCE_DIR}/src/audio/AudioPoolYaml.cpp
+    ${CMAKE_SOURCE_DIR}/src/audio/CubePreview.cpp
+)
+target_include_directories(editor_audio_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/modules/liblandstalker/landstalker/include
+)
+target_link_libraries(editor_audio_tests PRIVATE
+    landstalker cube_audio_driver yaml-cpp::yaml-cpp GTest::gtest_main
+)
+gtest_discover_tests(editor_audio_tests)

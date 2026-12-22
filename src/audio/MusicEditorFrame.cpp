@@ -1,3 +1,4 @@
+#include <audio/AudioTransport.h>
 #include <audio/MusicEditorFrame.h>
 
 #include <algorithm>
@@ -16,7 +17,6 @@
 #include <audio/SoundEventMidi.h>
 #include <landstalker/audio/SoundEventYaml.h>
 #include <audio/YamlIo.h>
-#include <misc/SpinCtrlSize.h>
 
 enum MENU_IDS
 {
@@ -24,7 +24,9 @@ enum MENU_IDS
 	ID_FILE_DELETE_TRACK,
 	ID_FILE_EXPORT_YAML,
 	ID_FILE_IMPORT_YAML,
-	ID_FILE_EXPORT_MIDI
+	ID_FILE_EXPORT_MIDI,
+	ID_FILE_EXPORT_ALL,
+	ID_FILE_IMPORT_ALL
 };
 
 namespace
@@ -92,12 +94,9 @@ void MusicEditorFrame::SetChannelEvents(std::size_t channel, const EventStream& 
 void MusicEditorFrame::BuildUI()
 {
 	Freeze();
-	// A scrolled window that always fills its client area vertically (the size handler below pins
-	// the virtual height to the client height) and only scrolls horizontally, when the ten channel
-	// columns are wider than the window - see the same trick in SfxEditorFrame.
 	m_panel = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-		wxHSCROLL | wxTAB_TRAVERSAL);
-	m_panel->SetScrollRate(16, 0);
+		wxHSCROLL | wxVSCROLL | wxTAB_TRAVERSAL);
+	m_panel->SetScrollRate(16, 16);
 
 	auto* top = new wxBoxSizer(wxVERTICAL);
 
@@ -120,7 +119,7 @@ void MusicEditorFrame::BuildUI()
 
 	detail_grid->Add(new wxStaticText(detail_panel, wxID_ANY, "Tempo"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* tempo_sizer = new wxBoxSizer(wxHORIZONTAL);
-	m_tempo_ctrl = new wxSpinCtrl(detail_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(80),
+	m_tempo_ctrl = new wxSpinCtrl(detail_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, 0, 255, 200);
 	m_tempo_ctrl->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { CommitDetailFields(); });
 	m_tempo_ctrl->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) { e.Skip(); CommitDetailFields(); });
@@ -137,7 +136,7 @@ void MusicEditorFrame::BuildUI()
 	detail_grid->Add(tempo_sizer, 0);
 
 	detail_grid->Add(new wxStaticText(detail_panel, wxID_ANY, "Autofade (frames, 0 = never)"), 0, wxALIGN_CENTER_VERTICAL);
-	m_autofade_ctrl = new wxSpinCtrl(detail_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(90),
+	m_autofade_ctrl = new wxSpinCtrl(detail_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, 0, 65535, 0);
 	m_autofade_ctrl->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { CommitDetailFields(); });
 	m_autofade_ctrl->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) { e.Skip(); CommitDetailFields(); });
@@ -174,21 +173,16 @@ void MusicEditorFrame::BuildUI()
 	top->Add(channels_box, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
 	m_panel->SetSizer(top);
-	// wxScrolledWindow's usual FitInside() pins the virtual size to the sizer's minimum in both
-	// directions, which would stop the channel columns from growing to fill any extra vertical
-	// space. Pin the virtual height to the client height instead (so there's never vertical
-	// scroll - the column lists handle their own internal scroll), and let the virtual width grow
-	// to the sizer's real minimum only when it exceeds the client width (so horizontal scroll
-	// appears only for the ten-column row, not a fixed one-page assumption).
-	m_panel->Bind(wxEVT_SIZE, [this](wxSizeEvent& evt)
-	{
-		evt.Skip();
-		const wxSize min = m_panel->GetSizer() ? m_panel->GetSizer()->GetMinSize() : wxSize(0, 0);
-		const wxSize client = m_panel->GetClientSize();
-		m_panel->SetVirtualSize(std::max(min.GetWidth(), client.GetWidth()), client.GetHeight());
-	});
+	m_panel->FitInside();
 
 	auto* outer = new wxBoxSizer(wxVERTICAL);
+	m_transport = new AudioTransport(this, AudioTransport::Kind::Music, [this] { CommitPendingEdits(); });
+	outer->Add(m_transport, 0, wxEXPAND);
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event)
+	{
+		if (!event.IsShown()) m_transport->Select(nullptr, 0);
+		event.Skip();
+	});
 	outer->Add(m_panel, 1, wxEXPAND);
 	SetSizer(outer);
 
@@ -260,6 +254,7 @@ void MusicEditorFrame::RefreshChannelLists()
 
 void MusicEditorFrame::LoadDetail()
 {
+	m_transport->Select(m_have_selection ? m_gd : nullptr, m_index);
 	if (!m_name_ctrl)
 	{
 		return;
@@ -299,6 +294,8 @@ void MusicEditorFrame::RefreshMenuEnable() const
 	EnableMenuItem(ID_FILE_EXPORT_YAML, m_have_selection);
 	EnableMenuItem(ID_FILE_IMPORT_YAML, m_have_selection);
 	EnableMenuItem(ID_FILE_EXPORT_MIDI, m_have_selection);
+	EnableMenuItem(ID_FILE_EXPORT_ALL, m_have_selection);
+	EnableMenuItem(ID_FILE_IMPORT_ALL, m_have_selection);
 }
 
 void MusicEditorFrame::CommitDetailFields()
@@ -379,6 +376,8 @@ void MusicEditorFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
 	AddMenuItem(fileMenu, 2, ID_FILE_EXPORT_YAML, "Export Track as YAML...");
 	AddMenuItem(fileMenu, 3, ID_FILE_IMPORT_YAML, "Import Track from YAML...");
 	AddMenuItem(fileMenu, 4, ID_FILE_EXPORT_MIDI, "Export Track as MIDI...");
+	AddMenuItem(fileMenu, 5, ID_FILE_EXPORT_ALL, "Export All Music as YAML...");
+	AddMenuItem(fileMenu, 6, ID_FILE_IMPORT_ALL, "Import All Music from YAML...");
 	RefreshMenuEnable();
 }
 
@@ -398,6 +397,22 @@ void MusicEditorFrame::OnMenuClick(wxMenuEvent& evt)
 	case ID_FILE_IMPORT_YAML:
 		OnImportYaml();
 		break;
+	case ID_FILE_EXPORT_ALL:
+	case ID_FILE_IMPORT_ALL:
+	{
+		if (!m_gd || !m_have_selection) break;
+		CommitPendingEdits();
+		auto md = m_gd->GetMusicData();
+		if (evt.GetId() == ID_FILE_EXPORT_ALL)
+		{
+			ExportPoolWithDialog(this, *md, AudioPoolYaml::Kind::Music);
+		}
+		else if (ImportPoolWithDialog(this, *md, AudioPoolYaml::Kind::Music))
+		{
+			FireEvent(EVT_REBUILD_NAV_TREE, wxString("Audio/Music/" + md->GetMusicTrackPool()[m_index].name), 0);
+		}
+		break;
+	}
 	case ID_FILE_EXPORT_MIDI:
 		OnExportMidi();
 		break;

@@ -49,8 +49,8 @@ void AudioBankMappingFrame::BuildUI()
 	top->Add(new wxStaticText(m_panel, wxID_ANY,
 		"Which pool entry (see the Music/SFX tree items) plays for each id."), 0, wxALL, 8);
 
-	BuildMusicSection(top, "Music Bank 4 (ids 00h-1Fh)", 0, MUSIC_BANK_SLOT_COUNT, m_bank4);
-	BuildMusicSection(top, "Music Bank 3 (ids 20h-3Fh)", MUSIC_BANK_SLOT_COUNT, MUSIC_BANK_SLOT_COUNT, m_bank3);
+	BuildMusicSection(top, "Music Bank 4 (ids 01h-20h)", 0, MUSIC_BANK_SLOT_COUNT, m_bank4);
+	BuildMusicSection(top, "Music Bank 3 (ids 21h-40h)", MUSIC_BANK_SLOT_COUNT, MUSIC_BANK_SLOT_COUNT, m_bank3);
 	BuildSfxSection(top);
 
 	m_panel->SetSizer(top);
@@ -75,7 +75,7 @@ void AudioBankMappingFrame::BuildMusicSection(wxSizer* sizer, const wxString& ti
 	for (std::size_t i = 0; i < count; ++i)
 	{
 		const std::size_t slot = first_slot + i;
-		grid->Add(new wxStaticText(box->GetStaticBox(), wxID_ANY, wxString::Format("%02Xh", static_cast<unsigned>(slot))),
+		grid->Add(new wxStaticText(box->GetStaticBox(), wxID_ANY, wxString::Format("%02Xh", static_cast<unsigned>(slot + 1))),
 			0, wxALIGN_CENTER_VERTICAL);
 		section.rows[i].choice = new wxChoice(box->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxSize(CHOICE_WIDTH, -1));
 		section.rows[i].choice->Bind(wxEVT_CHOICE, [this, slot](wxCommandEvent&) { OnMusicSlotChanged(slot); });
@@ -224,71 +224,49 @@ void AudioBankMappingFrame::ClearGameData()
 	LoadValues();
 }
 
-void AudioBankMappingFrame::RefreshMusicChoices(std::vector<SlotRow>& rows, std::size_t first_slot)
-{
-	if (!m_gd)
-	{
-		for (auto& row : rows)
-		{
-			row.choice->Clear();
-			row.choice->Enable(false);
-		}
-		return;
-	}
-	auto md = m_gd->GetMusicData();
-	const auto& pool = md->GetMusicTrackPool();
-	const auto& slot_map = md->GetMusicSlotMap();
-	for (std::size_t i = 0; i < rows.size(); ++i)
-	{
-		const std::size_t slot = first_slot + i;
-		rows[i].choice->Enable(true);
-		rows[i].choice->Clear();
-		for (const auto& entry : pool)
-		{
-			rows[i].choice->Append(entry.name.empty() ? wxString("(unnamed)") : wxString(entry.name));
-		}
-		if (slot < slot_map.size() && slot_map[slot] < pool.size())
-		{
-			rows[i].choice->SetSelection(static_cast<int>(slot_map[slot]));
-		}
-	}
-}
-
-void AudioBankMappingFrame::RefreshSfxChoices()
-{
-	if (!m_gd)
-	{
-		for (auto& row : m_sfx_rows)
-		{
-			row.choice->Clear();
-			row.choice->Enable(false);
-		}
-		return;
-	}
-	auto md = m_gd->GetMusicData();
-	const auto& pool = md->GetSfxPool();
-	const auto& slot_map = md->GetSfxSlotMap();
-	for (std::size_t slot = 0; slot < m_sfx_rows.size(); ++slot)
-	{
-		m_sfx_rows[slot].choice->Enable(true);
-		m_sfx_rows[slot].choice->Clear();
-		for (const auto& entry : pool)
-		{
-			m_sfx_rows[slot].choice->Append(entry.name.empty() ? wxString("(unnamed)") : wxString(entry.name));
-		}
-		if (slot < slot_map.size() && slot_map[slot] < pool.size())
-		{
-			m_sfx_rows[slot].choice->SetSelection(static_cast<int>(slot_map[slot]));
-		}
-	}
-}
-
 void AudioBankMappingFrame::LoadValues()
 {
 	m_populating = true;
-	RefreshMusicChoices(m_bank4.rows, 0);
-	RefreshMusicChoices(m_bank3.rows, MUSIC_BANK_SLOT_COUNT);
-	RefreshSfxChoices();
+	if (!m_gd)
+	{
+		for (auto* rows : { &m_bank4.rows, &m_bank3.rows, &m_sfx_rows })
+		{
+			for (auto& row : *rows)
+			{
+				row.choice->Clear();
+				row.choice->Disable();
+			}
+		}
+	}
+	else
+	{
+		// All slots in a section share one list of names. Only repopulate the
+		// native choices when the pool has changed, including external renames.
+		auto refresh = [](std::vector<SlotRow>& rows, std::size_t first, const auto& pool, const auto& slots)
+		{
+			if (rows.empty()) return;
+			wxArrayString names;
+			for (const auto& entry : pool)
+			{
+				names.Add(entry.name.empty() ? wxString("(unnamed)") : wxString(entry.name));
+			}
+			const bool changed = rows.front().choice->GetStrings() != names;
+			for (std::size_t i = 0; i < rows.size(); ++i)
+			{
+				auto* choice = rows[i].choice;
+				choice->Enable();
+				if (changed) choice->Set(names);
+				const auto slot = first + i;
+				const int selection = slot < slots.size() && slots[slot] < pool.size()
+					? static_cast<int>(slots[slot]) : wxNOT_FOUND;
+				if (choice->GetSelection() != selection) choice->SetSelection(selection);
+			}
+		};
+		const auto md = m_gd->GetMusicData();
+		refresh(m_bank4.rows, 0, md->GetMusicTrackPool(), md->GetMusicSlotMap());
+		refresh(m_bank3.rows, MUSIC_BANK_SLOT_COUNT, md->GetMusicTrackPool(), md->GetMusicSlotMap());
+		refresh(m_sfx_rows, 0, md->GetSfxPool(), md->GetSfxSlotMap());
+	}
 	RefreshBankUsage();
 	m_populating = false;
 }

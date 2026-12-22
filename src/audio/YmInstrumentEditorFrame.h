@@ -15,7 +15,7 @@ class wxButton;
 class wxCheckBox;
 class wxListEvent;
 class wxListView;
-class wxPanel;
+class wxScrolledWindow;
 class wxSpinCtrl;
 class wxSpinEvent;
 class wxStaticText;
@@ -78,7 +78,7 @@ private:
     // group starting at `group_offset` (0, 4, 8, ... 24).
     static std::size_t ByteIndex(std::size_t group_offset, std::size_t op);
 
-    wxPanel* m_panel = nullptr;
+    wxScrolledWindow* m_panel = nullptr;
     wxListView* m_list = nullptr;
     wxStaticText* m_name_label = nullptr;
     wxButton* m_rename_btn = nullptr;

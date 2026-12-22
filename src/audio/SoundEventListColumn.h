@@ -11,7 +11,6 @@
 class wxWindow;
 class wxSizer;
 class wxStaticBoxSizer;
-class wxListView;
 class wxListEvent;
 class wxButton;
 class wxContextMenuEvent;
@@ -65,7 +64,8 @@ private:
     void OnContextMenu(wxContextMenuEvent& evt);
 
     wxStaticBoxSizer* m_box = nullptr;
-    wxListView* m_list = nullptr;
+    class EventList;
+    EventList* m_list = nullptr;
     wxButton* m_add_btn = nullptr;
     wxButton* m_del_btn = nullptr;
     wxButton* m_up_btn = nullptr;

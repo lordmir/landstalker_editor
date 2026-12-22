@@ -10,6 +10,7 @@
 #include <wx/msgdlg.h>
 #include <wx/textdlg.h>
 #include <wx/panel.h>
+#include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
@@ -18,7 +19,6 @@
 #include <landstalker/audio/YmInstrumentYaml.h>
 #include <audio/YamlIo.h>
 #include <landstalker/misc/Labels.h>
-#include <misc/SpinCtrlSize.h>
 
 enum MENU_IDS
 {
@@ -55,7 +55,8 @@ YmInstrumentEditorFrame::~YmInstrumentEditorFrame()
 void YmInstrumentEditorFrame::BuildUI()
 {
 	Freeze();
-	m_panel = new wxPanel(this);
+	m_panel = new wxScrolledWindow(this, wxID_ANY);
+	m_panel->SetScrollRate(16, 16);
 	auto* top = new wxBoxSizer(wxHORIZONTAL);
 
 	// See SoundEventListColumn for why the list gets its own wrapper panel: a wxListCtrl parented
@@ -85,11 +86,11 @@ void YmInstrumentEditorFrame::BuildUI()
 	m_rename_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnRename(); });
 	header_box->Add(m_rename_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
 	header_box->Add(new wxStaticText(header_parent, wxID_ANY, "Algorithm"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 12);
-	m_algorithm = new wxSpinCtrl(header_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(70),
+	m_algorithm = new wxSpinCtrl(header_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, 0, 7, 0);
 	header_box->Add(m_algorithm, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
 	header_box->Add(new wxStaticText(header_parent, wxID_ANY, "Feedback"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 12);
-	m_feedback = new wxSpinCtrl(header_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(70),
+	m_feedback = new wxSpinCtrl(header_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, 0, 7, 0);
 	header_box->Add(m_feedback, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
 	detail->Add(header_box, 0, wxEXPAND | wxTOP | wxRIGHT, 8);
@@ -104,7 +105,7 @@ void YmInstrumentEditorFrame::BuildUI()
 	};
 	const auto add_spin = [&](wxSpinCtrl*& ctrl, int max)
 	{
-		ctrl = new wxSpinCtrl(ops_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(75),
+		ctrl = new wxSpinCtrl(ops_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, max, 0);
 		ctrl->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { CommitDetail(); });
 		ctrl->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) { e.Skip(); CommitDetail(); });
@@ -155,6 +156,7 @@ void YmInstrumentEditorFrame::BuildUI()
 
 	top->Add(detail, 1, wxEXPAND);
 	m_panel->SetSizer(top);
+	m_panel->FitInside();
 
 	auto* outer = new wxBoxSizer(wxVERTICAL);
 	outer->Add(m_panel, 1, wxEXPAND);

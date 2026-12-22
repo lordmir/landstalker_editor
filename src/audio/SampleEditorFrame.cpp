@@ -28,7 +28,6 @@
 #include <audio/AlsaPlayer.h>
 #include <landstalker/main/AudioData.h>
 #include <landstalker/misc/Utils.h>
-#include <misc/SpinCtrlSize.h>
 
 namespace
 {
@@ -192,7 +191,8 @@ SampleEditorFrame::SampleEditorFrame(wxWindow* parent, ImageList* imglst)
 {
 	m_mgr.SetManagedWindow(this);
 
-	m_panel = new wxPanel(this, wxID_ANY);
+	m_panel = new wxScrolledWindow(this, wxID_ANY);
+	m_panel->SetScrollRate(16, 16);
 
 	m_mgr.AddPane(m_panel, wxAuiPaneInfo().CenterPane());
 	m_mgr.Update();
@@ -268,6 +268,7 @@ void SampleEditorFrame::BuildUI()
 	m_table_panel = new wxScrolledWindow(table_box->GetStaticBox(), wxID_ANY, wxDefaultPosition, wxDefaultSize,
 		wxVSCROLL | wxHSCROLL | wxTAB_TRAVERSAL);
 	m_table_panel->SetScrollRate(16, 16);
+	m_table_panel->SetMinSize(FromDIP(wxSize(320, 160)));
 	// SetDoubleBuffered(true) trades one problem for another here: it stops the flicker but the
 	// extra off-screen composite step is expensive enough with this many child widgets to make
 	// scrolling noticeably slower, which matters more. Single-buffered (the default) it is.
@@ -275,6 +276,7 @@ void SampleEditorFrame::BuildUI()
 	top->Add(table_box, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
 	m_panel->SetSizer(top);
+	m_panel->FitInside();
 	m_panel->Layout();
 	m_panel->Thaw();
 }
@@ -420,7 +422,28 @@ void SampleEditorFrame::LoadValues()
 	UpdateBankSizeLabel(0);
 	UpdateBankSizeLabel(1);
 	m_table = ad->GetPcmSampleTable();
-	RebuildRows();
+	const bool can_add = m_table.size() < ad->GetMaxPcmSampleCount();
+	if (m_rows.size() != m_table.size() + (can_add ? 1 : 0) ||
+		(!m_rows.empty() && m_rows.back().is_blank != can_add))
+	{
+		RebuildRows();
+		return;
+	}
+
+	// Preserve the controls and scroll position when the directory shape is unchanged.
+	StopPlayback();
+	m_populating = true;
+	for (std::size_t i = 0; i < m_rows.size(); ++i)
+	{
+		auto& row = m_rows[i];
+		const auto sample = row.is_blank ? PcmSample{} : m_table[i];
+		row.rate->SetValue(sample.rate);
+		row.bank->SetValue(sample.bank);
+		row.length->SetValue(sample.length);
+		row.start_offset->SetValue(sample.start_offset);
+		UpdateRowReadouts(row);
+	}
+	m_populating = false;
 }
 
 void SampleEditorFrame::OnImport(int bank)
@@ -541,7 +564,7 @@ void SampleEditorFrame::RebuildRows()
 			blank ? wxString("*") : wxString::Format("%u", static_cast<unsigned>(r)));
 		grid->Add(row.number, 0, wxALIGN_CENTER);
 
-		row.rate = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(70),
+		row.rate = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, MAX_RATE, sample.rate);
 		grid->Add(row.rate, 0, wxALIGN_CENTER);
 
@@ -550,15 +573,15 @@ void SampleEditorFrame::RebuildRows()
 			wxDefaultPosition, wxSize(80, -1), wxALIGN_RIGHT);
 		grid->Add(row.rate_hz, 0, wxALIGN_CENTER_VERTICAL);
 
-		row.bank = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(60),
+		row.bank = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, MAX_BANK, sample.bank);
 		grid->Add(row.bank, 0, wxALIGN_CENTER);
 
-		row.length = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(90),
+		row.length = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, MAX_LENGTH, sample.length);
 		grid->Add(row.length, 0, wxALIGN_CENTER);
 
-		row.start_offset = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(90),
+		row.start_offset = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, MAX_START_OFFSET, sample.start_offset);
 		grid->Add(row.start_offset, 0, wxALIGN_CENTER);
 

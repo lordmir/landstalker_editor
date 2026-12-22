@@ -53,11 +53,25 @@ Work-in-progress documentation [here](https://github.com/lordmir/landstalker_edi
 | Audio Samples               | :heavy_check_mark: | :heavy_check_mark: |                                                            |
 | Music                       | :heavy_check_mark: | :heavy_check_mark: |                                                            |
 
+## Audio previews
+
+Select a music track or sound effect in the Audio tree and press **Play**. **Pause** and **Resume** keep your position. **Restart** picks up your latest edits, including changes to instruments and PCM samples. **Stop** ends playback. Changing the selected entry or leaving the editor also stops playback.
+
+Previews use the project's in-memory sound data. No export or ROM rebuild is needed.
+
+## Bulk audio import and export
+
+Select a music track and choose **File → Export All Music as YAML**. For sound effects, select an effect and choose **File → Export All SFX as YAML**. Each command writes one file per distinct entry, including unassigned entries. Music and effects can share a folder.
+
+Use the corresponding **Import All** command to replace the current entries. Keep the exported filenames, even when renaming a track inside the YAML. The editor expects the complete set for the current bank layout and ignores unrelated files. Missing or invalid files cancel the import. Bank mappings, samples and instrument tables are managed separately.
+
 ## Credits
 
 Thank you to [odrevet](https://github.com/odrevet) and [Wiz](https://github.com/wizardwhosaysni) for their support and encouragement with this project. Also, thank you to [Gufino2](https://www.romhacking.net/community/820/) for his work on the original hacking/translation tools for Landstalker, and the team behind [SF2DISASM](https://github.com/ShiningForceCentral/SF2DISASM) and the [SF2 Caravan](https://github.com/ShiningForceCentral/Caravan), which was the inspiration for this project.
 
 Also, full credit given to the developers of the third-party libraries used for this project:
+- [Cube Audio Driver](https://github.com/lordmir/cube_audio_driver)
+- [SDL3](https://github.com/libsdl-org/SDL)
 - [wxWidgets](https://wxwidgets.org/)
 - [GLEW](https://github.com/nigels-com/glew)
 - [pugixml](https://pugixml.org/)
@@ -69,7 +83,7 @@ And, of course, a big thank you to [Kan Naito](https://x.com/Kan_Naito_J) and th
 
 # Build
 
-## Init git submodule
+## Initialise Git submodules
 
 ```
 git submodule update --init --recursive
@@ -136,6 +150,8 @@ docker run --rm -it -v "$PWD":/workspace landstalker_editor sh -c "cmake . && ma
 ### Packages
 
 In addition to build-essential (compiler and make), the following libraries are required:
+- [Cube Audio Driver](https://github.com/lordmir/cube_audio_driver)
+- [SDL3](https://github.com/libsdl-org/SDL)
 - [wxWidgets](https://www.wxwidgets.org/downloads/) (at least v3.2.2)
 - [yaml-cpp](https://github.com/jbeder/yaml-cpp) (`libyaml-cpp-dev` via `apt get` on Ubuntu) (at least v0.7.0)
 - libpng (`libpng-dev` via `apt get` on Ubuntu)

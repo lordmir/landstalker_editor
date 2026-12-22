@@ -77,7 +77,12 @@ MainFrame::MainFrame(wxWindow* parent, const std::string& filename)
     m_editors.insert({ EditorType::AUDIO_BANK_MAPPING, new AudioBankMappingFrame(this->m_mainwin, m_imgs) });
     m_editors.insert({ EditorType::YM_INSTRUMENTS, new YmInstrumentEditorFrame(this->m_mainwin, m_imgs) });
     m_editors.insert({ EditorType::INSTRUMENT_PARAMS, new InstrumentParamsFrame(this->m_mainwin, m_imgs) });
+#ifdef __WXGTK__
+    // GTK panels show the host background behind native labels and group boxes.
+    m_mainwin->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));
+#else
     m_mainwin->SetBackgroundColour(*wxBLACK);
+#endif
     for (const auto& editor : m_editors)
     {
         sizer->Add(editor.second, 1, wxEXPAND | wxALL);

@@ -14,6 +14,7 @@
 #include <landstalker/main/MusicData.h>
 #include <main/EditorFrame.h>
 
+class AudioTransport;
 class wxScrolledWindow;
 class wxBoxSizer;
 class wxSpinCtrl;
@@ -65,6 +66,7 @@ private:
     EventStream GetChannelEvents(std::size_t channel) const;
     void SetChannelEvents(std::size_t channel, const EventStream& events);
 
+    AudioTransport* m_transport = nullptr;
     wxScrolledWindow* m_panel = nullptr;
 
     wxStaticBox* m_detail_box = nullptr;

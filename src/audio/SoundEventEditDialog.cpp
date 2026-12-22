@@ -121,7 +121,7 @@ void SoundEventEditDialog::BuildUI()
 		{
 			const auto label = Landstalker::Labels::Get(Landstalker::Labels::C_YM_INSTRUMENTS, static_cast<int>(i));
 			choices.Add(wxString::Format("[%02zX] ", i)
-				+ (label ? wxString(*label) : wxString::Format("Instrument %02zX", i)));
+				+ (label ? wxString(*label) : wxString::Format("Instmt %02zX", i)));
 		}
 		const uint8_t current = OperandByte(m_event, 0);
 		if (current >= Landstalker::MusicData::YM_INSTRUMENT_COUNT)
@@ -133,7 +133,7 @@ void SoundEventEditDialog::BuildUI()
 		m_instrument_choice = new LookupChoiceControl(this, wxID_ANY, wxEmptyString, choices);
 		m_instrument_choice->SetSelection(std::min<int>(current, static_cast<int>(choices.GetCount()) - 1));
 		m_instrument_choice->SetMinSize(wxSize(260, -1));
-		AddRow(grid, this, "Instrument", m_instrument_choice);
+		AddRow(grid, this, "Instmt", m_instrument_choice);
 		break;
 	}
 	case SoundEventInsertKind::Volume:
