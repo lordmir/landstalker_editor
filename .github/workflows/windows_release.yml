@@ -22,13 +22,29 @@ jobs:
           path: landstalker_editor
           submodules: 'recursive'
 
-      # The disasm-backed tests need a landstalker_disasm checkout; the runner has no local
-      # copy, so clone it as test data.
+      # Source-only tests also run on pull requests. Pin the code that handles the ROM token.
       - name: Checkout test data (landstalker_disasm)
         uses: actions/checkout@v4
         with:
           repository: lordmir/landstalker_disasm
+          ref: 2193834022afcdf646c4c4083c4b33aa20ced31a # v1
           path: landstalker_disasm
+          persist-credentials: false
+
+      - name: Prepare assets for script-tree tests
+        if: github.event_name == 'push' || github.event_name == 'release'
+        working-directory: landstalker_disasm
+        shell: bash
+        env:
+          CI_ROMS_REPO: ${{ secrets.CI_ROMS_REPO }}
+          CI_ROMS_TOKEN: ${{ secrets.CI_ROMS_TOKEN }}
+        run: |
+          if [[ -z "$CI_ROMS_REPO" || -z "$CI_ROMS_TOKEN" ]]; then
+            echo "::notice::ROM secrets unavailable. Tests requiring extracted assets will skip."
+            exit 0
+          fi
+          python -B tools/build/ci_assets.py
+          python -B tools/build/extract_assets.py --check us
 
       - name: Setup cmake
         uses: jwlawson/actions-setup-cmake@v2

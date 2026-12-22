@@ -239,6 +239,7 @@ private:
     void ShowRomOpenWarning();
     void OpenRomFile(const wxString& path);
     void OpenAsmFile(const wxString& path);
+    void ActivateAssembly(const wxString& path, std::shared_ptr<Landstalker::GameData> game);
     void InitUI();
     void InitConfig();
     ReturnCode Save();
@@ -287,11 +288,11 @@ private:
     std::map<EditorType, EditorFrame*> m_editors;
 
     Landstalker::Rom m_rom;
-    bool m_asmfile;
+    bool m_asmfile = false;
     std::shared_ptr<Landstalker::GameData> m_g;
 
     wxString m_last;
-    bool m_last_was_asm;
+    bool m_last_was_asm = false;
     wxString m_last_asm;
     wxString m_last_rom;
     wxString m_built_rom;

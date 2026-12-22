@@ -58,6 +58,7 @@ public:
     virtual ~AssemblyBuilderDialog();
 
     wxString GetBuiltRomName();
+    const wxString& GetSavedAssemblyPath() const { return m_saved_assembly_path; }
     bool DidOperationSucceed();
 
     static const wxArrayString& GetRegions();
@@ -68,6 +69,7 @@ public:
     // "BUILDOPTS" (EXPANDED=n) comments in the top-level assembly file,
     // defaulting to a non-expanded US build. Together they name the build
     // variant (e.g. "US_EXPANDED") that keys the stored build settings.
+    static bool PrepareAssemblyAssets(wxWindow* parent, const wxString& source);
     static void SetProjectRegionFromAsm(const wxString& asm_path);
     static void SetProjectRegion(const wxString& new_region);
     static wxString GetProjectRegion();
@@ -145,6 +147,7 @@ private:
     bool m_operation_succeeded;
     std::deque<wxString> m_build_queue;
     wxString m_built_rom_name;
+    wxString m_saved_assembly_path;
 
     static wxString clonecmd;
     static wxString cloneurl;

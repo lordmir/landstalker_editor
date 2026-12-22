@@ -3,6 +3,10 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
 #include <wx/wx.h>
 #include <wx/textdlg.h>
 #include <wx/hyperlink.h>
@@ -106,6 +110,7 @@ void BehaviourScriptEditorFrame::RefreshScriptList()
 	m_script_list->Freeze();
 	m_script_list->Clear();
 	m_script_ids.clear();
+	wxString tooltip = "Behaviour scripts in id order.";
 	if (m_gd)
 	{
 		for (const auto& script : m_gd->GetSpriteData()->GetScriptNames())
@@ -114,8 +119,16 @@ void BehaviourScriptEditorFrame::RefreshScriptList()
 			m_script_list->Append(StrWPrintf(L"[%03d] %ls", script.first,
 				SpriteData::GetBehaviourDisplayName(script.first).c_str()));
 		}
+		if (const auto& unread = m_gd->GetSpriteData()->GetScriptsError(); !unread.empty())
+		{
+			// SpriteData loaded none (the editor pane says why, in full): a row that opens nothing.
+			m_script_list->Append("(The behaviour tables couldn't be read)");
+			tooltip = "The behaviour scripts couldn't be read: " + wxString::FromUTF8(unread);
+		}
 	}
+	m_script_list->SetToolTip(tooltip);
 	m_script_list->Enable(m_gd != nullptr);
+	m_rename->Enable(m_gd != nullptr && !m_script_ids.empty());
 	m_script_list->Thaw();
 	SelectScriptInList(GetOpenScriptId());
 }
@@ -160,7 +173,8 @@ void BehaviourScriptEditorFrame::OnRenameScript()
 	}
 	const int id = m_script_ids[row];
 	const auto old_name = SpriteData::GetBehaviourDisplayName(id);
-	wxTextEntryDialog dlg(this, "Display name for this behaviour script (used only in the editor):",
+	wxTextEntryDialog dlg(this, "Display name for this behaviour script (used only in the editor; "
+		"leave empty for its canonical name, " + Behaviours::GetScriptName(id) + "):",
 		"Rename Behaviour Script", wxString(old_name));
 	// Same validate-and-retry loop as EntityViewerFrame::OnRenameEntity().
 	while (dlg.ShowModal() == wxID_OK)
@@ -169,6 +183,19 @@ void BehaviourScriptEditorFrame::OnRenameScript()
 		if (new_name == old_name)
 		{
 			return;
+		}
+		if (new_name.empty() || new_name == utf8_to_wstr(Behaviours::GetScriptName(id)))
+		{
+			Labels::Remap(Labels::C_BEHAVIOURS, { { id, -1 } });
+			RefreshScriptList();
+			return;
+		}
+		if (BehaviourScriptDataViewModel::IsOtherScriptName(id, new_name))
+		{
+			wxMessageBox("\"" + wxString(new_name) + "\" is the canonical name of another behaviour script "
+				"(BehaviourNNN): as a display name it would pass for that script.",
+				"Rename Behaviour Script", wxOK | wxICON_ERROR, this);
+			continue;
 		}
 		if (!Labels::IsValid(new_name, Labels::C_BEHAVIOURS, id))
 		{
@@ -276,13 +303,22 @@ void BehaviourScriptEditorFrame::NavigateTo(const wxString& path)
 
 void BehaviourScriptEditorFrame::OnSaveAsYaml()
 {
-	if (m_gd)
+	// GetScriptName throws outside 0-1023, and nothing may escape this handler: no open script,
+	// nothing to export.
+	if (m_gd && m_script_id >= 0 && m_script_id < Behaviours::MAX_SCRIPTS)
 	{
-		const wxString default_file = StrPrintf("behaviour%d.yaml", m_script_id);
-		wxFileDialog fd(this, _("Export Script as YAML"), "", default_file, "YAML file (*.yml)|*.yml|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+		const wxString default_file = Behaviours::GetScriptName(m_script_id) + ".yaml";
+		wxFileDialog fd(this, _("Export Script as YAML"), "", default_file, "YAML file (*.yaml)|*.yaml|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
 		if (fd.ShowModal() != wxID_CANCEL)
 		{
-			SaveAsYaml(fd.GetPath().ToStdString(), m_script_id);
+			try
+			{
+				SaveAsYaml(fd.GetPath().ToStdString(), m_script_id);
+			}
+			catch (const std::exception& e)
+			{
+				wxMessageBox(std::string("Error when exporting YAML:\n") + e.what());
+			}
 		}
 	}
 }
@@ -294,7 +330,14 @@ void BehaviourScriptEditorFrame::OnSaveAllAsYaml()
 		wxDirDialog dd(this, "Select YAML Export Directory");
 		if (dd.ShowModal() != wxID_CANCEL)
 		{
-			SaveAllAsYaml(dd.GetPath().ToStdString());
+			try
+			{
+				SaveAllAsYaml(dd.GetPath().ToStdString());
+			}
+			catch (const std::exception& e)
+			{
+				wxMessageBox(std::string("Error when exporting YAML (nothing was written):\n") + e.what());
+			}
 		}
 	}
 }
@@ -332,65 +375,237 @@ void BehaviourScriptEditorFrame::OnLoadAllFromYaml()
 		wxDirDialog dd(this, "Select YAML Import Directory");
 		if (dd.ShowModal() != wxID_CANCEL)
 		{
-			LoadAllFromYaml(dd.GetPath().ToStdString());
-			// Imports can rename scripts or introduce new ids - see OnLoadFromYaml().
+			try
+			{
+				LoadAllFromYaml(dd.GetPath().ToStdString());
+			}
+			catch (const std::exception& e)
+			{
+				wxMessageBox(std::string("Error when parsing YAML (nothing was imported):\n") + e.what());
+			}
+			// Imports can rename scripts - see OnLoadFromYaml().
 			RefreshScriptList();
 		}
 		Open(m_script_id);
 	}
 }
 
-bool BehaviourScriptEditorFrame::SaveAsYaml(const std::string& filename, int behaviour_id)
+namespace
 {
-	std::string yaml(BehaviourYamlConverter::ToYaml(behaviour_id,
-		wstr_to_utf8(m_gd->GetSpriteData()->GetBehaviourDisplayName(behaviour_id)),
-		m_gd->GetSpriteData()->GetScript(behaviour_id).second));
-	std::ofstream ofs(filename, std::ios::binary | std::ios::out);
+
+std::string ScriptYaml(const std::shared_ptr<GameData>& gd, int behaviour_id)
+{
+	return BehaviourYamlConverter::ToYaml(behaviour_id,
+		wstr_to_utf8(gd->GetSpriteData()->GetBehaviourDisplayName(behaviour_id)),
+		gd->GetSpriteData()->GetScript(behaviour_id).second);
+}
+
+void WriteYamlFile(const std::filesystem::path& path, const std::string& yaml)
+{
+	std::ofstream ofs(path, std::ios::binary | std::ios::out);
 	ofs << yaml;
-	return true;
-}
-
-bool BehaviourScriptEditorFrame::SaveAllAsYaml(const std::string& dirname)
-{
-	std::filesystem::path dir(dirname);
-	const std::map<int, std::string> scripts = m_gd->GetSpriteData()->GetScriptNames();
-	for (const auto& script : scripts)
+	ofs.close();
+	if (!ofs)
 	{
-		SaveAsYaml((dir / StrPrintf("behaviour%d.yaml", script.first)).string(), script.first);
+		throw std::runtime_error("Unable to write " + path.string());
 	}
-	return true;
 }
 
-int BehaviourScriptEditorFrame::LoadFromYaml(const std::string& filename)
+std::string ReadYamlFile(const std::filesystem::path& path)
 {
-	std::ifstream ifs(filename);
+	std::ifstream ifs(path, std::ios::binary);
 	std::stringstream yaml;
 	yaml << ifs.rdbuf();
-	int behaviour_id;
-	std::string behaviour_name;
-	auto result = BehaviourYamlConverter::FromYaml(yaml.str(), behaviour_id, behaviour_name);
-	if (m_gd && behaviour_id >= 0)
+	if (!ifs)
 	{
-		m_gd->GetSpriteData()->SetScript(behaviour_id, StrPrintf("behaviour%d", behaviour_id), result);
-		Labels::Update(Labels::C_BEHAVIOURS, behaviour_id, utf8_to_wstr(behaviour_name));
-		return behaviour_id;
+		throw std::runtime_error("Unable to read " + path.string());
 	}
-	return -1;
+	return yaml.str();
 }
 
+struct ImportedName
+{
+	int id;
+	std::string name;   // the YAML's Name
+	std::string source; // the file it came from, for errors
+};
+
+// Sets the behaviour labels from imported names: the canonical name (Behaviours::GetScriptName)
+// or an empty one leaves the script without a label. All or nothing: if a name cannot be a label
+// (another script's canonical name, not unique among all labels, or not a valid label), nothing
+// changes and this throws.
+void ApplyImportedNames(const std::vector<ImportedName>& names)
+{
+	for (const auto& n : names)
+	{
+		if (BehaviourScriptDataViewModel::IsOtherScriptName(n.id, utf8_to_wstr(n.name)))
+		{
+			throw std::runtime_error(n.source + ": Name \"" + n.name + "\" cannot be used as the display name of " +
+				Behaviours::GetScriptName(n.id) + ": it is the canonical name of another script.");
+		}
+	}
+	std::map<int, std::wstring> old_labels;
+	std::map<int, int> drop;
+	for (const auto& n : names)
+	{
+		if (const auto label = Labels::Get(Labels::C_BEHAVIOURS, n.id))
+		{
+			old_labels.emplace(n.id, *label);
+		}
+		drop.emplace(n.id, -1);
+	}
+	// Drop the old labels first, so that names may move between scripts.
+	Labels::Remap(Labels::C_BEHAVIOURS, drop);
+	for (const auto& n : names)
+	{
+		if (n.name.empty() || n.name == Behaviours::GetScriptName(n.id))
+		{
+			continue;
+		}
+		if (!Labels::Update(Labels::C_BEHAVIOURS, n.id, utf8_to_wstr(n.name)))
+		{
+			Labels::Remap(Labels::C_BEHAVIOURS, drop);
+			for (const auto& [id, label] : old_labels)
+			{
+				Labels::Update(Labels::C_BEHAVIOURS, id, label);
+			}
+			throw std::runtime_error(n.source + ": Name \"" + n.name + "\" cannot be used as the display name of " +
+				Behaviours::GetScriptName(n.id) + ": names must be unique among all labels and valid labels.");
+		}
+	}
+}
+
+} // namespace
+
+// Throws (from ToYaml) before writing anything if the script is invalid, or if the scripts
+// couldn't be read (saying why, as Export All does).
+bool BehaviourScriptEditorFrame::SaveAsYaml(const std::string& filename, int behaviour_id)
+{
+	if (const auto& unread = m_gd->GetSpriteData()->GetScriptsError(); !unread.empty())
+	{
+		throw std::runtime_error("The behaviour scripts couldn't be read: " + unread);
+	}
+	WriteYamlFile(filename, ScriptYaml(m_gd, behaviour_id));
+	return true;
+}
+
+// Writes Behaviour000.yaml .. Behaviour1023.yaml; every script is converted first, so an
+// invalid one stops the export before any file is written.
+bool BehaviourScriptEditorFrame::SaveAllAsYaml(const std::string& dirname)
+{
+	if (const auto& unread = m_gd->GetSpriteData()->GetScriptsError(); !unread.empty())
+	{
+		throw std::runtime_error("The behaviour scripts couldn't be read: " + unread);
+	}
+	std::filesystem::path dir(dirname);
+	std::vector<std::pair<std::filesystem::path, std::string>> files;
+	for (const auto& script : m_gd->GetSpriteData()->GetScriptNames())
+	{
+		files.emplace_back(dir / (Behaviours::GetScriptName(script.first) + ".yaml"), ScriptYaml(m_gd, script.first));
+	}
+	for (const auto& [path, yaml] : files)
+	{
+		WriteYamlFile(path, yaml);
+	}
+	return true;
+}
+
+// Imports one script (its Index says which), replacing it and its display name. Throws, changing
+// nothing, if the file is not a valid behaviour script document.
+int BehaviourScriptEditorFrame::LoadFromYaml(const std::string& filename)
+{
+	const std::string file = std::filesystem::path(filename).filename().string();
+	int behaviour_id = -1;
+	std::string behaviour_name;
+	std::vector<Behaviours::Command> result;
+	try
+	{
+		result = BehaviourYamlConverter::FromYaml(ReadYamlFile(filename), behaviour_id, behaviour_name);
+	}
+	catch (const std::exception& e)
+	{
+		throw std::runtime_error(file + ": " + e.what());
+	}
+	if (!m_gd)
+	{
+		return -1;
+	}
+	// What saving would refuse (FromYaml checked each command, not the script's length or the
+	// input playback table): refused here, so an import never leaves an unsaveable project.
+	const std::string problem = BehaviourScriptDataViewModel::CheckScript(m_gd, behaviour_id, result);
+	if (!problem.empty())
+	{
+		throw std::runtime_error(file + ": " + problem);
+	}
+	// The name first: it is the only part that can still be refused, and then nothing changes.
+	ApplyImportedNames({ { behaviour_id, behaviour_name, file } });
+	m_gd->GetSpriteData()->SetScript(behaviour_id, result);
+	return behaviour_id;
+}
+
+// Reads every .yml/.yaml file first and imports only if they parse and hold every script
+// 0-1023 exactly once (as Export All writes them), refusing two files for one script; errors
+// name the file.
 bool BehaviourScriptEditorFrame::LoadAllFromYaml(const std::string& dirname)
 {
+	struct Imported { std::string name; std::vector<Behaviours::Command> cmds; std::string file; };
+	std::map<int, Imported> imported;
 	std::filesystem::path dir(dirname);
 	for (const auto& path : std::filesystem::directory_iterator{ dir })
 	{
-		if (path.is_regular_file())
+		if (!path.is_regular_file())
 		{
-			const std::string extension = str_to_lower(path.path().extension().string());
-			if (extension == ".yml" || extension == ".yaml")
-			{
-				LoadFromYaml(path.path().string());
-			}
+			continue;
 		}
+		const std::string extension = str_to_lower(path.path().extension().string());
+		if (extension != ".yml" && extension != ".yaml")
+		{
+			continue;
+		}
+		const std::string file = path.path().filename().string();
+		int id = -1;
+		std::string name;
+		std::vector<Behaviours::Command> cmds;
+		try
+		{
+			cmds = BehaviourYamlConverter::FromYaml(ReadYamlFile(path.path()), id, name);
+		}
+		catch (const std::exception& e)
+		{
+			throw std::runtime_error(file + ": " + e.what());
+		}
+		const auto [it, added] = imported.emplace(id, Imported{ name, std::move(cmds), file });
+		if (!added)
+		{
+			throw std::runtime_error(file + " and " + it->second.file + " are both " + Behaviours::GetScriptName(id));
+		}
+	}
+	// The game has exactly Behaviours::MAX_SCRIPTS scripts, each id looked up without a bound.
+	for (int id = 0; id < Behaviours::MAX_SCRIPTS; ++id)
+	{
+		if (imported.count(id) == 0)
+		{
+			throw std::runtime_error("No file holds " + Behaviours::GetScriptName(id) + " (Index: " + std::to_string(id) +
+				"): the directory must hold all " + std::to_string(Behaviours::MAX_SCRIPTS) + " scripts, as Export All writes them.");
+		}
+	}
+	// What saving would refuse - see LoadFromYaml(). Errors name the script (BehaviourNNN, also
+	// the file name Export All gives it).
+	Behaviours::ScriptMap all;
+	for (const auto& [id, script] : imported)
+	{
+		all.emplace(id, std::make_pair(Behaviours::GetScriptName(id), script.cmds));
+	}
+	BehaviourScriptDataViewModel::CheckWriteBack(m_gd, all);
+	std::vector<ImportedName> names;
+	for (const auto& [id, script] : imported)
+	{
+		names.push_back({ id, script.name, script.file });
+	}
+	ApplyImportedNames(names);
+	for (const auto& [id, script] : imported)
+	{
+		m_gd->GetSpriteData()->SetScript(id, script.cmds);
 	}
 	return true;
 }

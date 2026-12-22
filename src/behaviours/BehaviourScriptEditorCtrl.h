@@ -39,6 +39,10 @@ private:
 	// no built-in fill mode for dataview columns (see the bind in the constructor).
 	void FitCommandColumn();
 	void UpdateButtonStates();
+	// Shows, below the buttons, why the open script could not be loaded, or why saving would
+	// refuse it (BehaviourScriptDataViewModel::GetProblem) and that the game runs past its end
+	// into the next script (Behaviours::FallsThrough); hidden otherwise.
+	void UpdateStatus();
 
 	void OnSelectionChange(wxDataViewEvent& evt);
 	void OnContextMenu(wxDataViewEvent& evt);
@@ -61,6 +65,7 @@ private:
 	wxButton* m_delete_button = nullptr;
 	wxButton* m_move_up_button = nullptr;
 	wxButton* m_move_down_button = nullptr;
+	wxStaticText* m_status = nullptr;
 
 	std::shared_ptr<Landstalker::GameData> m_gd;
 	int m_behaviour_script;

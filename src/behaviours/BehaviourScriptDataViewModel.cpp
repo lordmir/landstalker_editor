@@ -1,6 +1,14 @@
 #include <behaviours/BehaviourScriptDataViewModel.h>
 #include <behaviours/BehaviourCommandDataViewRenderer.h>
 
+#include <algorithm>
+#include <exception>
+#include <regex>
+#include <stdexcept>
+#include <variant>
+
+#include <landstalker/misc/Utils.h>
+
 BehaviourScriptDataViewModel::BehaviourScriptDataViewModel(std::shared_ptr<Landstalker::GameData> gd, int script_id)
   : BaseDataViewModel(),
 	m_gd(gd),
@@ -14,22 +22,163 @@ const Landstalker::Behaviours::Command* BehaviourScriptDataViewModel::GetCommand
 	return row < m_commands.size() ? &m_commands[row] : nullptr;
 }
 
+bool BehaviourScriptDataViewModel::FallsThrough() const
+{
+	return m_error.empty() && Landstalker::Behaviours::FallsThrough(m_commands);
+}
+
+void BehaviourScriptDataViewModel::SetChangeHandler(std::function<void()> handler)
+{
+	m_change_handler = std::move(handler);
+}
+
+const std::string& BehaviourScriptDataViewModel::GetError() const
+{
+	return m_error;
+}
+
+std::string BehaviourScriptDataViewModel::GetProblem() const
+{
+	if (!m_error.empty())
+	{
+		return {};
+	}
+	return CheckScript(m_gd, m_script_id, m_commands);
+}
+
+int BehaviourScriptDataViewModel::GetInputSequenceCount() const
+{
+	return GetInputSequenceCount(m_gd);
+}
+
+int BehaviourScriptDataViewModel::GetInputSequenceCount(const std::shared_ptr<Landstalker::GameData>& gd)
+{
+	if (!gd)
+	{
+		return -1;
+	}
+	// The count SpriteData's PackBehaviours checks against when saving.
+	const auto& table = gd->GetSpriteData()->GetInputPlayback();
+	return static_cast<int>(std::count(table.cbegin(), table.cend(), 0x80));
+}
+
+std::string BehaviourScriptDataViewModel::CheckScript(const std::shared_ptr<Landstalker::GameData>& gd, int id,
+	const std::vector<Landstalker::Behaviours::Command>& cmds)
+{
+	using namespace Landstalker;
+	if (id < 0 || id >= Behaviours::MAX_SCRIPTS)
+	{
+		return {};
+	}
+	try
+	{
+		// Pack needs the complete set: the other scripts empty, so only this one is checked.
+		Behaviours::ScriptMap all;
+		for (int i = 0; i < Behaviours::MAX_SCRIPTS; ++i)
+		{
+			all.emplace_hint(all.cend(), i, std::make_pair(Behaviours::GetScriptName(i), std::vector<Behaviours::Command>()));
+		}
+		all[id].second = cmds;
+		CheckWriteBack(gd, all);
+	}
+	catch (const std::exception& e)
+	{
+		return e.what();
+	}
+	return {};
+}
+
+void BehaviourScriptDataViewModel::CheckWriteBack(const std::shared_ptr<Landstalker::GameData>& gd, const Landstalker::Behaviours::ScriptMap& scripts)
+{
+	using namespace Landstalker;
+	// SpriteData's PackBehaviours (static there), in its order and words, so what the status
+	// line and imports say is what saving would.
+	if (gd && !gd->GetSpriteData()->GetScriptsError().empty())
+	{
+		throw std::runtime_error("The behaviour scripts can't be written: they couldn't be read (" +
+			gd->GetSpriteData()->GetScriptsError() + ")");
+	}
+	for (const auto& [id, script] : scripts)
+	{
+		for (std::size_t c = 0; c < script.second.size(); ++c)
+		{
+			for (const auto& [name, value, type] : script.second[c].params)
+			{
+				const int* slot = std::get_if<int>(&value);
+				if (type == Behaviours::ParamType::SPRITE_SLOT && slot && *slot >= GAME_SPRITE_SLOTS)
+				{
+					throw std::runtime_error(script.first + " #" + std::to_string(c + 1) + ": " +
+						Behaviours::GetCommand(script.second[c].command).name + ": " + name + " " + std::to_string(*slot) +
+						" names no sprite of the game's " + std::to_string(GAME_SPRITE_SLOTS) + " (0-" +
+						std::to_string(GAME_SPRITE_SLOTS - 1) + ")");
+				}
+			}
+		}
+	}
+	if (const int sequences = GetInputSequenceCount(gd); sequences >= 0)
+	{
+		Behaviours::ValidateInputScripts(scripts, sequences);
+	}
+	Behaviours::Pack(scripts);
+}
+
+bool BehaviourScriptDataViewModel::IsOtherScriptName(int id, const std::wstring& name)
+{
+	static const std::wregex CANONICAL(L"Behaviour[0-9]+");
+	return std::regex_match(name, CANONICAL) &&
+		(id < 0 || id >= Landstalker::Behaviours::MAX_SCRIPTS || name != Landstalker::utf8_to_wstr(Landstalker::Behaviours::GetScriptName(id)));
+}
+
+void BehaviourScriptDataViewModel::NotifyChanged()
+{
+	if (m_change_handler)
+	{
+		m_change_handler();
+	}
+}
+
 void BehaviourScriptDataViewModel::Initialise()
 {
 	m_commands.clear();
+	m_error.clear();
 	if (m_gd && m_script_id >= 0)
 	{
-		m_commands = m_gd->GetSpriteData()->GetScript(m_script_id).second;
+		if (const auto& unread = m_gd->GetSpriteData()->GetScriptsError(); !unread.empty())
+		{
+			// SpriteData loaded no scripts at all: say why, not just that this one is missing.
+			m_error = "The behaviour scripts couldn't be read, so there are none to edit, and the project "
+				"can't be saved as asm or ROM: " + unread;
+			Reset(GetRowCount());
+			return;
+		}
+		try
+		{
+			m_commands = m_gd->GetSpriteData()->GetScript(m_script_id).second;
+		}
+		catch (const std::exception& e)
+		{
+			m_error = e.what();
+		}
 	}
 	Reset(GetRowCount());
 }
 
 void BehaviourScriptDataViewModel::CommitData()
 {
-	if (m_gd && m_script_id >= 0)
+	// Commands are stored as edited, even mid-edit invalid ones (e.g. a goto whose target was
+	// just deleted): Behaviours::Pack() refuses those when the project is saved.
+	if (m_gd && m_script_id >= 0 && m_error.empty())
 	{
-		m_gd->GetSpriteData()->SetScript(m_script_id, m_commands);
+		try
+		{
+			m_gd->GetSpriteData()->SetScript(m_script_id, m_commands);
+		}
+		catch (const std::exception& e)
+		{
+			m_error = e.what();
+		}
 	}
+	NotifyChanged();
 }
 
 unsigned int BehaviourScriptDataViewModel::GetColumnCount() const
@@ -82,7 +231,7 @@ void BehaviourScriptDataViewModel::GetValueByRow(wxVariant& variant, unsigned in
 	switch (col)
 	{
 	case 0:
-		// 1-based, deliberately: this is the same instruction number GotoInstruction's Command
+		// 1-based, deliberately: this is the same instruction number GoToInstruction's Command
 		// parameter targets (see Behaviours::Unpack()'s labels map) and the "# <Command #N>"
 		// numbering the YAML export uses, so the two stay directly cross-referenceable.
 		variant = static_cast<long>(row + 1);
@@ -177,6 +326,6 @@ void BehaviourScriptDataViewModel::InitControl(wxDataViewCtrl* ctrl) const
 	// would force a horizontal scrollbar in the narrower Entity Properties tab).
 	wxDataViewColumn* command_column = new wxDataViewColumn(this->GetColumnHeader(1),
 		new BehaviourCommandDataViewRenderer(wxDATAVIEW_CELL_EDITABLE,
-			[this]() { return GetRowCount(); }), 1, -1, wxALIGN_LEFT);
+			[this]() { return GetRowCount(); }, [this]() { return GetInputSequenceCount(); }), 1, -1, wxALIGN_LEFT);
 	ctrl->InsertColumn(1, command_column);
 }

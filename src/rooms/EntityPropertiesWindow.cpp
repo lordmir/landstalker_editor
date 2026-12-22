@@ -631,13 +631,27 @@ bool EntityPropertiesWindow::ApplyBehaviourNameChange()
 {
     const int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, (*m_entities)[m_id - 1].GetBehaviour());
     const std::wstring behaviour_name = m_ctrl_behaviour_name->GetValue().ToStdWstring();
-    if (!Landstalker::Labels::Update(Landstalker::Labels::C_BEHAVIOURS, behaviour_id, behaviour_name))
+    if (behaviour_name.empty() ||
+        behaviour_name == Landstalker::utf8_to_wstr(Landstalker::Behaviours::GetScriptName(behaviour_id)))
+    {
+        // No label: the script goes by its canonical name (BehaviourNNN).
+        Landstalker::Labels::Remap(Landstalker::Labels::C_BEHAVIOURS, { { behaviour_id, -1 } });
+    }
+    else if (BehaviourScriptDataViewModel::IsOtherScriptName(behaviour_id, behaviour_name))
+    {
+        wxMessageBox(_("This is the canonical name of another behaviour script (BehaviourNNN): "
+            "as a display name it would pass for that script."), _("Invalid Behaviour Name"), wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    else if (!Landstalker::Labels::Update(Landstalker::Labels::C_BEHAVIOURS, behaviour_id, behaviour_name))
     {
         wxMessageBox(_("Behaviour name must be unique and valid."), _("Invalid Behaviour Name"), wxOK | wxICON_ERROR, this);
         return false;
     }
 
-    const wxString display_name = Landstalker::StrWPrintf(L"[%04d] %ls", behaviour_id, behaviour_name.c_str());
+    const std::wstring shown_name = Landstalker::SpriteData::GetBehaviourDisplayName(behaviour_id);
+    m_ctrl_behaviour_name->ChangeValue(shown_name);
+    const wxString display_name = Landstalker::StrWPrintf(L"[%04d] %ls", behaviour_id, shown_name.c_str());
     m_ctrl_behaviour->SetString(behaviour_id, display_name);
     m_ctrl_behaviour_tab->SetString(behaviour_id, display_name);
     return true;

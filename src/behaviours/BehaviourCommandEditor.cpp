@@ -2,6 +2,7 @@
 #include <behaviours/BehaviourCommandDataViewRenderer.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 #include <wx/settings.h>
@@ -34,13 +35,13 @@ wxArrayString BuildCommandChoices()
 {
 	using namespace Landstalker;
 	wxArrayString choices;
-	const int count = static_cast<int>(Behaviours::CommandType::NULL_COMMAND) + 1;
+	const int count = Behaviours::COMMAND_COUNT;
 	choices.Alloc(count);
-	// Command ids are contiguous (0 .. NULL_COMMAND), so the choice index doubles as the id.
+	// Command ids are contiguous (0 .. COMMAND_COUNT - 1), so the choice index doubles as the id.
 	// Hex prefixes match how the commands are documented (the disassembly's $NN numbering).
 	for (int i = 0; i < count; ++i)
 	{
-		choices.Add(wxString::Format("[%02X] %s", i, Behaviours::GetCommandById(i).aliases.front()));
+		choices.Add(wxString::Format("[%02X] %s", i, Behaviours::GetCommandById(i).name));
 	}
 	return choices;
 }
@@ -61,9 +62,10 @@ wxArrayString BuildLookupChoices(int base, int count, const std::function<std::w
 } // namespace
 
 BehaviourCommandEditorCtrl::BehaviourCommandEditorCtrl(wxWindow* parent, const wxRect& rect,
-	const Landstalker::Behaviours::Command& command, int max_label_target)
+	const Landstalker::Behaviours::Command& command, int max_label_target, int input_sequence_count)
 	: wxPanel(parent, wxID_ANY, rect.GetPosition(), rect.GetSize()),
-	  m_max_label_target(std::max(max_label_target, 1)),
+	  m_max_label_target(std::clamp(max_label_target, 1, Landstalker::Behaviours::MAX_SCRIPT_BYTES)),
+	  m_input_sequence_count(input_sequence_count),
 	  m_cell_rect(rect)
 {
 	// Same opaque-background/click-consumption groundwork as ScriptEntryEditorCtrl - this floats
@@ -156,21 +158,14 @@ void BehaviourCommandEditorCtrl::BuildParamFields(const Landstalker::Behaviours:
 		case Behaviours::ParamType::COORDINATE:
 		case Behaviours::ParamType::LONG_COORDINATE:
 		{
+			// Cells / levels in 1/16ths (one pixel each; COORDINATE is one byte, LONG_COORDINATE
+			// two). 4 decimal digits show a sixteenth (0.0625) exactly, so an untouched value
+			// never changes on commit; CollectCommand() snaps typed values to the 1/16 grid.
+			const auto range = Behaviours::GetParamRange(type);
 			auto* spin = new wxSpinCtrlDouble(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 				wxSP_ARROW_KEYS | wxWANTS_CHARS);
-			if (type == Behaviours::ParamType::COORDINATE)
-			{
-				// One byte, in 1/16ths (see Behaviours::Unpack()) - 4 decimal digits shows a
-				// sixteenth (0.0625) exactly, so an untouched value never changes on commit.
-				spin->SetRange(0.0, 255.0 / 16.0);
-				spin->SetDigits(4);
-			}
-			else
-			{
-				// Two bytes, in 1/256ths - 8 digits shows 0.00390625 exactly (same reasoning).
-				spin->SetRange(0.0, 65535.0 / 256.0);
-				spin->SetDigits(8);
-			}
+			spin->SetRange(range.first, range.second);
+			spin->SetDigits(4);
 			spin->SetIncrement(1.0 / 16.0);
 			spin->SetValue(dbl_value);
 			field.ctrl = spin;
@@ -231,16 +226,17 @@ void BehaviourCommandEditorCtrl::BuildParamFields(const Landstalker::Behaviours:
 		case Behaviours::ParamType::UINT16:
 		default:
 		{
-			int min = 0;
-			int max = 255;
-			if (type == Behaviours::ParamType::INT8)
+			// DIRECTION, TILE_SWAP and INPUT_SCRIPT have narrower ranges than a byte. SPRITE_SLOT
+			// takes any byte (an engine's room may have more entities); saving into the game refuses
+			// 15 or more, which the status line reports (BehaviourScriptDataViewModel::CheckScript).
+			const auto range = Behaviours::GetParamRange(type);
+			const int min = static_cast<int>(range.first);
+			int max = static_cast<int>(range.second);
+			if (type == Behaviours::ParamType::INPUT_SCRIPT && m_input_sequence_count >= 0)
 			{
-				min = -128;
-				max = 127;
-			}
-			else if (type == Behaviours::ParamType::UINT16)
-			{
-				max = 65535;
+				// Only the sequences the input playback table has (saving refuses others). With
+				// none, 0 stays selectable and the commit reports why it is refused.
+				max = std::clamp(m_input_sequence_count - 1, min, max);
 			}
 			auto* spin = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 				wxSP_ARROW_KEYS | wxWANTS_CHARS, min, max);
@@ -275,8 +271,14 @@ Landstalker::Behaviours::Command BehaviourCommandEditorCtrl::CollectCommand() co
 		{
 		case Behaviours::ParamType::COORDINATE:
 		case Behaviours::ParamType::LONG_COORDINATE:
-			value = static_cast<wxSpinCtrlDouble*>(field.ctrl)->GetValue();
+		{
+			// wxSpinCtrlDouble doesn't snap typed values to its increment, and the game stores
+			// these in pixels: round to the nearest 1/16 within the type's range.
+			const auto range = Behaviours::GetParamRange(field.type);
+			const double v = static_cast<wxSpinCtrlDouble*>(field.ctrl)->GetValue();
+			value = std::clamp(std::round(v * 16.0) / 16.0, range.first, range.second) + 0.0;
 			break;
+		}
 		case Behaviours::ParamType::FLAG:
 		case Behaviours::ParamType::SOUND:
 		case Behaviours::ParamType::LOW_CUTSCENE:

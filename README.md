@@ -4,6 +4,10 @@ A tool for extracting, viewing, editing and re-inserting the various data struct
 
 This tool can work with assembly files from the Landstalker Disassembly project: [Landstalker Disassembly](https://github.com/lordmir/landstalker_disasm) - It can open one of the top-level ASM files for the desired region (e.g. `landstalker_us_expanded.asm`). This is the best way to edit the game, and this way offers the most flexibility and features (for example, full script editing). Each region's top-level ASM file comes with an `expanded` variant - this expands the available ROM space to 4MB, double the original 2MB, which offers a lot more room for expansion. The editor will run the build process to create the ROM file automatically on save, however it can be built directly by running `build.bat` or `build.sh` in the `landstalker_disasm` folder with the appropriate arguments. See [here](https://github.com/lordmir/landstalker_disasm/blob/master/README.md) for more details.
 
+For disassembly 1.0, open the top-level ASM file for your region. On open, save and build, the editor follows the selected source’s `include` directives. It offers to recover missing `assets_packed/` files only for active `incbin` references listed in the regional ROM manifest. Commented lines, inactive branches and unrelated source files are ignored. For recovery, select the matching original, unmodified 2 MiB ROM. You can select a Steam `.SGD` file directly. The editor verifies the ROM and extracts only missing files, preserving existing edits. Standard and expanded projects share the same assets. Keep the original ROM outside the build output directory to avoid overwriting it when assembling.
+
+When you save as assembly into an empty directory, the editor clones the disassembly (default tag `v1`). It fills in missing assets from the open project or original ROM, reads the regional file paths from the cloned assembly, then writes your edits. When converting a ROM, the editor opens the saved ASM project automatically so you can edit script tables immediately. Subsequent saves update the assembly directory. If the project cannot be reopened, the ROM session stays open.
+
 This tool can also work with the six unedited retail ROM versions. However, the editor is far more restricted in this mode, and editing ROM files directly can be risky as there is less space available for modifications. ROM files built elsewhere (e.g. from the assembly) will not work with the editor - the editor relies on fixed addresses to find the relevant data sections, and the assembly process may reorganize sections internally - meaning the fixed ROM locations won't map to the expected data. It is always recommended to work with Assembly files instead of directly with ROMs if you are planning more complex editing.
 
 # Documentation / User Manual
@@ -92,6 +96,17 @@ cmake --install build --prefix ./install
 The build executable will be put in the `install/bin` directory.
 
 Note: this will automatically attempt to download and build all of the required dependencies. If you don't want this to happen, pass in the `-DINSTALL_DEPS=OFF` parameter to CMake - CMake will then attempt to locate the same dependencies from the system.
+
+## GitHub Actions test data
+
+The Linux and Windows workflows check out the v1 disassembly alongside the editor. Pull requests and builds without ROM secrets run the source-only tests. The script-tree integration tests also need extracted US assets.
+
+To enable those tests on pushes and releases, configure the following Actions secrets in the **editor repository** using the [disassembly CI archive setup](https://github.com/lordmir/landstalker_disasm/blob/v1/README.md).
+
+- `CI_ROMS_REPO` is the private repository name in `OWNER/REPOSITORY` format. Its `v1` release should contain `landstalker_roms.zip` with all six original ROMs.
+- `CI_ROMS_TOKEN` is a fine-grained token with read-only Contents access to that repository.
+
+For local tests, set `LANDSTALKER_DISASM_PATH` to a disassembly checkout with the US assets extracted.
 
 ## Docker
 

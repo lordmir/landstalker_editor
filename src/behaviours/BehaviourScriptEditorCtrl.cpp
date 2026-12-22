@@ -125,6 +125,11 @@ BehaviourScriptEditorCtrl::BehaviourScriptEditorCtrl(wxWindow* parent)
 	hsizer->Add(m_move_up_button, 0, wxALL | wxALIGN_CENTER_VERTICAL, 4);
 	hsizer->Add(m_move_down_button, 0, wxALL | wxALIGN_CENTER_VERTICAL, 4);
 
+	m_status = new wxStaticText(this, wxID_ANY, wxEmptyString);
+	m_status->SetForegroundColour(wxColour(160, 64, 0));
+	vsizer->Add(m_status, 0, wxLEFT | wxRIGHT | wxEXPAND, 6);
+	m_status->Hide();
+
 	m_dvc_ctrl = new wxDataViewCtrl(this, wxID_ANY);
 	vsizer->Add(m_dvc_ctrl, 1, wxALL | wxEXPAND, 5);
 
@@ -212,15 +217,27 @@ void BehaviourScriptEditorCtrl::RecreateModel()
 	if (m_gd && m_behaviour_script >= 0)
 	{
 		m_model = new BehaviourScriptDataViewModel(m_gd, m_behaviour_script);
-		m_model->Initialise();
-		AssociateDataViewModel(m_dvc_ctrl, m_model);
-		m_model->DecRef();
-		m_model->InitControl(m_dvc_ctrl);
-		m_dvc_ctrl->SetSelections({});
-		// InitControl re-created the columns; size the Command column to the current width.
-		FitCommandColumn();
+		if (!m_model->GetError().empty())
+		{
+			// Nothing to edit (SpriteData has no such script): say why rather than offering an
+			// empty list whose edits could not be stored.
+			m_status->SetLabelText(wxString::FromUTF8(m_model->GetError()));
+			m_model->DecRef();
+			m_model = nullptr;
+		}
+		else
+		{
+			AssociateDataViewModel(m_dvc_ctrl, m_model);
+			m_model->DecRef();
+			m_model->InitControl(m_dvc_ctrl);
+			m_model->SetChangeHandler([this]() { UpdateStatus(); });
+			m_dvc_ctrl->SetSelections({});
+			// InitControl re-created the columns; size the Command column to the current width.
+			FitCommandColumn();
+		}
 	}
 	UpdateButtonStates();
+	UpdateStatus();
 	m_dvc_ctrl->Thaw();
 	Thaw();
 }
@@ -304,6 +321,47 @@ void BehaviourScriptEditorCtrl::UpdateButtonStates()
 	m_delete_button->Enable(selected);
 	m_move_up_button->Enable(selected && !IsSelTop());
 	m_move_down_button->Enable(selected && !IsSelBottom());
+}
+
+void BehaviourScriptEditorCtrl::UpdateStatus()
+{
+	wxString text;
+	if (m_model)
+	{
+		// What saving (asm or ROM) would refuse - e.g. a goto made dangling by deleting its
+		// target, which the row only shows in red.
+		const std::string problem = m_model->GetProblem();
+		if (!problem.empty())
+		{
+			text = "Cannot be saved: " + wxString::FromUTF8(problem);
+		}
+		if (m_model->FallsThrough())
+		{
+			// Same wording as the YAML export's comment (BehaviourYamlConverter).
+			const int next = m_behaviour_script + 1;
+			const wxString next_name = (next < Behaviours::MAX_SCRIPTS)
+				? wxString(StrWPrintf(L"[%03d] %ls", next, Behaviours::GetDisplayName(next).c_str()))
+				: wxString("the bytes after the behaviour table");
+			if (!text.empty())
+			{
+				text += "\n";
+			}
+			text += (m_model->GetRowCount() == 0)
+				? "Empty: the game runs " + next_name + " in its place."
+				: "No terminating command: after the last one the game runs on into " + next_name + ".";
+		}
+	}
+	else if (m_gd && m_behaviour_script >= 0)
+	{
+		// RecreateModel() set the load error.
+		text = m_status->GetLabelText();
+	}
+	if (m_status->GetLabelText() != text || m_status->IsShown() != !text.empty())
+	{
+		m_status->SetLabelText(text);
+		m_status->Show(!text.empty());
+		Layout();
+	}
 }
 
 void BehaviourScriptEditorCtrl::OnSelectionChange(wxDataViewEvent& evt)

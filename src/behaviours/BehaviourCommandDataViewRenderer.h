@@ -23,6 +23,8 @@ namespace BehaviourCommand
     // A command of the given type with every parameter present at a sensible default (0/0.0;
     // 1 for LABEL - instruction numbers are 1-based; 256 for HIGH_CUTSCENE - its encodable floor).
     Landstalker::Behaviours::Command MakeDefault(Landstalker::Behaviours::CommandType type);
+    // A COORDINATE / LONG_COORDINATE value (cells or levels, in 1/16ths) as exact decimal text.
+    wxString FormatCoordinate(double value);
 
     // Bubble colours, grouped into rough functional categories (movement, facing, flags, ...).
     struct Style
@@ -36,9 +38,16 @@ namespace BehaviourCommand
 class BehaviourCommandDataViewRenderer : public wxDataViewCustomRenderer
 {
 public:
+    // Why the game cannot run cmd's PlaybackInput sequence (the input playback table has
+    // input_sequence_count sequences, -1 if unknown), or "" if it can or cmd is no PlaybackInput.
+    static std::string InputScriptProblem(const Landstalker::Behaviours::Command& cmd, int input_sequence_count);
+
     // `row_count` reports the live command count of the script being displayed - used to give
-    // GotoInstruction's target parameter a valid range (editor) and flag dangling targets (render).
-    BehaviourCommandDataViewRenderer(wxDataViewCellMode mode, std::function<unsigned int()> row_count);
+    // GoToInstruction's target parameter a valid range (editor) and flag dangling targets (render).
+    // `input_sequence_count` likewise bounds PlaybackInput's InputScript: the number of sequences
+    // in the input playback table, or -1 if unknown.
+    BehaviourCommandDataViewRenderer(wxDataViewCellMode mode, std::function<unsigned int()> row_count,
+        std::function<int()> input_sequence_count = nullptr);
     virtual ~BehaviourCommandDataViewRenderer() {}
 
     virtual bool Render(wxRect rect, wxDC* dc, int state) override;
@@ -72,6 +81,7 @@ private:
     // to display the same value again (which happens on every hover/selection repaint).
     wxString m_raw;
     std::function<unsigned int()> m_row_count;
+    std::function<int()> m_input_sequence_count;
     wxLongLong m_lastEditEndTimeMs = 0;
 
     // Stashed by StartEditing() for CreateEditorCtrl()'s index-cell handling - see

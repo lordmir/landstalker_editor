@@ -1,7 +1,8 @@
 // Editor-side tests for the tree-based script table editor: the ScriptTreeNode builders and
 // ScriptTreeDataViewModel edit paths, ported from the scripttbl proof-of-concept's headless
 // harness. These run against a real disassembly project: set LANDSTALKER_DISASM_PATH to the
-// root of a landstalker_disasm checkout, otherwise the whole suite is skipped.
+// root of a landstalker_disasm checkout with US assets extracted. Source-only v1
+// checkouts can still run the tests that do not use this fixture.
 //
 // The models are exercised headless (no windows are created); only the wxDataViewModel API
 // itself is used, which needs no running wxApp.
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -34,20 +36,21 @@ std::shared_ptr<GameData> LoadDisasm()
         return nullptr;
     }
     const auto root_path = std::filesystem::path(root);
+    if (std::filesystem::exists(root_path / "metadata/rom_assets.csv") &&
+        !std::filesystem::exists(root_path / "assets_packed"))
+    {
+        return nullptr;
+    }
     const auto labels = root_path / "landstalker_labels.yaml";
     if (std::filesystem::exists(labels))
     {
         Labels::LoadData(labels.string());
     }
     const auto asm_file = root_path / "landstalker_us.asm";
-    if (!std::filesystem::exists(asm_file))
-    {
-        return nullptr;
-    }
     auto gd = std::make_shared<GameData>();
     if (!gd->Open(asm_file.string()) || !gd->IsReady())
     {
-        return nullptr;
+        throw std::runtime_error("Could not load " + asm_file.string());
     }
     return gd;
 }
@@ -99,7 +102,7 @@ protected:
     {
         if (!s_gd)
         {
-            GTEST_SKIP() << "LANDSTALKER_DISASM_PATH not set or disassembly could not be loaded";
+            GTEST_SKIP() << "LANDSTALKER_DISASM_PATH is unset or v1 assets have not been extracted";
         }
     }
 

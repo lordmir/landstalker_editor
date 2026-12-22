@@ -17,10 +17,12 @@
 class BehaviourCommandEditorCtrl : public wxPanel
 {
 public:
-    // `max_label_target` bounds LABEL (GotoInstruction target) parameters: the current number of
+    // `max_label_target` bounds LABEL (GoToInstruction target) parameters: the current number of
     // commands in the script, since targets are 1-based instruction numbers.
+    // `input_sequence_count` bounds INPUT_SCRIPT (PlaybackInput) parameters: the number of
+    // sequences in the input playback table, or -1 if unknown (then only the type's range).
     BehaviourCommandEditorCtrl(wxWindow* parent, const wxRect& rect,
-        const Landstalker::Behaviours::Command& command, int max_label_target);
+        const Landstalker::Behaviours::Command& command, int max_label_target, int input_sequence_count = -1);
     virtual ~BehaviourCommandEditorCtrl() = default;
 
     Landstalker::Behaviours::Command GetValue() const;
@@ -62,6 +64,7 @@ private:
     std::vector<ParamField> m_fields;
     wxDataViewRenderer* m_renderer = nullptr;
     int m_max_label_target;
+    int m_input_sequence_count;
     // The cell rect this editor was opened over - FitToContent()'s sizing reference on MSW.
     wxRect m_cell_rect;
 

@@ -1,9 +1,13 @@
 #include <behaviours/BehaviourCommandDataViewRenderer.h>
 #include <behaviours/BehaviourCommandEditor.h>
+#include <behaviours/BehaviourScriptDataViewModel.h>
 
 #include <algorithm>
+#include <stdexcept>
 
+#include <wx/app.h>
 #include <wx/dc.h>
+#include <wx/msgdlg.h>
 #include <wx/settings.h>
 #include <wx/time.h>
 
@@ -21,7 +25,19 @@ namespace BehaviourCommand
 
 std::string Serialise(const Landstalker::Behaviours::Command& cmd)
 {
-	return Landstalker::BehaviourYamlConverter::ToYaml({ cmd });
+	try
+	{
+		return Landstalker::BehaviourYamlConverter::ToYaml({ cmd });
+	}
+	catch (const std::exception& e)
+	{
+		// The library refuses invalid commands (e.g. a goto whose target was deleted). A
+		// comment-only document never deserialises, so the row renders as INVALID and can be
+		// re-edited, instead of the exception escaping a wx event handler.
+		std::string why = e.what();
+		std::replace_if(why.begin(), why.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');
+		return "# invalid: " + why + "\n";
+	}
 }
 
 std::optional<Landstalker::Behaviours::Command> Deserialise(const std::string& yaml)
@@ -38,6 +54,23 @@ std::optional<Landstalker::Behaviours::Command> Deserialise(const std::string& y
 	{
 	}
 	return std::nullopt;
+}
+
+wxString FormatCoordinate(double value)
+{
+	// Exact: a coordinate is a whole number of 1/16ths, which 4 decimals always show in full
+	// (%g's 6 significant digits would show 4095.9375 as 4095.94).
+	// The locale's decimal separator, as the spin control editing it shows.
+	wxString text = wxString::Format("%.4f", value + 0.0);
+	while (text.EndsWith("0"))
+	{
+		text.RemoveLast();
+	}
+	if (text.EndsWith(".") || text.EndsWith(","))
+	{
+		text.RemoveLast();
+	}
+	return text == "-0" ? wxString("0") : text;
 }
 
 Landstalker::Behaviours::Command MakeDefault(Landstalker::Behaviours::CommandType type)
@@ -72,10 +105,10 @@ Landstalker::Behaviours::Command MakeDefault(Landstalker::Behaviours::CommandTyp
 Style GetStyle(Landstalker::Behaviours::CommandType type)
 {
 	using namespace Landstalker;
-	// Categorised by the command's primary alias rather than enumerating all ~105 enum values -
-	// the aliases follow consistent naming (Turn*/SetDir*/Move*/...), and this only ever picks a
-	// bubble colour, so an imperfect match for a new command is cosmetic.
-	const std::string& name = Behaviours::GetCommand(type).aliases.front();
+	// Categorised by the command's name rather than enumerating all 104 enum values - the names
+	// follow consistent naming (Turn*/SetDir*/Move*/...), and this only ever picks a bubble
+	// colour, so an imperfect match for a new command is cosmetic.
+	const std::string& name = Behaviours::GetCommand(type).name;
 	auto starts_with = [&name](const char* prefix)
 	{
 		return name.rfind(prefix, 0) == 0;
@@ -112,8 +145,8 @@ Style GetStyle(Landstalker::Behaviours::CommandType type)
 	{
 		return { wxColour("ORANGE"), *wxBLACK };
 	}
-	if (starts_with("Pause") || starts_with("Wait") || starts_with("Goto") || starts_with("Repeat") ||
-		name == "Freeze" || name == "Null")
+	if (starts_with("Pause") || starts_with("Wait") || starts_with("GoTo") || starts_with("Repeat") ||
+		name == "Freeze")
 	{
 		return { wxColour("MAROON"), *wxWHITE };
 	}
@@ -122,10 +155,34 @@ Style GetStyle(Landstalker::Behaviours::CommandType type)
 
 } // namespace BehaviourCommand
 
-BehaviourCommandDataViewRenderer::BehaviourCommandDataViewRenderer(wxDataViewCellMode mode, std::function<unsigned int()> row_count)
+BehaviourCommandDataViewRenderer::BehaviourCommandDataViewRenderer(wxDataViewCellMode mode, std::function<unsigned int()> row_count,
+	std::function<int()> input_sequence_count)
 	: wxDataViewCustomRenderer("string", mode, wxALIGN_LEFT),
-	  m_row_count(std::move(row_count))
+	  m_row_count(std::move(row_count)),
+	  m_input_sequence_count(std::move(input_sequence_count))
 {
+}
+
+std::string BehaviourCommandDataViewRenderer::InputScriptProblem(const Landstalker::Behaviours::Command& cmd, int input_sequence_count)
+{
+	using namespace Landstalker;
+	if (input_sequence_count < 0 || cmd.command != Behaviours::CommandType::PLAYBACK_INPUT)
+	{
+		return {};
+	}
+	// The library's check and wording (it runs again when saving), without the script and
+	// command number it prefixes, which a lone command doesn't have.
+	const std::string prefix = Behaviours::GetScriptName(0) + " command #1: ";
+	try
+	{
+		Behaviours::ValidateInputScripts({ { 0, { Behaviours::GetScriptName(0), { cmd } } } }, input_sequence_count);
+	}
+	catch (const std::exception& e)
+	{
+		const std::string why = e.what();
+		return why.rfind(prefix, 0) == 0 ? why.substr(prefix.size()) : why;
+	}
+	return {};
 }
 
 bool BehaviourCommandDataViewRenderer::Render(wxRect rect, wxDC* dc, int state)
@@ -139,7 +196,7 @@ bool BehaviourCommandDataViewRenderer::Render(wxRect rect, wxDC* dc, int state)
 	}
 	const auto& def = Landstalker::Behaviours::GetCommand(m_value->command);
 	const auto style = BehaviourCommand::GetStyle(m_value->command);
-	InsertRenderBubble(rect, dc, state, def.aliases.front(), style.bg, LABEL_WIDTH, &bold, &style.fg);
+	InsertRenderBubble(rect, dc, state, def.name, style.bg, LABEL_WIDTH, &bold, &style.fg);
 	for (const auto& param : m_value->params)
 	{
 		RenderParameter(rect, dc, state, param);
@@ -165,14 +222,38 @@ void BehaviourCommandDataViewRenderer::RenderParameter(wxRect& rect, wxDC* dc, i
 	case Behaviours::ParamType::COORDINATE:
 	case Behaviours::ParamType::LONG_COORDINATE:
 		InsertRenderLabel(rect, dc, state,
-			StrPrintf("%g", std::holds_alternative<double>(value) ? std::get<double>(value) : 0.0),
+			BehaviourCommand::FormatCoordinate(std::holds_alternative<double>(value) ? std::get<double>(value) : 0.0),
 			PARAM_VALUE_WIDTH);
 		break;
 	case Behaviours::ParamType::LABEL:
 	{
-		// A dangling target would trip Behaviours::Pack()'s label lookup at ROM build time -
-		// flag it in red the moment it becomes dangling (e.g. after deleting the target row).
+		// The target's command number. Behaviours::Pack() refuses a dangling target when the
+		// project is saved - flag it in red the moment it becomes dangling (e.g. after deleting
+		// the target row).
 		const bool valid = int_value >= 1 && int_value <= static_cast<int>(m_row_count ? m_row_count() : 0);
+		InsertRenderLabel(rect, dc, state, StrPrintf("%d", int_value), PARAM_VALUE_WIDTH,
+			nullptr, valid ? nullptr : wxRED);
+		break;
+	}
+	case Behaviours::ParamType::INPUT_SCRIPT:
+	{
+		// Saving refuses a sequence the input playback table lacks (PlaybackInput would run
+		// past the table's end): red, as for a dangling goto.
+		const int sequences = m_input_sequence_count ? m_input_sequence_count() : -1;
+		const bool valid = sequences < 0 || int_value < sequences;
+		InsertRenderLabel(rect, dc, state, StrPrintf("%d", int_value), PARAM_VALUE_WIDTH,
+			nullptr, valid ? nullptr : wxRED);
+		if (Labels::Exists(Labels::C_INPUT_SCRIPT, int_value))
+		{
+			InsertRenderLabel(rect, dc, state, *Labels::Get(Labels::C_INPUT_SCRIPT, int_value), 100, &italic_tt);
+		}
+		break;
+	}
+	case Behaviours::ParamType::SPRITE_SLOT:
+	{
+		// Saving into the game refuses a slot its sprite table lacks (SpriteData's write back):
+		// red, as for a dangling goto.
+		const bool valid = int_value < BehaviourScriptDataViewModel::GAME_SPRITE_SLOTS;
 		InsertRenderLabel(rect, dc, state, StrPrintf("%d", int_value), PARAM_VALUE_WIDTH,
 			nullptr, valid ? nullptr : wxRED);
 		break;
@@ -347,7 +428,7 @@ wxWindow* BehaviourCommandDataViewRenderer::CreateEditorCtrl(wxWindow* parent, w
 		cmd = BehaviourCommand::MakeDefault(Landstalker::Behaviours::CommandType::PAUSE);
 	}
 	auto* editor = new BehaviourCommandEditorCtrl(parent, labelRect, *cmd,
-		static_cast<int>(m_row_count ? m_row_count() : 0));
+		static_cast<int>(m_row_count ? m_row_count() : 0), m_input_sequence_count ? m_input_sequence_count() : -1);
 	editor->SetRenderer(this);
 	BindDataViewEditorEscapeEnter(editor, this);
 
@@ -403,7 +484,31 @@ bool BehaviourCommandDataViewRenderer::GetValueFromEditorCtrl(wxWindow* ctrl, wx
 	{
 		return false;
 	}
-	// FromUTF8 - see BehaviourScriptDataViewModel::GetValueByRow()'s comment.
-	value = wxString::FromUTF8(BehaviourCommand::Serialise(editor->GetValue()));
+	// Not Serialise(): an edit the library refuses is reported and rejected rather than
+	// committed as an INVALID row. CollectCommand() keeps values in range and on 1/16ths, so
+	// this is a backstop.
+	try
+	{
+		const auto cmd = editor->GetValue();
+		const std::string input_problem = InputScriptProblem(cmd, m_input_sequence_count ? m_input_sequence_count() : -1);
+		if (!input_problem.empty())
+		{
+			throw std::runtime_error(input_problem);
+		}
+		// FromUTF8 - see BehaviourScriptDataViewModel::GetValueByRow()'s comment.
+		value = wxString::FromUTF8(Landstalker::BehaviourYamlConverter::ToYaml({ cmd }));
+	}
+	catch (const std::exception& e)
+	{
+		// Deferred: this runs inside FinishEditing() (often from the editor's focus loss), and
+		// a modal dialog shown while the editor still exists would move the focus again and
+		// re-enter it. Returning false discards the edit, leaving the row as it was.
+		const wxString message = wxString::FromUTF8(e.what());
+		wxTheApp->CallAfter([message]()
+		{
+			wxMessageBox(message + "\n\nThe edit was not applied.", "Invalid behaviour command", wxOK | wxICON_ERROR);
+		});
+		return false;
+	}
 	return true;
 }

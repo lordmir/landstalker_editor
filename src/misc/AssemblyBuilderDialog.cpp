@@ -1,4 +1,5 @@
 #include <misc/AssemblyBuilderDialog.h>
+#include <main/AssemblyAssets.h>
 #include <wxresource/wxcrafter.h>
 
 #include <algorithm>
@@ -142,7 +143,7 @@ const AssemblyBuilderDialog::ConfigDefaults& AssemblyBuilderDialog::GetDefaults(
     static const ConfigDefaults defaults = {
         /* clonecmd */         "git clone {URL} --branch {TAG} --single-branch .",
         /* cloneurl */         "https://github.com/lordmir/landstalker_disasm.git",
-        /* clonetag */         "v0.4",
+        /* clonetag */         "v1",
 #ifdef __WXMSW__
         /* assembler */        ".\\tools\\build\\asm68k.exe",
         // Blank flags/output mean "derive from build.yaml / the project region".
@@ -291,7 +292,9 @@ void AssemblyBuilderDialog::InitConfig(wxConfig* config)
         {
             config->Write("/build/outname", "");
         }
-        if (config->Read("/build/clonetag") == "0.3")
+        if (config->Read("/build/clonetag") == "0.3" ||
+            (config->Read("/build/clonetag") == "v0.4" &&
+             config->Read("/build/cloneurl", defaults.cloneurl) == defaults.cloneurl))
         {
             config->Write("/build/clonetag", defaults.clonetag);
         }
@@ -662,12 +665,85 @@ bool AssemblyBuilderDialog::DoClone()
     return true;
 }
 
+static AssemblyAssets::Project AssetProject(const wxString& source, const wxString& region,
+    const std::vector<std::pair<wxString, wxString>>& defines)
+{
+    AssemblyAssets::Project project{source.ToStdString(), region.Lower().ToStdString(), {}};
+    for (const auto& [name, value] : defines)
+        project.defines[name.ToStdString()] = value.ToStdString();
+    return project;
+}
+
+static bool RecoverMissingAssets(wxWindow* parent, const AssemblyAssets::Project& project)
+{
+    const auto region = wxString(project.region).Upper();
+    auto missing = AssemblyAssets::FindMissing(project);
+    if (missing.empty())
+        return true;
+
+    const auto first = missing.front().path.lexically_relative(project.source.parent_path());
+    const auto message = wxString::Format(
+        "Missing assembly assets: %zu\n%s\n\nSelect an original %s ROM to restore the missing files. "
+        "Existing files will be preserved.", missing.size(), wxString(first.string()), region);
+    if (wxMessageBox(message, "Missing assembly assets", wxOK | wxCANCEL | wxICON_INFORMATION, parent) != wxOK)
+        return false;
+
+    wxFileDialog picker(parent, "Select an original " + region + " ROM", wxEmptyString, wxEmptyString,
+        "ROM files (*.bin, *.md, *.sgd)|*.bin;*.BIN;*.md;*.MD;*.sgd;*.SGD|All files|*",
+        wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+    while (picker.ShowModal() == wxID_OK)
+    {
+        try
+        {
+            wxBusyCursor busy;
+            // The project may have changed while the picker was open.
+            missing = AssemblyAssets::FindMissing(project);
+            if (!missing.empty())
+                AssemblyAssets::Extract(missing, project.region, picker.GetPath().ToStdString());
+            return true;
+        }
+        catch (const std::runtime_error& error)
+        {
+            if (wxMessageBox(wxString(error.what()) + "\n\nTry again?", "Unable to extract " + region + " assets",
+                             wxYES_NO | wxICON_ERROR, parent) != wxYES)
+                return false;
+            missing = AssemblyAssets::FindMissing(project);
+            if (missing.empty())
+                return true;
+        }
+    }
+    return false;
+}
+
+bool AssemblyBuilderDialog::PrepareAssemblyAssets(wxWindow* parent, const wxString& source)
+{
+    const auto build = BuildName(project_region, project_expanded);
+    wxString defines;
+    if (config_store)
+        config_store->Read("/build/" + build + "/defines", &defines);
+    if (defines.empty())
+        defines = GetDefaultDefines(build);
+    return RecoverMissingAssets(parent, AssetProject(source, project_region, ParseDefines(defines)));
+}
+
 bool AssemblyBuilderDialog::DoSave()
 {
     Log("Updating assembly...\n", *wxBLUE);
     try
     {
-        auto future = std::async(std::launch::async, [this] { return m_gd->Save(m_dir.ToStdString()); });
+        const auto settings = ResolveBuildSettings();
+        const auto source = wxFileName(m_dir, wxFileName(settings.source).GetFullName()).GetFullPath();
+        const auto project = AssetProject(source, project_region, settings.defines);
+        if (m_gd->GetBasePath() != project.source.parent_path())
+            AssemblyAssets::Seed(project, *m_gd, m_rom.get());
+        if (!RecoverMissingAssets(this, project))
+        {
+            Log("Asset recovery cancelled. Assembly was not saved.\n", *wxRED);
+            return false;
+        }
+        auto future = std::async(std::launch::async, [this, project] {
+            return AssemblyAssets::SaveProject(*m_gd, project);
+        });
         double prog_value = -1.0;
         do
         {
@@ -682,6 +758,14 @@ bool AssemblyBuilderDialog::DoSave()
         } while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready);
         if (future.get())
         {
+            // Saving can change the generated include lists. Validate the new
+            // references before reporting success or starting the assembler.
+            if (!RecoverMissingAssets(this, project))
+            {
+                Log("Assembly written, but asset recovery was cancelled.\n", *wxRED);
+                return false;
+            }
+            m_saved_assembly_path = source;
             Log("Done!\n", wxColor(0, 128, 0));
             return true;
         }
@@ -855,6 +939,10 @@ AssemblyBuilderDialog::BuildSettings AssemblyBuilderDialog::ResolveBuildSettings
     {
         settings.defines = ParseDefines(custom_defines);
     }
+    // An opened project can have a custom top-level filename. Use the same
+    // entry point for recovery, saving and assembling it in place.
+    if (!m_gd->GetAsmFilename().empty() && m_gd->GetBasePath() == std::filesystem::path(m_dir.ToStdString()))
+        settings.source = m_gd->GetAsmFilename().filename().string();
     wxFileName source_name(settings.source);
     source_name.SetExt("sym");
     settings.symbol = source_name.GetFullName();
@@ -1017,6 +1105,20 @@ bool AssemblyBuilderDialog::DoSaveToRom()
             Log(Landstalker::StrPrintf("%s... (%d%% complete)\n", progress.first.c_str(), static_cast<int>(prog_value * 100.0)));
 
         } while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready);
+        try
+        {
+            // Rethrows anything RefreshPendingWrites threw (e.g. a behaviour script that
+            // Behaviours::Pack() refuses). The pending writes are then incomplete, so
+            // nothing may be injected or committed.
+            future.get();
+        }
+        catch (const std::exception& e)
+        {
+            Log(_("Error encountered during data generation: ") + e.what() + "\n", *wxRED);
+            m_gd->AbandomRomInjection();
+            Log("ROM Injection abandoned.\n", *wxRED);
+            return false;
+        }
     }
     auto result = m_gd->GetPendingWrites();
     bool warning = false;

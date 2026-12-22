@@ -1,4 +1,5 @@
 #include <main/MainFrame.h>
+#include <main/AssemblyAssets.h>
 
 #include <fstream>
 #include <sstream>
@@ -280,7 +281,7 @@ void MainFrame::OpenRomFile(const wxString& path)
             this->SetLabel("Landstalker Editor - " + m_rom.get_description());
             m_asmfile = false;
             m_built_rom = path;
-            AssemblyBuilderDialog::SetProjectRegion("US");
+            AssemblyBuilderDialog::SetProjectRegion(AssemblyAssets::Region(m_rom));
             InitUI();
         }
     }
@@ -292,6 +293,32 @@ void MainFrame::OpenRomFile(const wxString& path)
     SetMode(Mode::NONE);
 }
 
+static std::shared_ptr<Landstalker::GameData> LoadAssembly(wxWindow* parent, const wxString& path)
+{
+    auto game = std::make_shared<Landstalker::GameData>();
+    const auto source = path.ToStdString();
+    auto future = std::async(std::launch::async, [game, source] { return game->Open(source); });
+    wxProgressDialog dialog("Opening ASM", "Reading data from ASM", 100, parent);
+    do
+    {
+        auto progress = game->GetProgress();
+        dialog.Update(static_cast<int>(5.0 + progress.second * 90.0), progress.first);
+    } while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready);
+    if (!future.get() || !game->IsReady())
+        throw std::runtime_error("Error opening ASM");
+    dialog.Update(99, "Preparing User Interface");
+    return game;
+}
+
+void MainFrame::ActivateAssembly(const wxString& path, std::shared_ptr<Landstalker::GameData> game)
+{
+    m_g = std::move(game);
+    m_asmfile = true;
+    m_last_asm = wxFileName(path).GetPath();
+    SetLabel("Landstalker Editor - " + path);
+    InitUI();
+}
+
 void MainFrame::OpenAsmFile(const wxString& path)
 {
     try
@@ -300,34 +327,12 @@ void MainFrame::OpenAsmFile(const wxString& path)
         {
             return;
         }
-        OpenLabelsFile(std::filesystem::path(path.ToStdString()).parent_path().string());
-        m_g = std::make_shared<Landstalker::GameData>();
-        {
-            auto future = std::async(std::launch::async, [this, &path] { return m_g->Open(path.ToStdString()); });
-            auto dialog = wxProgressDialog("Opening ASM", "Reading data from ASM", 100, this);
-            do
-            {
-                wxYield();
-                auto progress = m_g->GetProgress();
-                dialog.Update(static_cast<int>(5.0 + progress.second * 90.0), progress.first);
-
-            } while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready);
-            if (!future.get())
-            {
-                throw std::runtime_error("Error opening ASM");
-            }
-            if (!m_g->IsReady())
-            {
-                throw std::runtime_error("Error opening ASM");
-            }
-            dialog.Update(99, "Preparing User Interface");
-            this->SetLabel("Landstalker Editor - " + path);
-            wxFileName name(path);
-            m_asmfile = true;
-            m_last_asm = name.GetPath();
-            AssemblyBuilderDialog::SetProjectRegionFromAsm(path);
-            InitUI();
-        }
+        const auto project = std::filesystem::path(path.ToStdString()).parent_path();
+        AssemblyBuilderDialog::SetProjectRegionFromAsm(path);
+        if (!AssemblyBuilderDialog::PrepareAssemblyAssets(this, path))
+            return;
+        OpenLabelsFile(project.string());
+        ActivateAssembly(path, LoadAssembly(this, path));
     }
     catch (const std::runtime_error& e)
     {
@@ -752,31 +757,52 @@ MainFrame::ReturnCode MainFrame::SaveAsAsm(std::string path)
             {
                 editor.second->CommitPendingEdits();
             }
-            AssemblyBuilderDialog bdlg(this, path, m_g);
+            AssemblyBuilderDialog bdlg(this, path, m_g, AssemblyBuilderDialog::Func::SAVE_ASM,
+                m_asmfile ? nullptr : std::make_shared<Landstalker::Rom>(m_rom));
             bdlg.ShowModal();
-            if (bdlg.DidOperationSucceed())
+            if (!bdlg.DidOperationSucceed())
+                return ReturnCode::ERR;
+            SaveLabelsFile(path);
+            const auto source = bdlg.GetSavedAssemblyPath();
+            if (!m_asmfile)
             {
+                // Keep the ROM session alive until the exported project, including
+                // assembly-only script tables, has loaded successfully.
+                std::shared_ptr<Landstalker::GameData> assembly;
+                try
+                {
+                    assembly = LoadAssembly(this, source);
+                }
+                catch (const std::exception& error)
+                {
+                    wxMessageBox("The assembly was saved, but could not be opened. "
+                                 "The ROM project is still open.\n\n" + source + "\n" + error.what(),
+                                 "Unable to open saved assembly", wxOK | wxICON_ERROR, this);
+                    return ReturnCode::OK;
+                }
+                CloseFiles(true);
+                AssemblyBuilderDialog::SetProjectRegionFromAsm(source);
+                ActivateAssembly(source, std::move(assembly));
+                m_filehistory->AddFileToHistory(source);
+            }
+            else
+            {
+                // Saving an existing assembly keeps the active editor and selection.
+                m_g->Landstalker::DataManager::Open(std::filesystem::path(path) / m_g->GetAsmFilename().filename());
                 m_last_asm = path;
-                m_last = path;
-                m_last_was_asm = true;
-                m_mnu_save->Enable(true);
-                m_mnu_build_asm->Enable(true);
+            }
+            m_last = path;
+            m_last_was_asm = true;
+            m_mnu_save->Enable(true);
 
-                auto romfile = wxFileName(path, "");
-                romfile.SetFullName(bdlg.GetBuiltRomName());
-                if (romfile.Exists())
+            const auto built = bdlg.GetBuiltRomName();
+            if (!built.empty())
+            {
+                wxFileName romfile(path, built);
+                if (romfile.FileExists())
                 {
                     m_built_rom = romfile.GetFullPath();
                     m_mnu_run_emu->Enable(true);
-                }
-                SaveLabelsFile(path);
-                // Re-root the project at the saved directory (path only, no reload) so later reads
-                // - the asm symbol harvester, labels, a subsequent plain Save - use it rather than
-                // the originally-opened directory.
-                const auto asm_name = m_g->GetAsmFilename().filename();
-                if (!asm_name.empty())
-                {
-                    m_g->Landstalker::DataManager::Open(std::filesystem::path(path) / asm_name);
                 }
             }
         }
