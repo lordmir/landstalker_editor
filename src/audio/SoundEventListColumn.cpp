@@ -47,7 +47,35 @@ public:
 		Refresh();
 	}
 
+	void Highlight(long row)
+	{
+		if (row >= GetItemCount()) row = -1;
+		if (row == m_current) return;
+		const long previous = m_current;
+		m_current = row;
+		if (previous >= 0 && previous < GetItemCount()) RefreshItem(previous);
+		if (row >= 0)
+		{
+			// Reveal the leading or trailing edge of the desired page. This
+			// follows jumps in either direction without moving the selection.
+			const long page = std::max(1, GetCountPerPage());
+			const long top = GetTopItem();
+			const long target = std::clamp(row - page / 2, 0L, std::max(0L, GetItemCount() - page));
+			if (target < top) EnsureVisible(target);
+			if (target > top) EnsureVisible(target + page - 1);
+			RefreshItem(row);
+		}
+	}
+
 private:
+	wxItemAttr* OnGetItemAttr(long item) const override
+	{
+		return item == m_current ? &m_highlight : nullptr;
+	}
+
+	long m_current = -1;
+	mutable wxItemAttr m_highlight{wxColour(32, 32, 32), wxColour(255, 215, 92), wxNullFont};
+
 	wxString OnGetItemText(long item, long column) const override
 	{
 		if (item < 0 || static_cast<std::size_t>(item) >= m_events.size()) return {};
@@ -126,6 +154,17 @@ void SoundEventListColumn::Refresh()
 	m_list->SetEvents(m_kind, m_get());
 }
 
+void SoundEventListColumn::SetPlayback(bool active, long row)
+{
+	if (active != m_playing)
+	{
+		m_playing = active;
+		for (auto* button : {m_add_btn, m_del_btn, m_up_btn, m_down_btn})
+			button->Enable(!active);
+	}
+	m_list->Highlight(active ? row : -1);
+}
+
 bool SoundEventListColumn::HasListFocus() const
 {
 	return m_list->HasFocus();
@@ -152,6 +191,7 @@ void SoundEventListColumn::SelectRow(long row)
 
 void SoundEventListColumn::InsertDefault(SoundEventInsertKind kind)
 {
+	if (m_playing) return;
 	auto events = m_get();
 	const long sel = m_list->GetFirstSelected();
 	const std::size_t pos = (sel >= 0) ? static_cast<std::size_t>(sel) + 1 : events.size();
@@ -163,6 +203,7 @@ void SoundEventListColumn::InsertDefault(SoundEventInsertKind kind)
 
 void SoundEventListColumn::DeleteSelected()
 {
+	if (m_playing) return;
 	const long sel = m_list->GetFirstSelected();
 	if (sel < 0)
 	{
@@ -184,6 +225,7 @@ void SoundEventListColumn::DeleteSelected()
 
 void SoundEventListColumn::MoveSelected(int direction)
 {
+	if (m_playing) return;
 	const long sel = m_list->GetFirstSelected();
 	if (sel < 0)
 	{
@@ -203,6 +245,7 @@ void SoundEventListColumn::MoveSelected(int direction)
 
 void SoundEventListColumn::EditSelected()
 {
+	if (m_playing) return;
 	const long sel = m_list->GetFirstSelected();
 	if (sel < 0)
 	{
@@ -251,6 +294,7 @@ void SoundEventListColumn::BuildInsertMenu(wxMenu& menu, std::vector<SoundEventI
 
 void SoundEventListColumn::ShowMenuOn(wxWindow* window, const wxPoint* client_pos)
 {
+	if (m_playing) return;
 	wxMenu menu;
 	std::vector<SoundEventInsertKind> kinds;
 	BuildInsertMenu(menu, kinds);
@@ -279,6 +323,7 @@ void SoundEventListColumn::OnItemActivated(wxListEvent&)
 
 void SoundEventListColumn::OnContextMenu(wxContextMenuEvent& evt)
 {
+	if (m_playing) return;
 	wxPoint pos = evt.GetPosition();
 	if (pos == wxDefaultPosition)
 	{

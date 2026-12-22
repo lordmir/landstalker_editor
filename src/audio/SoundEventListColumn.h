@@ -46,6 +46,7 @@ public:
     // Repopulates the list from GetEventsFn() - call after Set*() elsewhere changes this channel's
     // data (e.g. the owning frame loading a different pool entry).
     void Refresh();
+    void SetPlayback(bool active, long row);
 
     bool HasListFocus() const;
     void SetFocus();
@@ -71,6 +72,7 @@ private:
     wxButton* m_up_btn = nullptr;
     wxButton* m_down_btn = nullptr;
 
+    bool m_playing = false;
     SoundEventChannelKind m_kind;
     GetEventsFn m_get;
     SetEventsFn m_set;

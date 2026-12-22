@@ -150,6 +150,18 @@ void MusicEditorFrame::BuildUI()
 	m_size_label = new wxStaticText(detail_panel, wxID_ANY, wxEmptyString);
 	detail_grid->Add(m_size_label, 0, wxALIGN_CENTER_VERTICAL);
 	detail_box->Add(detail_grid, 0, wxEXPAND | wxALL, 6);
+	m_transport = new AudioTransport(detail_panel, AudioTransport::Kind::Music, [this] { CommitPendingEdits(); },
+		[this](bool active, const AudioTransport::Positions& rows)
+		{
+			for (std::size_t ch = 0; ch < m_columns.size(); ++ch)
+				m_columns[ch]->SetPlayback(active, rows[ch]);
+		});
+	detail_box->Add(m_transport, 0, wxEXPAND | wxBOTTOM, 6);
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event)
+	{
+		if (!event.IsShown()) m_transport->Select(nullptr, 0);
+		event.Skip();
+	});
 	top->Add(detail_box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
 	auto* channels_box = new wxStaticBoxSizer(wxVERTICAL, m_panel, "Channel Data");
@@ -176,13 +188,6 @@ void MusicEditorFrame::BuildUI()
 	m_panel->FitInside();
 
 	auto* outer = new wxBoxSizer(wxVERTICAL);
-	m_transport = new AudioTransport(this, AudioTransport::Kind::Music, [this] { CommitPendingEdits(); });
-	outer->Add(m_transport, 0, wxEXPAND);
-	Bind(wxEVT_SHOW, [this](wxShowEvent& event)
-	{
-		if (!event.IsShown()) m_transport->Select(nullptr, 0);
-		event.Skip();
-	});
 	outer->Add(m_panel, 1, wxEXPAND);
 	SetSizer(outer);
 

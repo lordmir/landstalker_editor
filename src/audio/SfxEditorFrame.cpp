@@ -165,7 +165,18 @@ void SfxEditorFrame::BuildUI()
 	m_panel->FitInside();
 
 	auto* outer = new wxBoxSizer(wxVERTICAL);
-	m_transport = new AudioTransport(this, AudioTransport::Kind::Sfx, [this] { CommitPendingEdits(); });
+	m_transport = new AudioTransport(this, AudioTransport::Kind::Sfx, [this] { CommitPendingEdits(); },
+		[this](bool active, const AudioTransport::Positions& rows)
+		{
+			// Overlay effects display FM4-FM6 in the first three columns.
+			m_type_ctrl->Enable(!active);
+			const bool full = IsFullType(m_type_ctrl->GetValue());
+			for (std::size_t ch = 0; ch < m_columns.size(); ++ch)
+			{
+				const long row = full ? rows[ch] : (ch < MusicData::SFX_OVERLAY_CHANNEL_COUNT ? rows[ch + 3] : -1);
+				m_columns[ch]->SetPlayback(active, row);
+			}
+		});
 	outer->Add(m_transport, 0, wxEXPAND);
 	Bind(wxEVT_SHOW, [this](wxShowEvent& event)
 	{

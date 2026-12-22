@@ -2,6 +2,7 @@
 #define LANDSTALKER_AUDIO_TRANSPORT_H
 
 #include <audio/CubePreview.h>
+#include <array>
 #include <functional>
 #include <memory>
 #include <wx/panel.h>
@@ -14,7 +15,9 @@ class AudioTransport final : public wxPanel
 {
 public:
 	using Kind = CubePreview::Kind;
-	AudioTransport(wxWindow* parent, Kind kind, std::function<void()> commit);
+	using Positions = std::array<long, 10>; // Cube channel order, -1 for an idle channel
+	using OnPosition = std::function<void(bool active, const Positions&)>;
+	AudioTransport(wxWindow* parent, Kind kind, std::function<void()> commit, OnPosition onPosition);
 	~AudioTransport() override;
 	void Select(std::shared_ptr<Landstalker::GameData> game, std::size_t index);
 
@@ -24,9 +27,11 @@ private:
 	void Stop();
 	void TogglePause();
 	void UpdateControls();
+	void UpdatePositions();
 
 	const Kind m_kind;
 	std::function<void()> m_commit;
+	OnPosition m_onPosition;
 	std::shared_ptr<Landstalker::GameData> m_game;
 	std::size_t m_index = 0;
 	std::unique_ptr<Playback> m_playback;

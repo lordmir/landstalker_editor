@@ -62,8 +62,8 @@ struct AudioTransport::Playback
 	std::atomic<bool> failed{false};
 };
 
-AudioTransport::AudioTransport(wxWindow* parent, Kind kind, std::function<void()> commit)
-	: wxPanel(parent), m_kind(kind), m_commit(std::move(commit)), m_timer(this)
+AudioTransport::AudioTransport(wxWindow* parent, Kind kind, std::function<void()> commit, OnPosition onPosition)
+	: wxPanel(parent), m_kind(kind), m_commit(std::move(commit)), m_onPosition(std::move(onPosition)), m_timer(this)
 {
 	auto* row = new wxBoxSizer(wxHORIZONTAL);
 	m_play = new wxButton(this, wxID_ANY, "Play");
@@ -89,6 +89,10 @@ AudioTransport::AudioTransport(wxWindow* parent, Kind kind, std::function<void()
 		{
 			Stop();
 		}
+		else if (!m_paused)
+		{
+			UpdatePositions();
+		}
 	}, m_timer.GetId());
 	UpdateControls();
 }
@@ -111,7 +115,8 @@ void AudioTransport::Play()
 		m_commit();
 		m_playback = std::make_unique<Playback>(CubePreview::Prepare(*m_game, m_kind, m_index));
 		m_playback->Start();
-		m_timer.Start(50);
+		m_timer.Start(33);
+		UpdatePositions();
 		UpdateControls();
 	}
 	catch (const std::exception& ex)
@@ -124,7 +129,11 @@ void AudioTransport::Play()
 void AudioTransport::Stop()
 {
 	m_timer.Stop();
-	m_playback.reset();
+	if (m_playback)
+	{
+		m_playback.reset();
+		UpdatePositions();
+	}
 	m_paused = false;
 	UpdateControls();
 }
@@ -136,6 +145,7 @@ void AudioTransport::TogglePause()
 	if (m_paused ? SDL_ResumeAudioStreamDevice(stream) : SDL_PauseAudioStreamDevice(stream))
 	{
 		m_paused = !m_paused;
+		UpdatePositions();
 		UpdateControls();
 	}
 	else
@@ -155,4 +165,23 @@ void AudioTransport::UpdateControls()
 	m_stop->Enable(m_playback != nullptr);
 	m_status->SetLabel(!m_playback ? "Stopped" : m_paused ? "Paused" : "Playing");
 	Layout();
+}
+
+void AudioTransport::UpdatePositions()
+{
+	Positions rows;
+	rows.fill(-1);
+	// SDL serializes the render callback with this lock. Release it before
+	// touching any windows, especially when several channels need to scroll.
+	if (m_playback && SDL_LockAudioStream(m_playback->stream))
+	{
+		for (uint8_t ch = 0; ch < rows.size(); ++ch)
+		{
+			CubeChannelEvent event{};
+			if (Cube_GetChannelEvent(m_playback->driver.get(), ch, 0, &event))
+				rows[ch] = static_cast<long>(event.index);
+		}
+		SDL_UnlockAudioStream(m_playback->stream);
+	}
+	m_onPosition(m_playback != nullptr, rows);
 }
