@@ -78,10 +78,10 @@ namespace
 			}
 			return "End";
 		case 0xFE:
-			if (kind == SoundEventChannelKind::FM) return wxString::Format("Instrument %02Xh", op);
+			if (kind == SoundEventChannelKind::FM) return wxString::Format("Instmt %02Xh", op);
 			break;
 		case 0xFD:
-			if (kind == SoundEventChannelKind::FM) return wxString::Format("Volume %Xh", op & 0x0F);
+			if (kind == SoundEventChannelKind::FM) return wxString::Format("Vol %Xh", op & 0x0F);
 			if (kind == SoundEventChannelKind::PSG_TONE || kind == SoundEventChannelKind::PSG_NOISE)
 				return wxString::Format("Env %Xh Vol %Xh", (op >> 4) & 0x0F, op & 0x0F);
 			break;
@@ -89,8 +89,8 @@ namespace
 			// Understood by every channel type.
 			if (kind == SoundEventChannelKind::FM)
 			{
-				if (op == 0xFF) return "Portamento Off";
-				if (op >= 0x81) return wxString::Format("Portamento Speed %Xh", op & 0x7F);
+				if (op == 0xFF) return "Prtmto Off";
+				if (op >= 0x81) return wxString::Format("PrtmtoSpd %Xh", op & 0x7F);
 			}
 			return wxString::Format("Key-off @%u%s", op & 0x7F, (op & 0x80) ? " (hold)" : "");
 		case 0xFB:
