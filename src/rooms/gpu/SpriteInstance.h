@@ -1,5 +1,5 @@
-#ifndef SPRITE_INSTANCE_H
-#define SPRITE_INSTANCE_H
+#ifndef _SPRITE_INSTANCE_H_
+#define _SPRITE_INSTANCE_H_
 
 #include <cstdint>
 #include <map>
@@ -51,4 +51,4 @@ struct SpriteInstance {
     Landstalker::Orientation orientation;
 };
 
-#endif // SPRITE_INSTANCE_H
+#endif // _SPRITE_INSTANCE_H_

@@ -1,5 +1,5 @@
-#ifndef _SCRIPT_DATA_VIEW_MODEL_
-#define _SCRIPT_DATA_VIEW_MODEL_
+#ifndef _SCRIPT_DATA_VIEW_MODEL_H_
+#define _SCRIPT_DATA_VIEW_MODEL_H_
 
 #include <misc/BaseDataViewModel.h>
 #include <landstalker/main/GameData.h>
@@ -67,4 +67,4 @@ private:
     int m_window_count = -1;
 };
 
-#endif // _SCRIPT_DATA_VIEW_MODEL
+#endif // _SCRIPT_DATA_VIEW_MODEL_H_

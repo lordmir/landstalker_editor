@@ -1,5 +1,5 @@
-#ifndef _AUDIO_YAML_IO_H_
-#define _AUDIO_YAML_IO_H_
+#ifndef _YAML_IO_H_
+#define _YAML_IO_H_
 
 #include <audio/AudioPoolYaml.h>
 #include <functional>
@@ -23,4 +23,4 @@ bool ImportYamlWithDialog(wxWindow* parent, const wxString& title,
 void ExportPoolWithDialog(wxWindow* parent, const Landstalker::MusicData& data, AudioPoolYaml::Kind kind);
 bool ImportPoolWithDialog(wxWindow* parent, Landstalker::MusicData& data, AudioPoolYaml::Kind kind);
 
-#endif // _AUDIO_YAML_IO_H_
+#endif // _YAML_IO_H_

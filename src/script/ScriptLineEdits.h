@@ -1,4 +1,5 @@
-#pragma once
+#ifndef _SCRIPT_LINE_EDITS_H_
+#define _SCRIPT_LINE_EDITS_H_
 
 #include <landstalker/main/ScriptData.h>
 #include <landstalker/script/ScriptFunctionTable.h>
@@ -144,3 +145,5 @@ inline void Delete(Landstalker::ScriptData& data, std::size_t line)
 	detail::ShiftReferences(first, count, false).Apply(data);
 }
 }
+
+#endif // _SCRIPT_LINE_EDITS_H_

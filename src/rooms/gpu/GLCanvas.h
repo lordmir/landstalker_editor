@@ -1,5 +1,5 @@
-#ifndef GL_CANVAS_H
-#define GL_CANVAS_H
+#ifndef _GL_CANVAS_H_
+#define _GL_CANVAS_H_
 
 #include "GLLoader.h"
 #include <wx/wx.h>
@@ -639,4 +639,4 @@ private:
     wxDECLARE_EVENT_TABLE();
 };
 
-#endif // GL_CANVAS_H
+#endif // _GL_CANVAS_H_

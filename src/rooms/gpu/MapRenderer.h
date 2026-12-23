@@ -1,5 +1,5 @@
-#ifndef MAP_RENDERER_H
-#define MAP_RENDERER_H
+#ifndef _MAP_RENDERER_H_
+#define _MAP_RENDERER_H_
 
 #include <vector>
 #include <memory>
@@ -65,4 +65,4 @@ private:
     float m_fg_opacity;
 };
 
-#endif // MAP_RENDERER_H
+#endif // _MAP_RENDERER_H_

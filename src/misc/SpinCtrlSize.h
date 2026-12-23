@@ -1,4 +1,5 @@
-#pragma once
+#ifndef _SPIN_CTRL_SIZE_H_
+#define _SPIN_CTRL_SIZE_H_
 
 #include <wx/gdicmn.h>
 
@@ -12,3 +13,5 @@ inline wxSize SpinCtrlSize(int width)
 #endif
 	return wxSize(width, -1);
 }
+
+#endif // _SPIN_CTRL_SIZE_H_

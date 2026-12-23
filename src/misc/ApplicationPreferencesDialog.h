@@ -1,5 +1,5 @@
-#ifndef APPLICATION_PREFERENCES_DIALOG_H
-#define APPLICATION_PREFERENCES_DIALOG_H
+#ifndef _APPLICATION_PREFERENCES_DIALOG_H_
+#define _APPLICATION_PREFERENCES_DIALOG_H_
 
 #include <wx/dialog.h>
 #include <wx/config.h>
@@ -24,4 +24,4 @@ private:
     wxChoice* m_control_scheme;
 };
 
-#endif  // APPLICATION_PREFERENCES_DIALOG_H
+#endif // _APPLICATION_PREFERENCES_DIALOG_H_

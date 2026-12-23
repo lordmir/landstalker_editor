@@ -1,5 +1,5 @@
-#ifndef GL_CANVAS_OBJECT_COORDINATOR_H
-#define GL_CANVAS_OBJECT_COORDINATOR_H
+#ifndef _GL_CANVAS_OBJECT_COORDINATOR_H_
+#define _GL_CANVAS_OBJECT_COORDINATOR_H_
 
 #include "GLCanvas.h"
 
@@ -53,4 +53,4 @@ private:
     GLCanvas& m_canvas;
 };
 
-#endif  // GL_CANVAS_OBJECT_COORDINATOR_H
+#endif // _GL_CANVAS_OBJECT_COORDINATOR_H_

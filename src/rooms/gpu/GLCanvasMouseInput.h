@@ -1,5 +1,5 @@
-#ifndef GL_CANVAS_MOUSE_INPUT_H
-#define GL_CANVAS_MOUSE_INPUT_H
+#ifndef _GL_CANVAS_MOUSE_INPUT_H_
+#define _GL_CANVAS_MOUSE_INPUT_H_
 
 class GLCanvas;
 class wxMouseEvent;
@@ -24,4 +24,4 @@ private:
     GLCanvas& m_canvas;
 };
 
-#endif  // GL_CANVAS_MOUSE_INPUT_H
+#endif // _GL_CANVAS_MOUSE_INPUT_H_

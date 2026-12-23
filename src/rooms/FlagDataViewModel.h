@@ -1,5 +1,5 @@
-#ifndef _FLAG_DATA_VIEW_MODEL_
-#define _FLAG_DATA_VIEW_MODEL_
+#ifndef _FLAG_DATA_VIEW_MODEL_H_
+#define _FLAG_DATA_VIEW_MODEL_H_
 
 #include <cstdint>
 #include <memory>
@@ -608,4 +608,4 @@ bool FlagDataViewModel<Landstalker::TreeWarpFlag>::GetAttrByRow(unsigned int row
 template <>
 bool FlagDataViewModel<Landstalker::TreeWarpFlag>::SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col);
 
-#endif // _FLAG_DATA_VIEW_MODEL_
+#endif // _FLAG_DATA_VIEW_MODEL_H_

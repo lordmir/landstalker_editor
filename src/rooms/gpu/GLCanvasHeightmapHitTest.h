@@ -1,5 +1,5 @@
-#ifndef GL_CANVAS_HEIGHTMAP_HIT_TEST_H
-#define GL_CANVAS_HEIGHTMAP_HIT_TEST_H
+#ifndef _GL_CANVAS_HEIGHTMAP_HIT_TEST_H_
+#define _GL_CANVAS_HEIGHTMAP_HIT_TEST_H_
 
 class GLCanvas;
 struct SpriteInstance;
@@ -26,4 +26,4 @@ private:
     const GLCanvas& m_canvas;
 };
 
-#endif  // GL_CANVAS_HEIGHTMAP_HIT_TEST_H
+#endif // _GL_CANVAS_HEIGHTMAP_HIT_TEST_H_

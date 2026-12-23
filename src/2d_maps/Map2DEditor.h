@@ -1,5 +1,5 @@
-#ifndef _MAP2DEDITOR_H_
-#define _MAP2DEDITOR_H_
+#ifndef _MAP_2D_EDITOR_H_
+#define _MAP_2D_EDITOR_H_
 
 #include <wx/wx.h>
 #include <wx/vscroll.h>
@@ -290,4 +290,4 @@ wxDECLARE_EVENT(EVT_MAP_CHANGE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MAP_TILE_CHANGE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MAP_ACTIVATE, wxCommandEvent);
 
-#endif // _MAP2DEDITOR_H_
+#endif // _MAP_2D_EDITOR_H_

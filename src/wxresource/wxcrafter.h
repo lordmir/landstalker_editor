@@ -4,8 +4,8 @@
 // Do not modify this file by hand!
 //////////////////////////////////////////////////////////////////////
 
-#ifndef _LANDSTALKER_GFX_WXCRAFTER_BASE_CLASSES_H
-#define _LANDSTALKER_GFX_WXCRAFTER_BASE_CLASSES_H
+#ifndef _WXCRAFTER_H_
+#define _WXCRAFTER_H_
 
 // clang-format off
 #include <wx/settings.h>
@@ -184,4 +184,4 @@ public:
     virtual ~MainFrameBaseClass();
 };
 
-#endif
+#endif // _WXCRAFTER_H_

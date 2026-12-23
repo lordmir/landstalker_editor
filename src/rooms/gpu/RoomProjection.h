@@ -1,5 +1,5 @@
-#ifndef ROOM_PROJECTION_H
-#define ROOM_PROJECTION_H
+#ifndef _ROOM_PROJECTION_H_
+#define _ROOM_PROJECTION_H_
 
 namespace RoomProjection {
 
@@ -64,4 +64,4 @@ inline PickPoint ScreenToHeightmapPoint(float world_x, float world_y, float room
 
 }  // namespace RoomProjection
 
-#endif  // ROOM_PROJECTION_H
+#endif // _ROOM_PROJECTION_H_

@@ -1,5 +1,5 @@
-#ifndef GL_CANVAS_OBJECT_SUPPORT_H
-#define GL_CANVAS_OBJECT_SUPPORT_H
+#ifndef _GL_CANVAS_OBJECT_SUPPORT_H_
+#define _GL_CANVAS_OBJECT_SUPPORT_H_
 
 #include <cstdint>
 #include <memory>
@@ -123,4 +123,4 @@ void SortEntitiesGeometrically(std::vector<SpriteInstance>& instances);
 
 }  // namespace GLCanvasObjectSupport
 
-#endif  // GL_CANVAS_OBJECT_SUPPORT_H
+#endif // _GL_CANVAS_OBJECT_SUPPORT_H_

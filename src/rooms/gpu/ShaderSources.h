@@ -1,5 +1,5 @@
-#ifndef SHADER_SOURCES_H
-#define SHADER_SOURCES_H
+#ifndef _SHADER_SOURCES_H_
+#define _SHADER_SOURCES_H_
 
 namespace GpuShaders {
 
@@ -142,4 +142,4 @@ void main() {
 
 } // namespace GpuShaders
 
-#endif // SHADER_SOURCES_H
+#endif // _SHADER_SOURCES_H_

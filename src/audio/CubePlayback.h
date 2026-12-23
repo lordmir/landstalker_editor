@@ -1,4 +1,5 @@
-#pragma once
+#ifndef _CUBE_PLAYBACK_H_
+#define _CUBE_PLAYBACK_H_
 
 #include <audio/CubePreview.h>
 
@@ -29,3 +30,5 @@ private:
 	std::atomic<bool> m_finished{false};
 	std::atomic<bool> m_failed{false};
 };
+
+#endif // _CUBE_PLAYBACK_H_

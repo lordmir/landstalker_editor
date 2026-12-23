@@ -1,5 +1,5 @@
-#ifndef SPRITE_RENDERER_H
-#define SPRITE_RENDERER_H
+#ifndef _SPRITE_RENDERER_H_
+#define _SPRITE_RENDERER_H_
 
 #include <vector>
 #include <map>
@@ -53,4 +53,4 @@ private:
     int m_palette_rows;
 };
 
-#endif // SPRITE_RENDERER_H
+#endif // _SPRITE_RENDERER_H_

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef _ASSEMBLY_ASSETS_H_
+#define _ASSEMBLY_ASSETS_H_
 
 #include "AssemblyReferences.h"
 #include <string>
@@ -14,3 +15,5 @@ bool SaveProject(Landstalker::GameData& game, const Project& project);
 void Seed(const Project& project, const Landstalker::GameData& game, const Landstalker::Rom* rom);
 void Extract(const std::vector<Asset>& missing, const std::string& region, const std::filesystem::path& rom);
 }
+
+#endif // _ASSEMBLY_ASSETS_H_

@@ -1,5 +1,5 @@
-#ifndef GL_CANVAS_KEYBOARD_INPUT_H
-#define GL_CANVAS_KEYBOARD_INPUT_H
+#ifndef _GL_CANVAS_KEYBOARD_INPUT_H_
+#define _GL_CANVAS_KEYBOARD_INPUT_H_
 
 #include "GLCanvasInputTypes.h"
 
@@ -56,4 +56,4 @@ private:
     unsigned int m_pressed_wasd_directions = 0;
 };
 
-#endif  // GL_CANVAS_KEYBOARD_INPUT_H
+#endif // _GL_CANVAS_KEYBOARD_INPUT_H_

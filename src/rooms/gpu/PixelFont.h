@@ -1,4 +1,5 @@
-#pragma once
+#ifndef _PIXEL_FONT_H_
+#define _PIXEL_FONT_H_
 
 #include <array>
 #include <cctype>
@@ -257,3 +258,5 @@ inline std::string HexWord(uint16_t value)
     return out;
 }
 } // namespace PixelFont
+
+#endif // _PIXEL_FONT_H_

@@ -1,5 +1,5 @@
-#ifndef GL_CANVAS_LAYER_EDIT_MODE_H
-#define GL_CANVAS_LAYER_EDIT_MODE_H
+#ifndef _GL_CANVAS_LAYER_EDIT_MODE_H_
+#define _GL_CANVAS_LAYER_EDIT_MODE_H_
 
 #include "GLCanvas.h"
 
@@ -29,4 +29,4 @@ private:
     GLCanvas& m_canvas;
 };
 
-#endif  // GL_CANVAS_LAYER_EDIT_MODE_H
+#endif // _GL_CANVAS_LAYER_EDIT_MODE_H_

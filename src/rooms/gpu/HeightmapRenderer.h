@@ -1,5 +1,5 @@
-#ifndef HEIGHTMAP_RENDERER_H
-#define HEIGHTMAP_RENDERER_H
+#ifndef _HEIGHTMAP_RENDERER_H_
+#define _HEIGHTMAP_RENDERER_H_
 
 #include <cstdint>
 #include <memory>
@@ -52,4 +52,4 @@ private:
     float m_z_extent;
 };
 
-#endif // HEIGHTMAP_RENDERER_H
+#endif // _HEIGHTMAP_RENDERER_H_

@@ -1,5 +1,5 @@
-#ifndef _TILESETEDITOR_H_
-#define _TILESETEDITOR_H_
+#ifndef _TILESET_EDITOR_H_
+#define _TILESET_EDITOR_H_
 
 #include <wx/wx.h>
 #include <wx/vscroll.h>
@@ -310,4 +310,4 @@ wxDECLARE_EVENT(EVT_TILESET_ACTIVATE, wxCommandEvent);
 // Fired when the pen colours change from the keyboard: string = colour | 0x100 if secondary.
 wxDECLARE_EVENT(EVT_TILESET_COLOUR_PICK, wxCommandEvent);
 
-#endif // _TILESETEDITOR_H_
+#endif // _TILESET_EDITOR_H_

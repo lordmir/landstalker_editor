@@ -1,5 +1,5 @@
-#ifndef GL_CANVAS_ROOM_INFO_OVERLAY_H
-#define GL_CANVAS_ROOM_INFO_OVERLAY_H
+#ifndef _GL_CANVAS_ROOM_INFO_OVERLAY_H_
+#define _GL_CANVAS_ROOM_INFO_OVERLAY_H_
 
 #include <cstdint>
 #include <wx/gdicmn.h>
@@ -40,4 +40,4 @@ private:
     std::vector<Link> m_links;
 };
 
-#endif  // GL_CANVAS_ROOM_INFO_OVERLAY_H
+#endif // _GL_CANVAS_ROOM_INFO_OVERLAY_H_

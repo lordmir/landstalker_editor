@@ -2,6 +2,9 @@
 // Microsoft Visual C++ generated include file.
 // Used by win_resources.rc
 //
+#ifndef _RESOURCE_H_
+#define _RESOURCE_H_
+
 #define SW_HIDE                         0
 #define HIDE_WINDOW                     0
 #define WM_NULL                         0x0000
@@ -1615,3 +1618,5 @@
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
+
+#endif // _RESOURCE_H_

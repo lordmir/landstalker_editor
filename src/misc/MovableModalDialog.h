@@ -1,4 +1,5 @@
-#pragma once
+#ifndef _MOVABLE_MODAL_DIALOG_H_
+#define _MOVABLE_MODAL_DIALOG_H_
 
 #include <wx/dialog.h>
 
@@ -18,3 +19,5 @@ inline void MakeModalDialogMovable(wxDialog* dialog)
 	(void)dialog;
 #endif
 }
+
+#endif // _MOVABLE_MODAL_DIALOG_H_

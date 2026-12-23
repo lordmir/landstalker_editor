@@ -1,5 +1,5 @@
-#ifndef _LAYER_CONTROL_FRAME_
-#define _LAYER_CONTROL_FRAME_
+#ifndef _LAYER_CONTROL_FRAME_H_
+#define _LAYER_CONTROL_FRAME_H_
 
 #include <wx/wx.h>
 #include <array>
@@ -54,4 +54,4 @@ private:
 wxDECLARE_EVENT(EVT_ZOOM_CHANGE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_OPACITY_CHANGE, wxCommandEvent);
 
-#endif // _LAYER_CONTROL_FRAME_
+#endif // _LAYER_CONTROL_FRAME_H_

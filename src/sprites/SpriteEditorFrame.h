@@ -1,5 +1,5 @@
-#ifndef _SPRITEEDITORFRAME_H_
-#define _SPRITEEDITORFRAME_H_
+#ifndef _SPRITE_EDITOR_FRAME_H_
+#define _SPRITE_EDITOR_FRAME_H_
 
 #include <wx/wx.h>
 #include <wx/progdlg.h>
@@ -176,4 +176,4 @@ private:
 	wxDECLARE_EVENT_TABLE();
 };
 
-#endif //_SPRITEEDITORFRAME_H_
+#endif // _SPRITE_EDITOR_FRAME_H_

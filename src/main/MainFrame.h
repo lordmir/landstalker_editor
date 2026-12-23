@@ -1,5 +1,5 @@
-#ifndef MAINFRAME_H
-#define MAINFRAME_H
+#ifndef _MAIN_FRAME_H_
+#define _MAIN_FRAME_H_
 #include <cstdint>
 #include <vector>
 #include <memory>
@@ -314,4 +314,4 @@ private:
     int m_nav_pos = -1;
     bool m_nav_navigating = false;
 };
-#endif // MAINFRAME_H
+#endif // _MAIN_FRAME_H_

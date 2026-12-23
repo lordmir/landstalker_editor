@@ -1,5 +1,5 @@
-#ifndef GL_LOADER_H
-#define GL_LOADER_H
+#ifndef _GL_LOADER_H_
+#define _GL_LOADER_H_
 
 #include <GL/glew.h>
 
@@ -12,4 +12,4 @@ bool InitGLLoader();
 GLuint CompileShaderProgram(const char* vs_name, const char* vs_src,
                             const char* fs_name, const char* fs_src);
 
-#endif // GL_LOADER_H
+#endif // _GL_LOADER_H_

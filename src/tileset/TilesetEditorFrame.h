@@ -1,5 +1,5 @@
-#ifndef _TILESETEDITORFRAME_H_
-#define _TILESETEDITORFRAME_H_
+#ifndef _TILESET_EDITOR_FRAME_H_
+#define _TILESET_EDITOR_FRAME_H_
 
 #include <wx/wx.h>
 #include <wx/aui/aui.h>
@@ -111,4 +111,4 @@ private:
 	wxDECLARE_EVENT_TABLE();
 };
 
-#endif //_TILESETEDITORFRAME_H_
+#endif // _TILESET_EDITOR_FRAME_H_

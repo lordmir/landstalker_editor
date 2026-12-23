@@ -1,5 +1,5 @@
-#ifndef GL_CANVAS_DOOR_TILE_SWAP_SUPPORT_H
-#define GL_CANVAS_DOOR_TILE_SWAP_SUPPORT_H
+#ifndef _GL_CANVAS_DOOR_TILE_SWAP_SUPPORT_H_
+#define _GL_CANVAS_DOOR_TILE_SWAP_SUPPORT_H_
 
 #include "GLCanvas.h"
 #include "GLLoader.h"
@@ -301,4 +301,4 @@ void DrawDashedSegments(const std::vector<PickPoint>& points, float dash_len = 8
 
 }  // namespace
 
-#endif  // GL_CANVAS_DOOR_TILE_SWAP_SUPPORT_H
+#endif // _GL_CANVAS_DOOR_TILE_SWAP_SUPPORT_H_

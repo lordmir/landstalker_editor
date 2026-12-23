@@ -1,4 +1,5 @@
-#pragma once
+#ifndef _ASSEMBLY_REFERENCES_H_
+#define _ASSEMBLY_REFERENCES_H_
 
 #include <filesystem>
 #include <map>
@@ -25,3 +26,5 @@ struct Asset
 
 std::vector<Asset> FindMissing(const Project& project);
 }
+
+#endif // _ASSEMBLY_REFERENCES_H_

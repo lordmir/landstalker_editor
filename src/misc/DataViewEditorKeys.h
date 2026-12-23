@@ -1,5 +1,5 @@
-#ifndef _DATA_VIEW_EDITOR_KEYS_
-#define _DATA_VIEW_EDITOR_KEYS_
+#ifndef _DATA_VIEW_EDITOR_KEYS_H_
+#define _DATA_VIEW_EDITOR_KEYS_H_
 
 #include <wx/dataview.h>
 #include <wx/popupwin.h>
@@ -124,4 +124,4 @@ inline void BindDataViewEditorEscapeEnter(wxWindow* editor, wxDataViewRenderer* 
     }
 }
 
-#endif // _DATA_VIEW_EDITOR_KEYS_
+#endif // _DATA_VIEW_EDITOR_KEYS_H_

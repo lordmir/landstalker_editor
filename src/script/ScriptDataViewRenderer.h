@@ -1,5 +1,5 @@
-#ifndef _SCRIPT_DATA_VIEW_RENDERER_
-#define _SCRIPT_DATA_VIEW_RENDERER_
+#ifndef _SCRIPT_DATA_VIEW_RENDERER_H_
+#define _SCRIPT_DATA_VIEW_RENDERER_H_
 
 #include <wx/dataview.h>
 #include <wx/longlong.h>
@@ -88,4 +88,4 @@ private:
     static const int PREVIEW_Y_OFFSET = 400;
 };
 
-#endif // _SCRIPT_DATA_VIEW_RENDERER_
+#endif // _SCRIPT_DATA_VIEW_RENDERER_H_

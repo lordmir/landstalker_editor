@@ -1,5 +1,5 @@
-#ifndef LANDSTALKER_AUDIO_TRANSPORT_H
-#define LANDSTALKER_AUDIO_TRANSPORT_H
+#ifndef _AUDIO_TRANSPORT_H_
+#define _AUDIO_TRANSPORT_H_
 
 #include <audio/CubePreview.h>
 #include <array>
@@ -43,4 +43,4 @@ private:
 	bool m_paused = false;
 };
 
-#endif
+#endif // _AUDIO_TRANSPORT_H_

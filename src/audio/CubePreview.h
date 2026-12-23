@@ -1,5 +1,5 @@
-#ifndef LANDSTALKER_CUBE_PREVIEW_H
-#define LANDSTALKER_CUBE_PREVIEW_H
+#ifndef _CUBE_PREVIEW_H_
+#define _CUBE_PREVIEW_H_
 
 #include <cstddef>
 #include <memory>
@@ -19,4 +19,4 @@ Driver Prepare(const Landstalker::GameData& game, Kind kind, std::size_t index);
 Driver PrepareSample(const Landstalker::MusicData& music, std::span<const uint8_t> pcm, uint8_t delay);
 }
 
-#endif
+#endif // _CUBE_PREVIEW_H_
