@@ -1,4 +1,5 @@
 #include <script/ScriptDataViewRenderer.h>
+#include <script/ScriptDataViewModel.h>
 #include <script/ScriptEntryEditors.h>
 #include <script/ScriptEntryLink.h>
 #include <functional>
@@ -459,7 +460,8 @@ bool ScriptDataViewRenderer::HasEditorCtrl() const
 wxWindow* ScriptDataViewRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelRect, const wxVariant& value)
 {
 	const auto& entry = m_gd->GetScriptData()->GetScript()->GetScriptLine(static_cast<uint16_t>(value.GetLong()));
-	wxWindow* editor = CreateScriptEntryEditor(parent, labelRect, entry, m_gd);
+	const auto* model = static_cast<ScriptDataViewModel*>(GetOwner()->GetOwner()->GetModel());
+	wxWindow* editor = CreateScriptEntryEditor(parent, labelRect, entry, m_gd, model->IsSegment());
 	BindDataViewEditorEscapeEnter(editor, this);
 
 	// GTK's own placement of this window starts some distance to the left of where the Index column

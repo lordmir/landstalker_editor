@@ -122,6 +122,24 @@ void LookupChoiceControl::ChangeValue(const wxString& value)
     ShowTextFromStart();
 }
 
+void LookupChoiceControl::SetChoices(const wxArrayString& choices, int selection)
+{
+    HidePopup();
+    m_list_click_candidate = wxNOT_FOUND;
+    m_choices = choices;
+    if (selection >= 0 && selection < static_cast<int>(choices.GetCount()))
+    {
+        SetSelection(selection);
+    }
+    else
+    {
+        m_selection = wxNOT_FOUND;
+        m_committed_value.clear();
+        m_text->ChangeValue(wxEmptyString);
+    }
+    UpdateFilteredItems(true);
+}
+
 void LookupChoiceControl::SetSelection(int selection)
 {
     if (selection >= 0 && selection < static_cast<int>(m_choices.GetCount()))

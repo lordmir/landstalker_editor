@@ -126,7 +126,8 @@ private:
 	void OnImportSpriteSheetCurrent();
 	void RebuildTreeAndOpenSprite(int id);
 
-	void InitStatusBar(wxStatusBar& status) const;
+	void RefreshStatusBar(wxStatusBar& status) const;
+	void InitStatusBar(wxStatusBar& status) const override;
 	virtual void UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const;
 	void FireRenameNavItemEvent(const std::wstring& old_name, const std::wstring& new_name);
 
@@ -152,7 +153,6 @@ private:
 	std::shared_ptr<Landstalker::SpriteFrameEntry> m_sprite;
 	std::shared_ptr<Landstalker::Palette> m_palette;
 
-	wxStatusBar* m_statusbar = nullptr;
 	mutable wxSlider* m_zoomslider = nullptr;
 	mutable wxSlider* m_speedslider = nullptr;
 	wxToolBar* m_toolbar = nullptr;
@@ -162,7 +162,6 @@ private:
 	int m_anim = -1;
 	int m_zoom = 1;
 	int m_speed = 2;
-	mutable bool m_status_init = false;
 	mutable bool m_last_can_undo = false;
 	mutable bool m_last_can_redo = false;
 

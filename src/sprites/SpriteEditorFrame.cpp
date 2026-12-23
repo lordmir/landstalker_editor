@@ -2288,12 +2288,17 @@ void SpriteEditorFrame::InitStatusBar(wxStatusBar& status) const
 	status.SetStatusText("", 0);
 	status.SetStatusText("", 1);
 	status.SetStatusText("", 2);
-	m_status_init = true;
+	RefreshStatusBar(status);
 }
 
 void SpriteEditorFrame::UpdateStatusBar(wxStatusBar& status, wxCommandEvent& /*evt*/) const
 {
-	if (!m_status_init)
+	RefreshStatusBar(status);
+}
+
+void SpriteEditorFrame::RefreshStatusBar(wxStatusBar& status) const
+{
+	if (!m_sprite || !m_palette || status.GetFieldsCount() != 3)
 	{
 		return;
 	}

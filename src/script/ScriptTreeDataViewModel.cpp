@@ -4,6 +4,7 @@
 
 #include <landstalker/misc/Labels.h>
 #include <landstalker/misc/Utils.h>
+#include <landstalker/script/ScriptSegment.h>
 
 #include <wx/settings.h>
 
@@ -573,7 +574,7 @@ wxString ScriptTreeDataViewModel::GetScriptIdPreview(uint16_t id) const
         }
         preview += wxString(StrWPrintf("%04X - %ls", line, entry.ToString(m_gd).c_str()));
         ++lines_shown;
-        if (entry.end)
+        if (IsSegmentTerminator(entry))
         {
             hit_end = true;
             break;

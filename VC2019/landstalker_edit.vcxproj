@@ -153,7 +153,7 @@
     <ClCompile Include="..\src\tileset\TilesetImportDialog.cpp" />
     <ClCompile Include="..\src\wxresource\wxcrafter.cpp" />
     <ClCompile Include="..\src\wxresource\wxcrafter_bitmaps.cpp" />
-    <ClCompile Include="..\src\audio\AlsaPlayer.cpp" />
+    <ClCompile Include="..\src\audio\CubePlayback.cpp" />
     <ClCompile Include="..\src\audio\AudioBankMappingFrame.cpp" />
     <ClCompile Include="..\src\audio\AudioTablesYaml.cpp" />
     <ClCompile Include="..\src\audio\InstrumentParamsFrame.cpp" />
@@ -280,6 +280,7 @@
     <ClInclude Include="..\src\script\ProgressFlagsDataViewModel.h" />
     <ClInclude Include="..\src\script\ProgressFlagsFrame.h" />
     <ClInclude Include="..\src\script\ScriptDataViewModel.h" />
+    <ClInclude Include="..\src\script\ScriptLineEdits.h" />
     <ClInclude Include="..\src\script\ScriptDataViewRenderer.h" />
     <ClInclude Include="..\src\script\ScriptEditorCtrl.h" />
     <ClInclude Include="..\src\script\ScriptEditorDialog.h" />
@@ -312,7 +313,7 @@
     <ClInclude Include="..\src\tileset\TilesetEditorFrame.h" />
     <ClInclude Include="..\src\tileset\TilesetImportDialog.h" />
     <ClInclude Include="..\src\wxresource\wxcrafter.h" />
-    <ClInclude Include="..\src\audio\AlsaPlayer.h" />
+    <ClInclude Include="..\src\audio\CubePlayback.h" />
     <ClInclude Include="..\src\audio\AudioBankMappingFrame.h" />
     <ClInclude Include="..\src\audio\AudioTablesYaml.h" />
     <ClInclude Include="..\src\audio\InstrumentParamsFrame.h" />

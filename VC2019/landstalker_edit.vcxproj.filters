@@ -525,7 +525,7 @@
     <ClCompile Include="..\src\audio\SampleEditorFrame.cpp">
       <Filter>src\Audio</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\audio\AlsaPlayer.cpp">
+    <ClCompile Include="..\src\audio\CubePlayback.cpp">
       <Filter>src\Audio</Filter>
     </ClCompile>
     <ClCompile Include="..\src\audio\MusicEditorFrame.cpp">
@@ -848,6 +848,9 @@
     <ClInclude Include="..\src\script\ScriptDataViewModel.h">
       <Filter>include\Script</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\script\ScriptLineEdits.h">
+      <Filter>include\Script</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\script\ScriptDataViewRenderer.h">
       <Filter>include\Script</Filter>
     </ClInclude>
@@ -984,7 +987,7 @@
     <ClInclude Include="..\src\audio\SampleEditorFrame.h">
       <Filter>include\Audio</Filter>
     </ClInclude>
-    <ClInclude Include="..\src\audio\AlsaPlayer.h">
+    <ClInclude Include="..\src\audio\CubePlayback.h">
       <Filter>include\Audio</Filter>
     </ClInclude>
     <ClInclude Include="..\src\audio\MusicEditorFrame.h">

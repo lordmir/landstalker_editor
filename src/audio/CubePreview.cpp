@@ -14,6 +14,42 @@
 
 namespace CubePreview
 {
+static void LoadInstruments(CubeDriver* cube, const Landstalker::MusicData& music)
+{
+	YAML::Emitter patches, params;
+	Landstalker::EmitYmInstrumentsYaml(patches, music.GetYmInstruments());
+	Landstalker::EmitInstrumentParamsYaml(params, music.GetInstrumentParams());
+	if (Cube_LoadInstruments(cube, patches.c_str(), patches.size(), params.c_str(), params.size()) != CUBE_OK)
+		throw std::runtime_error("Cube could not load the instrument tables.");
+}
+
+Driver PrepareSample(const Landstalker::MusicData& music, std::span<const uint8_t> pcm, uint8_t delay)
+{
+	if (pcm.empty() || pcm.size() > UINT16_MAX) throw std::runtime_error("Invalid sample length.");
+	Driver driver(Cube_Create(RATE), Cube_Destroy);
+	if (!driver) throw std::runtime_error("Could not initialise the Cube driver.");
+	auto* cube = driver.get();
+	LoadInstruments(cube, music);
+
+	// Give the selected slice its own directory so unrelated sample edits cannot
+	// prevent playback. Cube expects a non-null pointer even for the empty bank.
+	Landstalker::AudioData::PcmSample sample{};
+	sample.rate = delay;
+	sample.length = static_cast<uint16_t>(pcm.size());
+	const auto directory = Landstalker::PcmSampleTableToYamlText({sample});
+	if (Cube_LoadSamples(cube, directory.data(), directory.size(), pcm.data(), pcm.size(), pcm.data(), 0) != CUBE_OK)
+		throw std::runtime_error("Cube could not load this PCM sample.");
+
+	// Hold prevents key-off on the next tick. The DAC keeps playing after the
+	// sequence ends, and Cube_IsPlaying stays true until the last byte plays.
+	constexpr char trigger[] = "channels: {dac: [{cmd: key_off, hold: true}, {sample: 1, length: 1}]}";
+	CubeTrackInfo info{};
+	if (Cube_LoadTrack(cube, CUBE_PLAY_FIRST_TRACK, trigger, sizeof(trigger) - 1, &info) != CUBE_OK ||
+		Cube_Command(cube, CUBE_PLAY_FIRST_TRACK, 0) != CUBE_OK)
+		throw std::runtime_error("Cube could not start sample playback.");
+	return driver;
+}
+
 // A pool entry can be unassigned. Give it a preview command even in that case.
 // Follow only chains reachable from it, using the project's sound slot mapping.
 Driver Prepare(const Landstalker::GameData& game, Kind kind, std::size_t index)
@@ -74,11 +110,7 @@ Driver Prepare(const Landstalker::GameData& game, Kind kind, std::size_t index)
 		samples |= Cube_UsesSamples(cube, id) != 0;
 	}
 
-	YAML::Emitter patches, params;
-	Landstalker::EmitYmInstrumentsYaml(patches, music->GetYmInstruments());
-	Landstalker::EmitInstrumentParamsYaml(params, music->GetInstrumentParams());
-	if (Cube_LoadInstruments(cube, patches.c_str(), patches.size(), params.c_str(), params.size()) != CUBE_OK)
-		throw std::runtime_error("Cube could not load the instrument tables.");
+	LoadInstruments(cube, *music);
 	if (samples)
 	{
 		YAML::Emitter directory;

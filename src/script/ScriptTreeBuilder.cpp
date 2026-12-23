@@ -3,6 +3,7 @@
 
 #include <landstalker/misc/Labels.h>
 #include <landstalker/misc/Utils.h>
+#include <landstalker/script/ScriptSegment.h>
 
 #include <algorithm>
 #include <sstream>
@@ -198,7 +199,7 @@ void AddAction(ScriptTreeNode& node, const Statements::Action& action, std::shar
                         node.children.push_back(ScriptTreeNode{ ScriptTreeNodeType::SCRIPT_ENTRY, StrWPrintf("%04X - %ls", line,
                             entry.ToString(gd).c_str())});
                         node.children.back().numeric_value = line;
-                        if (entry.end)
+                        if (IsSegmentTerminator(entry))
                         {
                             break;
                         }
@@ -1153,10 +1154,16 @@ void AddItemMapping(ScriptTreeNode* root, std::shared_ptr<ScriptFunctionTable> d
 ScriptTreeNode ScriptTreeNode::BuildTree(std::shared_ptr<GameData> gd)
 {
     ScriptTreeNode root{ScriptTreeNodeType::ROOT, "Root", nullptr};
-    AddShopMapping(&root, gd->GetScriptData()->GetShopFuncs(), gd->GetScriptData()->GetShopTable(), "Shops", gd);
-    AddItemMapping(&root, gd->GetScriptData()->GetItemFuncs(), gd->GetScriptData()->GetItemTable(), "Shops : Custom Items", gd);
-    AddChrMapping(&root, gd->GetScriptData()->GetCharFuncs(), gd->GetScriptData()->GetCharTable(), "Characters", gd);
-    AddCsMapping(&root, gd->GetScriptData()->GetCutsceneFuncs(), gd->GetScriptData()->GetCutsceneTable(), "Cutscenes", gd);
+    // ROM projects have dialogue mappings but no assembly script tables.
+    const auto scripts = gd->GetScriptData();
+    if (!scripts || !scripts->HasTables())
+    {
+        return root;
+    }
+    AddShopMapping(&root, scripts->GetShopFuncs(), scripts->GetShopTable(), "Shops", gd);
+    AddItemMapping(&root, scripts->GetItemFuncs(), scripts->GetItemTable(), "Shops : Custom Items", gd);
+    AddChrMapping(&root, scripts->GetCharFuncs(), scripts->GetCharTable(), "Characters", gd);
+    AddCsMapping(&root, scripts->GetCutsceneFuncs(), scripts->GetCutsceneTable(), "Cutscenes", gd);
     root.SetParent();
     std::cerr << "### BuildTree" << std::endl;
     root.PrintChildren();
@@ -1166,19 +1173,25 @@ ScriptTreeNode ScriptTreeNode::BuildTree(std::shared_ptr<GameData> gd)
 ScriptTreeNode ScriptTreeNode::BuildCategoryTree(std::shared_ptr<GameData> gd, int category_index)
 {
     ScriptTreeNode root{ ScriptTreeNodeType::ROOT, "Root", nullptr };
+    // ROM projects have dialogue mappings but no assembly script tables.
+    const auto scripts = gd->GetScriptData();
+    if (!scripts || !scripts->HasTables())
+    {
+        return {};
+    }
     switch (category_index)
     {
     case 0:
-        AddShopMapping(&root, gd->GetScriptData()->GetShopFuncs(), gd->GetScriptData()->GetShopTable(), "Shops", gd);
+        AddShopMapping(&root, scripts->GetShopFuncs(), scripts->GetShopTable(), "Shops", gd);
         break;
     case 1:
-        AddItemMapping(&root, gd->GetScriptData()->GetItemFuncs(), gd->GetScriptData()->GetItemTable(), "Shops : Custom Items", gd);
+        AddItemMapping(&root, scripts->GetItemFuncs(), scripts->GetItemTable(), "Shops : Custom Items", gd);
         break;
     case 2:
-        AddChrMapping(&root, gd->GetScriptData()->GetCharFuncs(), gd->GetScriptData()->GetCharTable(), "Characters", gd);
+        AddChrMapping(&root, scripts->GetCharFuncs(), scripts->GetCharTable(), "Characters", gd);
         break;
     case 3:
-        AddCsMapping(&root, gd->GetScriptData()->GetCutsceneFuncs(), gd->GetScriptData()->GetCutsceneTable(), "Cutscenes", gd);
+        AddCsMapping(&root, scripts->GetCutsceneFuncs(), scripts->GetCutsceneTable(), "Cutscenes", gd);
         break;
     default:
         break;

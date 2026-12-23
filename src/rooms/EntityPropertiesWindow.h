@@ -45,7 +45,8 @@ public:
 
     // Repoints the dialog at an entity, refreshing every control. Must be called before each
     // ShowModal().
-    void SetEntity(int id, uint16_t room, std::vector<Landstalker::Entity>& entities);
+    void SetEntity(int id, uint16_t room, const std::vector<Landstalker::Entity>& entities);
+    const Landstalker::Entity& GetEntity() const { return m_entity; }
 
 private:
     void UpdateUI();
@@ -90,10 +91,10 @@ private:
     void OnCharScriptItemActivated(wxDataViewEvent& e);
     void OnPageChanged(wxBookCtrlEvent& e);
 
-    std::vector<Landstalker::Entity>* m_entities;
+    // The cached dialog outlives the caller's room entity list.
+    Landstalker::Entity m_entity;
     std::shared_ptr<Landstalker::GameData> m_gd_shared;
     const Landstalker::GameData* m_gd;
-    int m_id;
     uint16_t m_room;
     
     int m_chest_id;

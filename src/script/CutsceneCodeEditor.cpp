@@ -4,6 +4,7 @@
 #include <cctype>
 #include <regex>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #include <wx/window.h>
@@ -15,6 +16,7 @@
 #include <misc/InputScriptDialog.h>
 #include <misc/InputTableFrame.h>
 #include <misc/IntroStringDialog.h>
+#include <script/ScriptEditorDialog.h>
 #include <script/ScriptTableTreeEditorDialog.h>
 #include <script/CutsceneAsmSugar.h>
 #include <script/AsmSymbolHarvester.h>
@@ -238,6 +240,24 @@ void CutsceneCodeEditor::OpenCutsceneScript(int script_id)
 	auto gd = m_gd;
 	CallAfter([parent, gd, script_id]()
 	{
+		// LoadCutsceneDialogue indexes the cutscene table. ScriptID entries point
+		// straight at dialogue, while ScriptJump entries need the function tree.
+		const auto data = gd->GetScriptData();
+		const auto table = data ? data->GetCutsceneTable() : nullptr;
+		if (!table || script_id < 0 || static_cast<std::size_t>(script_id) >= table->size())
+		{
+			return;
+		}
+		if (const auto* line = std::get_if<uint16_t>(&table->at(script_id)))
+		{
+			const auto script = data->GetScript();
+			if (script && *line < script->GetScriptLineCount())
+			{
+				ScriptEditorDialog dlg(parent, gd, *line);
+				dlg.ShowModal();
+			}
+			return;
+		}
 		ScriptTableTreeEditorDialog dlg(parent, gd, ScriptTableTreeCategory::CUTSCENE, script_id);
 		dlg.ShowModal();
 	});

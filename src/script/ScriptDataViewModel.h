@@ -33,7 +33,13 @@ public:
 
     virtual bool SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col) override;
 
-    virtual bool DeleteRow(unsigned int row);
+    bool IsSegment() const { return m_window_count >= 0; }
+    bool CanDeleteRow(unsigned int row) const;
+    bool CanSwapRows(unsigned int first, unsigned int second) const;
+    bool CanAddRow(unsigned int row, Landstalker::ScriptTableEntryType type) const;
+    bool CanChangeRowType(unsigned int row, Landstalker::ScriptTableEntryType type) const;
+    unsigned int AppendPosition() const;
+    bool DeleteRow(unsigned int row) override;
 
     virtual bool AddRow(unsigned int row) override;
     // Context-menu "Add Above/Below" overload (lets the user pick a type up front instead of

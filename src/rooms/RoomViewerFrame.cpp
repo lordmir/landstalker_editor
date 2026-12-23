@@ -2847,6 +2847,7 @@ void RoomViewerFrame::UpdateEntityProperties(int entity)
 	m_entity_dialog->SetEntity(entity, m_roomnum, entities);
 	if (m_entity_dialog->ShowModal() == wxID_OK)
 	{
+		entities[entity - 1] = m_entity_dialog->GetEntity();
 		if (m_gpuview)
 		{
 			m_gpuview->CaptureObjectUndoState();

@@ -1,4 +1,5 @@
 #include <script/ScriptDataViewModel.h>
+#include <script/ScriptLineEdits.h>
 #include <script/ScriptDataViewRenderer.h>
 
 #include <algorithm>
@@ -122,11 +123,16 @@ bool ScriptDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int r
 	{
 	case 1:
 	{
-		// Clear/End are encoded directly in the entry's own ToBytes()/FromBytes() (see
-		// ScriptTableEntry.cpp), so this round-trip already carries them correctly - no separate
-		// preserve step needed (every editor either owns them for real, i.e. STRING's checkboxes,
-		// or passes through whatever the entry already had, see ScriptEntryEditorCtrl::m_clear/m_end).
-		m_script->SetScriptLine(ToScriptLine(row), Landstalker::ScriptTableEntry::FromBytes(static_cast<uint16_t>(variant.GetLong())));
+		auto entry = Landstalker::ScriptTableEntry::FromBytes(static_cast<uint16_t>(variant.GetLong()));
+		if (!CanChangeRowType(row, entry->GetType()))
+		{
+			return false;
+		}
+		if (IsSegment())
+		{
+			entry->SetEnd(row + 1 == GetRowCount());
+		}
+		m_script->SetScriptLine(ToScriptLine(row), std::move(entry));
 		return true;
 	}
 	default:
@@ -137,30 +143,72 @@ bool ScriptDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int r
 
 bool ScriptDataViewModel::ChangeRowType(unsigned int row, Landstalker::ScriptTableEntryType new_type)
 {
-	if (row >= GetRowCount())
+	if (!CanChangeRowType(row, new_type))
 	{
 		return false;
 	}
 	const auto& old_entry = m_script->GetScriptLine(ToScriptLine(row));
 	auto new_entry = Landstalker::ScriptTableEntry::MakeEntry(new_type);
 	new_entry->SetClear(old_entry.GetClear());
-	new_entry->SetEnd(old_entry.GetEnd());
+	new_entry->SetEnd(IsSegment() ? row + 1 == GetRowCount() : old_entry.GetEnd());
 	new_entry->SetData(old_entry.GetData());
 	m_script->SetScriptLine(ToScriptLine(row), std::move(new_entry));
 	RowChanged(row);
 	return true;
 }
 
+// Play Cutscene ends execution independently of the End bit. Keep it last
+// in a segment, and put appended dialogue immediately before it.
+unsigned int ScriptDataViewModel::AppendPosition() const
+{
+	const auto count = GetRowCount();
+	if (IsSegment() && count && m_script->GetScriptLine(ToScriptLine(count - 1)).GetType()
+		== Landstalker::ScriptTableEntryType::PLAY_CUTSCENE)
+	{
+		return count - 1;
+	}
+	return count;
+}
+
+bool ScriptDataViewModel::CanAddRow(unsigned int row, Landstalker::ScriptTableEntryType type) const
+{
+	return row <= AppendPosition() && (!IsSegment() || type != Landstalker::ScriptTableEntryType::PLAY_CUTSCENE
+		|| row == GetRowCount());
+}
+
+bool ScriptDataViewModel::CanChangeRowType(unsigned int row, Landstalker::ScriptTableEntryType type) const
+{
+	return row < GetRowCount() && (!IsSegment() || type != Landstalker::ScriptTableEntryType::PLAY_CUTSCENE
+		|| row + 1 == GetRowCount());
+}
+
+bool ScriptDataViewModel::CanDeleteRow(unsigned int row) const
+{
+	return row < GetRowCount() && (!IsSegment() || GetRowCount() > 1);
+}
+
+bool ScriptDataViewModel::CanSwapRows(unsigned int first, unsigned int second) const
+{
+	const auto limit = AppendPosition();
+	return first != second && first < limit && second < limit;
+}
+
+// Row IDs are positions. Rebuild the virtual list after a size change so GTK
+// updates its visible rows and all shifted absolute script indices together.
 bool ScriptDataViewModel::DeleteRow(unsigned int row)
 {
-	if (row < GetRowCount())
+	if (CanDeleteRow(row))
 	{
-		m_script->DeleteScriptLine(ToScriptLine(row));
+		ScriptLineEdits::Delete(*m_gd->GetScriptData(), ToScriptLine(row));
 		if (m_window_count > 0)
 		{
 			--m_window_count;
+			if (row == GetRowCount())
+			{
+				m_script->SetScriptLineEnd(ToScriptLine(row - 1), true);
+			}
 		}
-		RowDeleted(row);
+		Reset(GetRowCount());
 		return true;
 	}
 	return false;
@@ -173,14 +221,22 @@ bool ScriptDataViewModel::AddRow(unsigned int row)
 
 bool ScriptDataViewModel::AddRow(unsigned int row, Landstalker::ScriptTableEntryType type)
 {
-	if (row <= GetRowCount())
+	if (CanAddRow(row, type))
 	{
-		m_script->AddScriptLineBefore(ToScriptLine(row), Landstalker::ScriptTableEntry::MakeEntry(type));
+		ScriptLineEdits::Insert(*m_gd->GetScriptData(), ToScriptLine(row), type, m_window_count > 0 && row == 0);
 		if (m_window_count >= 0)
 		{
 			++m_window_count;
+			if (row + 1 == GetRowCount())
+			{
+				if (row > 0)
+				{
+					m_script->SetScriptLineEnd(ToScriptLine(row - 1), false);
+				}
+				m_script->SetScriptLineEnd(ToScriptLine(row), true);
+			}
 		}
-		RowInserted(row);
+		Reset(GetRowCount());
 		return true;
 	}
 	return false;
@@ -188,9 +244,14 @@ bool ScriptDataViewModel::AddRow(unsigned int row, Landstalker::ScriptTableEntry
 
 bool ScriptDataViewModel::SwapRows(unsigned int r1, unsigned int r2)
 {
-	if (r1 < GetRowCount() && r2 < GetRowCount() && r1 != r2)
+	if (CanSwapRows(r1, r2))
 	{
 		m_script->SwapScriptLines(ToScriptLine(r1), ToScriptLine(r2));
+		if (IsSegment())
+		{
+			m_script->SetScriptLineEnd(ToScriptLine(r1), r1 + 1 == GetRowCount());
+			m_script->SetScriptLineEnd(ToScriptLine(r2), r2 + 1 == GetRowCount());
+		}
 		RowChanged(r1);
 		RowChanged(r2);
 		return true;

@@ -57,6 +57,8 @@ Work-in-progress documentation [here](https://github.com/lordmir/landstalker_edi
 
 Select a music track or sound effect in the Audio tree and press **Play**. **Pause** and **Resume** keep your position. **Restart** picks up your latest edits, including changes to instruments and PCM samples. **Stop** ends playback. Changing the selected entry or leaving the editor also stops playback.
 
+In **Audio → Samples**, press **Play** on a row to preview it through Cube’s DAC using the current bank, offset, length and delay. Selecting another row’s Play button stops the previous preview.
+
 Previews use the project's in-memory sound data. No export or ROM rebuild is needed.
 
 ## Bulk audio import and export
@@ -157,8 +159,8 @@ In addition to build-essential (compiler and make), the following libraries are 
 - libpng (`libpng-dev` via `apt get` on Ubuntu)
 - zlib (`libz1g-dev` via `apt get` on Ubuntu)
 - pugixml (`libpugixml-dev` via `apt get` on Ubuntu)
-- GLEW (`libglew-dev` via `apt get` on Ubuntu)libasound2-dev
-- ALSA-dev (`libasound2-dev` via `apt get` on Ubuntu)
+- GLEW (`libglew-dev` via `apt get` on Ubuntu)
+- For SDL’s optional ALSA backend on Linux, install `libasound2-dev` before configuring SDL.
 - cmake
 
 It is recommended to have the following installed in addition to the above, in order to build assemblies:

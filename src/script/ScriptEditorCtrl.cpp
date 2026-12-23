@@ -184,7 +184,12 @@ void ScriptEditorCtrl::ClearGameData()
 
 void ScriptEditorCtrl::Open(int row)
 {
-	if (row != -1)
+	// A segment popup can resize the shared script while this view is hidden.
+	if (m_model->GetCount() != m_model->GetRowCount())
+	{
+		RefreshData();
+	}
+	if (row >= 0 && static_cast<unsigned int>(row) < m_model->GetRowCount())
 	{
 		m_dvc_ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(row + 1))));
 		m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
@@ -199,75 +204,37 @@ void ScriptEditorCtrl::RefreshData()
 
 void ScriptEditorCtrl::AppendRow()
 {
-	m_model->AddRow(m_model->GetRowCount());
-	UpdateUI();
-	m_dvc_ctrl->SetCurrentItem(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(m_model->GetRowCount()))));
-	m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
+	AddRowAt(m_model->AppendPosition(), false, Landstalker::ScriptTableEntryType::STRING);
 }
 
 void ScriptEditorCtrl::InsertRow()
 {
-	if (IsRowSelected())
-	{
-		m_model->AddRow(reinterpret_cast<std::intptr_t>(m_dvc_ctrl->GetSelection().GetID()) - 1);
-	}
-	else
-	{
-		m_model->AddRow(0);
-		m_dvc_ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(1))));
-		m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-	}
-	UpdateUI();
+	const int row = RowFromItem(m_dvc_ctrl->GetSelection());
+	AddRowAt(std::max(0, row), false, Landstalker::ScriptTableEntryType::STRING);
 }
 
 void ScriptEditorCtrl::DeleteRow()
 {
 	if (IsRowSelected())
 	{
-		std::size_t sel = reinterpret_cast<std::intptr_t>(m_dvc_ctrl->GetSelection().GetID()) - 1;
-		m_model->DeleteRow(sel);
-		if (m_model->GetRowCount() > sel)
-		{
-			m_dvc_ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(sel + 1))));
-			m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-		}
-		else if (m_model->GetRowCount() != 0)
-		{
-			m_dvc_ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(m_model->GetRowCount()))));
-			m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-		}
+		DeleteRowAt(RowFromItem(m_dvc_ctrl->GetSelection()));
 	}
-	UpdateUI();
 }
 
 void ScriptEditorCtrl::MoveRowUp()
 {
-	if (IsRowSelected() && m_model->GetRowCount() >= 2)
+	if (IsRowSelected())
 	{
-		std::size_t sel = reinterpret_cast<std::intptr_t>(m_dvc_ctrl->GetSelection().GetID()) - 1;
-		if (sel > 0)
-		{
-			m_model->SwapRows(sel - 1, sel);
-			m_dvc_ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(sel))));
-			m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-		}
+		MoveRowAt(RowFromItem(m_dvc_ctrl->GetSelection()), -1);
 	}
-	UpdateUI();
 }
 
 void ScriptEditorCtrl::MoveRowDown()
 {
-	if (IsRowSelected() && m_model->GetRowCount() >= 2)
+	if (IsRowSelected())
 	{
-		std::size_t sel = reinterpret_cast<std::intptr_t>(m_dvc_ctrl->GetSelection().GetID()) - 1;
-		if (sel < m_model->GetRowCount() - 1)
-		{
-			m_model->SwapRows(sel, sel + 1);
-			m_dvc_ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(sel + 2))));
-			m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-		}
+		MoveRowAt(RowFromItem(m_dvc_ctrl->GetSelection()), 1);
 	}
-	UpdateUI();
 }
 
 bool ScriptEditorCtrl::IsRowSelected() const
@@ -288,6 +255,19 @@ bool ScriptEditorCtrl::IsSelBottom() const
 void ScriptEditorCtrl::UpdateUI()
 {
 	UpdateButtonStates();
+	if (m_gd && m_model && m_model->IsSegment())
+	{
+		if (auto* dialog = dynamic_cast<wxDialog*>(GetParent()))
+		{
+			const auto count = m_model->GetRowCount();
+			const wxString title = count ? wxString::Format("Script %04X - %04X",
+				m_model->ToScriptLine(0), m_model->ToScriptLine(count - 1)) : wxString("Script");
+			if (dialog->GetTitle() != title)
+			{
+				dialog->SetTitle(title);
+			}
+		}
+	}
 	// The parent is only a ScriptEditorFrame when hosted in the main editor - the segment popup
 	// (ScriptEditorDialog) hosts this control directly in a wxDialog.
 	if (auto* frame = dynamic_cast<ScriptEditorFrame*>(GetParent()))
@@ -302,9 +282,10 @@ void ScriptEditorCtrl::UpdateButtonStates()
 	const bool selected = loaded && IsRowSelected();
 	m_append_button->Enable(loaded);
 	m_insert_button->Enable(loaded);
-	m_delete_button->Enable(selected);
-	m_move_up_button->Enable(selected && !IsSelTop());
-	m_move_down_button->Enable(selected && !IsSelBottom());
+	const int row = selected ? RowFromItem(m_dvc_ctrl->GetSelection()) : -1;
+	m_delete_button->Enable(selected && m_model->CanDeleteRow(row));
+	m_move_up_button->Enable(row > 0 && m_model->CanSwapRows(row, row - 1));
+	m_move_down_button->Enable(selected && m_model->CanSwapRows(row, row + 1));
 }
 
 void ScriptEditorCtrl::OnSelectionChange(wxDataViewEvent& evt)
@@ -350,16 +331,19 @@ void ScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
 	wxMenu* type_menu = new wxMenu();
 	for (std::size_t i = 0; i < kTypeOptions.size(); ++i)
 	{
-		add_above_menu->Append(ID_CTX_ADD_ABOVE_BASE + static_cast<int>(i), kTypeOptions[i].label);
-		add_below_menu->Append(ID_CTX_ADD_BELOW_BASE + static_cast<int>(i), kTypeOptions[i].label);
-		type_menu->Append(ID_CTX_CHANGE_TYPE_BASE + static_cast<int>(i), kTypeOptions[i].label);
+		add_above_menu->Append(ID_CTX_ADD_ABOVE_BASE + static_cast<int>(i), kTypeOptions[i].label)
+			->Enable(m_model->CanAddRow(row, kTypeOptions[i].type));
+		add_below_menu->Append(ID_CTX_ADD_BELOW_BASE + static_cast<int>(i), kTypeOptions[i].label)
+			->Enable(m_model->CanAddRow(row + 1, kTypeOptions[i].type));
+		type_menu->Append(ID_CTX_CHANGE_TYPE_BASE + static_cast<int>(i), kTypeOptions[i].label)
+			->Enable(m_model->CanChangeRowType(row, kTypeOptions[i].type));
 	}
 	menu.AppendSubMenu(add_above_menu, "Add Above");
 	menu.AppendSubMenu(add_below_menu, "Add Below");
-	menu.Append(ID_CTX_DELETE, "Delete");
+	menu.Append(ID_CTX_DELETE, "Delete")->Enable(m_model->CanDeleteRow(row));
 	menu.AppendSeparator();
-	menu.Append(ID_CTX_MOVE_UP, "Move Up")->Enable(row > 0);
-	menu.Append(ID_CTX_MOVE_DOWN, "Move Down")->Enable(row < static_cast<int>(m_model->GetRowCount()) - 1);
+	menu.Append(ID_CTX_MOVE_UP, "Move Up")->Enable(row > 0 && m_model->CanSwapRows(row, row - 1));
+	menu.Append(ID_CTX_MOVE_DOWN, "Move Down")->Enable(m_model->CanSwapRows(row, row + 1));
 	menu.AppendSeparator();
 	menu.Append(ID_CTX_EDIT, "Edit");
 	menu.AppendSubMenu(type_menu, "Change Type");
@@ -425,7 +409,10 @@ void ScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
 void ScriptEditorCtrl::AddRowAt(int row, bool below, Landstalker::ScriptTableEntryType type)
 {
 	const int insert_pos = below ? row + 1 : row;
-	m_model->AddRow(insert_pos, type);
+	if (!m_model->AddRow(insert_pos, type))
+	{
+		return;
+	}
 	m_dvc_ctrl->Select(ItemFromRow(insert_pos));
 	m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
 	UpdateUI();
@@ -433,7 +420,10 @@ void ScriptEditorCtrl::AddRowAt(int row, bool below, Landstalker::ScriptTableEnt
 
 void ScriptEditorCtrl::DeleteRowAt(int row)
 {
-	m_model->DeleteRow(row);
+	if (!m_model->DeleteRow(row))
+	{
+		return;
+	}
 	if (m_model->GetRowCount() > 0)
 	{
 		const int new_sel = std::min(row, static_cast<int>(m_model->GetRowCount()) - 1);
@@ -450,7 +440,10 @@ void ScriptEditorCtrl::MoveRowAt(int row, int direction)
 	{
 		return;
 	}
-	m_model->SwapRows(std::min(row, other), std::max(row, other));
+	if (!m_model->SwapRows(std::min(row, other), std::max(row, other)))
+	{
+		return;
+	}
 	m_dvc_ctrl->Select(ItemFromRow(other));
 	m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
 	UpdateUI();

@@ -285,6 +285,8 @@ private:
     ImageList* m_imgs;
     ImageList* m_imgs32;
     EditorFrame* m_activeEditor;
+    // Status events are queued, so the visible editor can change before its fields are installed.
+    EditorFrame* m_statusEditor = nullptr;
     std::map<EditorType, EditorFrame*> m_editors;
 
     Landstalker::Rom m_rom;

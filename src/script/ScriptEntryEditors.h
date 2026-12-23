@@ -156,6 +156,6 @@ private:
 // already carries the correct Clear/End flags baked into its ToBytes()/FromBytes() encoding).
 wxWindow* CreateScriptEntryEditor(wxWindow* parent, const wxRect& rect,
                                    const Landstalker::ScriptTableEntry& entry,
-                                   std::shared_ptr<const Landstalker::GameData> gd);
+                                   std::shared_ptr<const Landstalker::GameData> gd, bool lock_end);
 
 #endif // _SCRIPT_ENTRY_EDITORS_H_

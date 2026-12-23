@@ -6,15 +6,7 @@
 
 #include <wx/sizer.h>
 
-#include <landstalker/script/ScriptTableEntry.h>
-
-namespace
-{
-bool IsSegmentTerminator(const Landstalker::ScriptTableEntry& entry)
-{
-	return entry.GetEnd() || entry.GetType() == Landstalker::ScriptTableEntryType::PLAY_CUTSCENE;
-}
-}
+#include <landstalker/script/ScriptSegment.h>
 
 ScriptEditorDialog::ScriptEditorDialog(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd, int script_id)
 	: wxDialog(parent, wxID_ANY, "Script", wxDefaultPosition, wxSize(1000, 600),
@@ -30,16 +22,15 @@ ScriptEditorDialog::ScriptEditorDialog(wxWindow* parent, std::shared_ptr<Landsta
 	{
 		start = std::clamp(script_id, 0, line_count - 1);
 		int end = start;
-		while (start > 0 && !IsSegmentTerminator(script->GetScriptLine(start - 1)))
+		while (start > 0 && !Landstalker::IsSegmentTerminator(script->GetScriptLine(start - 1)))
 		{
 			--start;
 		}
-		while (end < line_count - 1 && !IsSegmentTerminator(script->GetScriptLine(end)))
+		while (end < line_count - 1 && !Landstalker::IsSegmentTerminator(script->GetScriptLine(end)))
 		{
 			++end;
 		}
 		count = end - start + 1;
-		SetTitle(wxString::Format("Script %04X - %04X", start, end));
 	}
 
 	wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);

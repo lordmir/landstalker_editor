@@ -111,3 +111,38 @@ TEST_F(EditorAudio, BulkYamlKeepsPoolsSeparateAndRejectsIncompleteImports)
 	EXPECT_TRUE(md->GetMusicTrackPool() == changedTracks);
 	EXPECT_TRUE(md->GetSfxPool() == changedEffects);
 }
+
+TEST_F(EditorAudio, SamplePreviewUsesDacDelayAndPlaysPastTrigger)
+{
+	const auto music = game.GetMusicData();
+	ASSERT_NE(music, nullptr);
+	EXPECT_THROW(CubePreview::PrepareSample(*music, {}, 1), std::runtime_error);
+
+	// Use a repeating waveform long enough to outlast the single DAC trigger.
+	std::vector<uint8_t> pcm(4096);
+	for (std::size_t i = 0; i < pcm.size(); ++i)
+		pcm[i] = i % 64 < 32 ? 48 : 208;
+	auto render = [&](uint8_t delay)
+	{
+		auto driver = CubePreview::PrepareSample(*music, pcm, delay);
+		std::array<int16_t, 512> block{};
+		int frames = 0;
+		bool heardTail = false;
+		while (Cube_IsPlaying(driver.get()) && frames < CubePreview::RATE * 2)
+		{
+			EXPECT_EQ(CUBE_OK, Cube_Render(driver.get(), block.data(), block.size() / 2));
+			frames += block.size() / 2;
+			if (frames > CubePreview::RATE / 5)
+			{
+				const auto [lo, hi] = std::minmax_element(block.begin(), block.end());
+				heardTail |= *hi - *lo > 100;
+			}
+		}
+		EXPECT_TRUE(heardTail);
+		EXPECT_FALSE(Cube_IsPlaying(driver.get()));
+		return frames;
+	};
+	const int fast = render(1);
+	const int slow = render(32);
+	EXPECT_GT(slow, fast * 2);
+}

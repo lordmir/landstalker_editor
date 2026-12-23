@@ -10,9 +10,12 @@
 #include <gtest/gtest.h>
 
 #include <script/ScriptTreeNode.h>
+#include <script/ScriptLineEdits.h>
+#include <script/ScriptDataViewModel.h>
 #include <script/ScriptTreeDataViewModel.h>
 
 #include <landstalker/main/GameData.h>
+#include <landstalker/main/Rom.h>
 #include <landstalker/misc/Labels.h>
 
 #include <cstdlib>
@@ -116,6 +119,144 @@ protected:
 };
 
 std::shared_ptr<GameData> ScriptTreeEditorTest::s_gd;
+
+TEST(ScriptLineEditsTest, InsertAndDeleteKeepAssemblyReferencesAligned)
+{
+    auto gd = LoadDisasm();
+    if (!gd) GTEST_SKIP() << "US assembly fixture unavailable";
+    auto data = gd->GetScriptData();
+    auto script = data->GetScript();
+    const auto cutscenes = *data->GetCutsceneTable();
+    const auto characters = *data->GetCharTable();
+    const auto shops = *data->GetShopTable();
+    const auto items = *data->GetItemTable();
+    const auto functions = data->GetCutsceneFuncs()->ToYaml();
+    const auto first = std::get<uint16_t>(cutscenes.at(0));
+    const auto friday = std::get<uint16_t>(cutscenes.at(7));
+    const auto text = script->GetScriptString(friday + 1, gd);
+    const auto count = script->GetScriptLineCount();
+
+    for (int i = 0; i < 3; ++i)
+    {
+        ScriptLineEdits::Insert(*data, first, ScriptTableEntryType::STRING, false);
+    }
+    EXPECT_EQ(std::get<uint16_t>(data->GetCutsceneTable()->at(0)), first + 3);
+    const auto shifted = std::get<uint16_t>(data->GetCutsceneTable()->at(7));
+    EXPECT_EQ(shifted, friday + 3);
+    EXPECT_EQ(script->GetScriptString(shifted + 1, gd), text);
+    EXPECT_NE(data->GetCutsceneFuncs()->ToYaml(), functions);
+    for (int i = 0; i < 3; ++i)
+    {
+        ScriptLineEdits::Delete(*data, first);
+    }
+    EXPECT_EQ(*data->GetCutsceneTable(), cutscenes);
+    EXPECT_EQ(*data->GetCharTable(), characters);
+    EXPECT_EQ(*data->GetShopTable(), shops);
+    EXPECT_EQ(*data->GetItemTable(), items);
+    EXPECT_EQ(data->GetCutsceneFuncs()->ToYaml(), functions);
+    EXPECT_EQ(script->GetScriptLineCount(), count);
+
+    // Prepending within a popup keeps its own entry point at the new first line.
+    ScriptLineEdits::Insert(*data, first, ScriptTableEntryType::STRING, true);
+    EXPECT_EQ(std::get<uint16_t>(data->GetCutsceneTable()->at(0)), first);
+    EXPECT_EQ(std::get<uint16_t>(data->GetCutsceneTable()->at(7)), friday + 1);
+    ScriptLineEdits::Delete(*data, first);
+    EXPECT_EQ(*data->GetCutsceneTable(), cutscenes);
+}
+
+TEST(ScriptLineEditsTest, PopupKeepsEndAtBoundaryAndNextDialogueIntact)
+{
+    auto gd = LoadDisasm();
+    if (!gd) GTEST_SKIP() << "US assembly fixture unavailable";
+    auto data = gd->GetScriptData();
+    auto script = data->GetScript();
+    const auto slot = [&](int i) { return std::get<uint16_t>(data->GetCutsceneTable()->at(i)); };
+    const auto start = slot(7);
+    ASSERT_EQ(slot(8), start + 2);
+    const auto next = script->GetScriptLine(slot(8)).ToBytes();
+    ScriptDataViewModel popup(gd, start, 2);
+    const auto check = [&](unsigned int count)
+    {
+        EXPECT_EQ(popup.GetRowCount(), count);
+        EXPECT_EQ(slot(7), start);
+        EXPECT_EQ(slot(8), start + count);
+        EXPECT_EQ(script->GetScriptLine(slot(8)).ToBytes(), next);
+        for (unsigned int i = 0; i < count; ++i)
+        {
+            EXPECT_EQ(script->GetScriptLineEnd(start + i), i + 1 == count);
+        }
+    };
+    check(2);
+    ASSERT_TRUE(popup.AddRow(popup.AppendPosition()));
+    check(3);
+    ASSERT_TRUE(popup.SwapRows(1, 2));
+    check(3);
+    ASSERT_TRUE(popup.AddRow(0));
+    check(4);
+    ASSERT_TRUE(popup.DeleteRow(0));
+    ASSERT_TRUE(popup.DeleteRow(2));
+    check(2);
+    ASSERT_TRUE(popup.SetValueByRow(wxVariant(0x8000L), 1, 1));
+    ASSERT_TRUE(popup.SetValueByRow(wxVariant(0xA000L), 0, 1));
+    check(2);
+    ASSERT_TRUE(popup.DeleteRow(1));
+    EXPECT_FALSE(popup.DeleteRow(0));
+    check(1);
+
+    ScriptDataViewModel full(gd);
+    ASSERT_TRUE(full.SetValueByRow(wxVariant(0x8000L), start, 1));
+    EXPECT_FALSE(script->GetScriptLineEnd(start));
+    ASSERT_TRUE(full.SetValueByRow(wxVariant(0xA000L), start, 1));
+    EXPECT_TRUE(script->GetScriptLineEnd(start));
+}
+
+TEST(ScriptLineEditsTest, PopupKeepsPlayCutsceneLast)
+{
+    auto gd = LoadDisasm();
+    if (!gd) GTEST_SKIP() << "US assembly fixture unavailable";
+    auto script = gd->GetScriptData()->GetScript();
+    const auto start = std::get<uint16_t>(gd->GetScriptData()->GetCutsceneTable()->at(7));
+    ScriptDataViewModel popup(gd, start, 2);
+    using T = ScriptTableEntryType;
+    EXPECT_FALSE(popup.ChangeRowType(0, T::PLAY_CUTSCENE));
+    EXPECT_FALSE(popup.AddRow(1, T::PLAY_CUTSCENE));
+    ASSERT_TRUE(popup.AddRow(2, T::PLAY_CUTSCENE));
+    EXPECT_FALSE(script->GetScriptLineEnd(start + 1));
+    EXPECT_FALSE(popup.SwapRows(1, 2));
+    EXPECT_FALSE(popup.AddRow(3));
+    EXPECT_EQ(popup.AppendPosition(), 2u);
+    ASSERT_TRUE(popup.AddRow(popup.AppendPosition()));
+    EXPECT_EQ(script->GetScriptLine(start + 3).GetType(), T::PLAY_CUTSCENE);
+    ASSERT_TRUE(popup.DeleteRow(3));
+    EXPECT_TRUE(script->GetScriptLineEnd(start + 2));
+}
+
+TEST(ScriptLineEditsTest, MainScriptYamlPreservesAssemblyBytes)
+{
+    auto gd = LoadDisasm();
+    if (!gd) GTEST_SKIP() << "US assembly fixture unavailable";
+    const auto original = gd->GetScriptData()->GetScript();
+    Script parsed;
+    ASSERT_TRUE(parsed.FromYaml(gd, wstr_to_utf8(original->ToYaml(gd))));
+    EXPECT_EQ(parsed.ToBytes(), original->ToBytes());
+}
+
+TEST(ScriptTreeRomTest, MissingAssemblyTablesProduceEmptyTrees)
+{
+    const char* path = std::getenv("LANDSTALKER_ROM_PATH");
+    if (!path)
+    {
+        GTEST_SKIP() << "LANDSTALKER_ROM_PATH not set";
+    }
+    auto gd = std::make_shared<GameData>(Rom(path));
+    ASSERT_TRUE(gd->IsReady());
+    ASSERT_FALSE(gd->GetScriptData()->HasTables());
+    EXPECT_TRUE(ScriptTreeNode::BuildTree(gd).children.empty());
+    for (int category = 0; category < 4; ++category)
+    {
+        EXPECT_TRUE(ScriptTreeNode::BuildCategoryTree(gd, category).children.empty());
+    }
+}
 
 // Functions defined in one file but referenced by the other table must resolve (display with
 // a body, not a red bare reference) in the category whose table references them, and must NOT

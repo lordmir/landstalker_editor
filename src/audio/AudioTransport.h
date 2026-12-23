@@ -8,6 +8,7 @@
 #include <wx/panel.h>
 #include <wx/timer.h>
 
+class CubePlayback;
 class wxButton;
 class wxStaticText;
 
@@ -22,7 +23,6 @@ public:
 	void Select(std::shared_ptr<Landstalker::GameData> game, std::size_t index);
 
 private:
-	struct Playback;
 	void Play();
 	void Stop();
 	void TogglePause();
@@ -34,7 +34,7 @@ private:
 	OnPosition m_onPosition;
 	std::shared_ptr<Landstalker::GameData> m_game;
 	std::size_t m_index = 0;
-	std::unique_ptr<Playback> m_playback;
+	std::unique_ptr<CubePlayback> m_playback;
 	wxTimer m_timer;
 	wxButton* m_play;
 	wxButton* m_pause;

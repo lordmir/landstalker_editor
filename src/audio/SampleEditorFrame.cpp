@@ -21,11 +21,7 @@
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 
-#if !defined(__linux__)
-#include <wx/sound.h>
-#endif
-
-#include <audio/AlsaPlayer.h>
+#include <audio/CubePlayback.h>
 #include <landstalker/main/AudioData.h>
 #include <landstalker/misc/Utils.h>
 
@@ -36,13 +32,8 @@ namespace
 	constexpr int MAX_BANK = 1;
 	constexpr int MAX_LENGTH = 0xFFFF;
 	constexpr int MAX_START_OFFSET = 0xFFFF;
-	// Extra time added to a sample's own playback duration before OnPlayTimer assumes it has
-	// finished. Only used on the wxSound path (Windows/macOS), which has no completion callback
-	// to wait on instead - Linux's AlsaPlayer reports real completion, so it doesn't need this.
-	constexpr int PLAYBACK_GRACE_MS = 300;
 
-	// Wraps raw PCM bytes (mono, 8-bit unsigned - the Genesis DAC's native format, which is also
-	// exactly what 8-bit WAV PCM is) in a minimal canonical WAV header, for wxSound::Create.
+	// WAV export retains the unmodified PCM bytes.
 	std::vector<uint8_t> BuildWavBytes(const std::vector<uint8_t>& pcm, uint32_t sample_rate)
 	{
 		std::vector<uint8_t> wav;
@@ -91,14 +82,7 @@ namespace
 	// start/end of playback.
 	constexpr std::size_t DECLICK_RAMP_SAMPLES = 48;
 
-	// The DAC (or ALSA's/the OS's output stage) sits at the neutral/silence level before playback
-	// starts and after it ends. Most of these samples already end close to that level - so the
-	// pop some samples produce isn't from the raw data's own start/end value, but from the abrupt
-	// jump between "neutral" and wherever the very first/last output sample actually was: even
-	// a handful of levels away from 128 is an audible click once it happens as a single-sample
-	// step rather than a transition. A short linear fade in each direction removes that step
-	// regardless of the exact cause, without perceptibly changing the sample. Only applied to what
-	// gets played, not to Export WAV - that should stay a faithful copy of the ROM data.
+	// Fade only the preview edges to avoid clicks when the DAC starts and stops.
 	std::vector<uint8_t> ApplyDeclickRamp(std::vector<uint8_t> pcm)
 	{
 		const std::size_t ramp = std::min(DECLICK_RAMP_SAMPLES, pcm.size() / 4);
@@ -197,7 +181,12 @@ SampleEditorFrame::SampleEditorFrame(wxWindow* parent, ImageList* imglst)
 	m_mgr.AddPane(m_panel, wxAuiPaneInfo().CenterPane());
 	m_mgr.Update();
 
-	Bind(wxEVT_TIMER, &SampleEditorFrame::OnPlayTimer, this);
+	Bind(wxEVT_TIMER, &SampleEditorFrame::OnPlayTimer, this, m_play_timer.GetId());
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event)
+	{
+		if (!event.IsShown()) StopPlayback();
+		event.Skip();
+	});
 
 	BuildUI();
 }
@@ -751,7 +740,7 @@ void SampleEditorFrame::CommitPendingEdits()
 	m_gd->GetAudioData()->SetPcmSampleTable(m_table);
 }
 
-bool SampleEditorFrame::ExtractSamplePcm(std::size_t row, std::vector<uint8_t>& pcm, uint32_t& rate_hz) const
+bool SampleEditorFrame::ExtractSamplePcm(std::size_t row, std::vector<uint8_t>& pcm) const
 {
 	if (!m_gd || row >= m_table.size())
 	{
@@ -770,20 +759,18 @@ bool SampleEditorFrame::ExtractSamplePcm(std::size_t row, std::vector<uint8_t>& 
 		return false;
 	}
 	pcm.assign(bank.begin() + sample.start_offset, bank.begin() + end);
-	rate_hz = Landstalker::AudioData::GetPcmSampleRateHz(sample.rate);
 	return true;
 }
 
 void SampleEditorFrame::OnExportSampleRow(std::size_t row)
 {
 	std::vector<uint8_t> pcm;
-	uint32_t rate_hz = 0;
-	if (!ExtractSamplePcm(row, pcm, rate_hz))
+	if (!ExtractSamplePcm(row, pcm))
 	{
 		wxMessageBox("This sample has no valid data to export.", "Export Sample", wxOK | wxICON_WARNING, this);
 		return;
 	}
-	const auto wav = BuildWavBytes(pcm, rate_hz);
+	const auto wav = BuildWavBytes(pcm, Landstalker::AudioData::GetPcmSampleRateHz(m_table[row].rate));
 
 	wxFileDialog fd(this, wxString::Format("Export Sample %u", static_cast<unsigned>(row)), "",
 		wxString::Format("sample_%02u.wav", static_cast<unsigned>(row)),
@@ -794,43 +781,6 @@ void SampleEditorFrame::OnExportSampleRow(std::size_t row)
 		return;
 	}
 	Landstalker::WriteBytes(wav, fd.GetPath().ToStdString());
-}
-
-bool SampleEditorFrame::StartPlayback(const std::vector<uint8_t>& pcm, uint32_t rate_hz, std::size_t row)
-{
-#if defined(__linux__)
-	// Real completion detection: AlsaPlayer's engine thread fires this once the sample has
-	// actually played out of the device (it tracks the device delay through the trailing
-	// silence), so the button flips back exactly when the audio ends. The row check
-	// guards against a stale completion for a row that isn't the current one anymore - e.g. it
-	// finished naturally at (almost) the same moment the user clicked Play on another row.
-	return m_alsa.Play(pcm, rate_hz, [this, row]()
-		{
-			CallAfter([this, row]()
-				{
-					if (m_playing_row == static_cast<int>(row))
-					{
-						ResetPlaybackState();
-					}
-				});
-		});
-#else
-	const auto wav = BuildWavBytes(pcm, rate_hz);
-	auto sound = std::make_unique<wxSound>();
-	if (!sound->Create(wav.size(), wav.data()) || !sound->IsOk())
-	{
-		wxMessageBox("Unable to play this sample on this system.", "Play Sample", wxOK | wxICON_WARNING, this);
-		return false;
-	}
-	sound->Play(wxSOUND_ASYNC);
-	m_sound = std::move(sound);
-
-	// wxSound has no completion callback, so approximate it: the sample's own duration plus a
-	// grace margin for device startup latency, past which we assume playback has finished.
-	const double duration_ms = pcm.size() * 1000.0 / rate_hz;
-	m_play_timer.StartOnce(std::max(50, static_cast<int>(duration_ms)) + PLAYBACK_GRACE_MS);
-	return true;
-#endif
 }
 
 void SampleEditorFrame::OnPlayRow(std::size_t row)
@@ -847,13 +797,19 @@ void SampleEditorFrame::OnPlayRow(std::size_t row)
 	StopPlayback(); // only one sample plays at a time
 
 	std::vector<uint8_t> pcm;
-	uint32_t rate_hz = 0;
-	if (!ExtractSamplePcm(row, pcm, rate_hz))
+	if (!ExtractSamplePcm(row, pcm))
 	{
 		return;
 	}
-	if (!StartPlayback(ApplyDeclickRamp(std::move(pcm)), rate_hz, row))
+	try
 	{
+		auto driver = CubePreview::PrepareSample(*m_gd->GetMusicData(), ApplyDeclickRamp(std::move(pcm)), m_table[row].rate);
+		m_playback = CubePlayback::Start(std::move(driver));
+		m_play_timer.Start(33);
+	}
+	catch (const std::exception& ex)
+	{
+		wxMessageBox(wxString::FromUTF8(ex.what()), "Play Sample", wxOK | wxICON_ERROR, this);
 		return;
 	}
 	m_playing_row = static_cast<int>(row);
@@ -865,29 +821,22 @@ void SampleEditorFrame::OnPlayRow(std::size_t row)
 
 void SampleEditorFrame::OnPlayTimer(wxTimerEvent&)
 {
-	// wxSound path only (see StartPlayback) - assumed to have finished naturally. Do NOT
-	// interrupt it here (that's what StopPlayback does): this used to unconditionally tear down
-	// playback as soon as the timer fired, which on the old Unix subprocess path cut the tail off
-	// mid-stream and produced an audible pop/click on every single sample.
-	ResetPlaybackState();
+	if (!m_playback) return;
+	if (m_playback->Failed())
+	{
+		StopPlayback();
+		wxMessageBox("Audio output failed.", "Play Sample", wxOK | wxICON_ERROR, this);
+	}
+	else if (m_playback->Finished())
+	{
+		StopPlayback();
+	}
 }
 
 void SampleEditorFrame::StopPlayback()
 {
-#if defined(__linux__)
-	m_alsa.Stop();
-#else
-	wxSound::Stop();
-#endif
-	ResetPlaybackState();
-}
-
-void SampleEditorFrame::ResetPlaybackState()
-{
 	m_play_timer.Stop();
-#if !defined(__linux__)
-	m_sound.reset();
-#endif
+	m_playback.reset();
 	if (m_playing_row >= 0 && static_cast<std::size_t>(m_playing_row) < m_rows.size() && m_rows[m_playing_row].play)
 	{
 		m_rows[m_playing_row].play->SetLabel("Play");

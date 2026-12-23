@@ -129,7 +129,7 @@ class ScriptStringEntryEditorCtrl : public ScriptEntryEditorCtrl
 {
 public:
 	ScriptStringEntryEditorCtrl(wxWindow* parent, const wxRect& rect, const Landstalker::ScriptStringEntry& entry,
-		std::shared_ptr<const Landstalker::GameData> gd)
+		std::shared_ptr<const Landstalker::GameData> gd, bool lock_end)
 		: ScriptEntryEditorCtrl(parent, rect, entry),
 		  m_gd(gd),
 		  m_string_start(gd->GetScriptData()->GetStringStart())
@@ -164,6 +164,7 @@ public:
 		m_end_check = new wxCheckBox(this, wxID_ANY, "End");
 		m_clear_check->SetValue(entry.GetClear());
 		m_end_check->SetValue(entry.GetEnd());
+		m_end_check->Enable(!lock_end);
 
 		sizer->Add(new wxStaticText(this, wxID_ANY, "String:"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
 		sizer->Add(m_string_select, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
@@ -584,14 +585,14 @@ void ScriptEntryEditorCtrl::FinishContentSizer(wxBoxSizer* sizer)
 }
 
 wxWindow* CreateScriptEntryEditor(wxWindow* parent, const wxRect& rect, const Landstalker::ScriptTableEntry& entry,
-	std::shared_ptr<const Landstalker::GameData> gd)
+	std::shared_ptr<const Landstalker::GameData> gd, bool lock_end)
 {
 	using T = Landstalker::ScriptTableEntryType;
 	ScriptEntryEditorCtrl* editor = nullptr;
 	switch (entry.GetType())
 	{
 	case T::STRING:
-		editor = new ScriptStringEntryEditorCtrl(parent, rect, dynamic_cast<const Landstalker::ScriptStringEntry&>(entry), gd);
+		editor = new ScriptStringEntryEditorCtrl(parent, rect, dynamic_cast<const Landstalker::ScriptStringEntry&>(entry), gd, lock_end);
 		break;
 	case T::ITEM_LOAD:
 		editor = new ScriptItemLoadEntryEditorCtrl(parent, rect, dynamic_cast<const Landstalker::ScriptItemLoadEntry&>(entry), gd);

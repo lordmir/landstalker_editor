@@ -889,27 +889,38 @@ MainFrame::ReturnCode MainFrame::SaveToRom(std::string path)
 void MainFrame::OnStatusBarInit(wxCommandEvent& event)
 {
 	EditorFrame* frame = static_cast<EditorFrame*>(event.GetClientData());
-	frame->InitStatusBar(*this->m_statusbar);
+	if (frame && frame == m_activeEditor)
+	{
+		frame->InitStatusBar(*m_statusbar);
+		m_statusEditor = frame;
+	}
 	event.Skip();
 }
 
 void MainFrame::OnStatusBarUpdate(wxCommandEvent& event)
 {
 	EditorFrame* frame = static_cast<EditorFrame*>(event.GetClientData());
-	frame->UpdateStatusBar(*this->m_statusbar, event);
+	if (frame && frame == m_activeEditor && frame == m_statusEditor)
+	{
+		frame->UpdateStatusBar(*m_statusbar, event);
+	}
 	event.Skip();
 }
 
 void MainFrame::OnStatusBarClear(wxCommandEvent& event)
 {
 	EditorFrame* frame = static_cast<EditorFrame*>(event.GetClientData());
-	frame->ClearStatusBar(*this->m_statusbar);
+	if (frame && (!m_statusEditor || frame == m_statusEditor))
+	{
+		m_statusEditor = nullptr;
+		frame->ClearStatusBar(*m_statusbar);
+	}
 	event.Skip();
 }
 
 void MainFrame::OnStatusBarClick(wxMouseEvent& event)
 {
-	if (m_activeEditor != nullptr)
+	if (m_activeEditor && m_activeEditor == m_statusEditor)
 	{
 		for (int field = 0; field < static_cast<int>(this->m_statusbar->GetFieldsCount()); ++field)
 		{
@@ -1755,6 +1766,7 @@ MainFrame::ReturnCode MainFrame::CloseFiles(bool force)
         }
     }
     Freeze();
+    m_statusEditor = nullptr;
     for (const auto& editor : m_editors)
     {
         editor.second->Hide();
@@ -1958,8 +1970,13 @@ void MainFrame::OnPreferences(wxCommandEvent& /*event*/)
 void MainFrame::RevealNavItem(const wxTreeItemId& item)
 {
     std::vector<wxTreeItemId> ancestors;
+    const auto root = m_browser->GetRootItem();
     for (auto parent = m_browser->GetItemParent(item); parent.IsOk(); parent = m_browser->GetItemParent(parent))
     {
+        if (parent == root && m_browser->HasFlag(wxTR_HIDE_ROOT))
+        {
+            break;
+        }
         ancestors.push_back(parent);
     }
     for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it)

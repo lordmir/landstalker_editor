@@ -25,6 +25,7 @@ public:
     wxString GetValue() const;
     void ChangeValue(const wxString& value);
     void SetSelection(int selection);
+    void SetChoices(const wxArrayString& choices, int selection);
     int GetSelection() const;
     bool CommitPendingSelection();
     unsigned int GetCount() const;

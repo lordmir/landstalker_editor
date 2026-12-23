@@ -1,5 +1,9 @@
 add_executable(editor_script_tree_tests
     test_script_tree.cpp
+    ${CMAKE_SOURCE_DIR}/src/script/ScriptDataViewModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/script/ScriptDataViewRenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/script/ScriptEntryEditors.cpp
+    ${CMAKE_SOURCE_DIR}/src/misc/LookupDataViewRenderer.cpp
     ${CMAKE_SOURCE_DIR}/src/script/ScriptTreeBuilder.cpp
     ${CMAKE_SOURCE_DIR}/src/script/ScriptTreeDataViewModel.cpp
 )

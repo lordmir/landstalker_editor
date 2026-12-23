@@ -68,10 +68,8 @@ enum ID
 
 EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd)
     : wxDialog(parent, wxID_ANY, "Edit Entity", wxDefaultPosition, DLG_SIZE),
-      m_entities(nullptr),
       m_gd_shared(gd),
       m_gd(gd.get()),
-      m_id(0),
       m_room(0)
 {
     m_chest_id = 0;
@@ -406,16 +404,15 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     m_ctrl_dlg_map_script->Connect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnDialogueMapScriptChange), NULL, this);
 }
 
-void EntityPropertiesWindow::SetEntity(int id, uint16_t room, std::vector<Landstalker::Entity>& entities)
+void EntityPropertiesWindow::SetEntity(int id, uint16_t room, const std::vector<Landstalker::Entity>& entities)
 {
-    m_id = id;
+    m_entity = entities.at(id - 1);
     m_room = room;
-    m_entities = &entities;
 
     m_chest_id = 0;
-    for (int i = 0; i < m_id - 1; ++i)
+    for (int i = 0; i < id - 1; ++i)
     {
-        if ((*m_entities)[i].IsChest())
+        if (entities[i].IsChest())
         {
             m_chest_id++;
         }
@@ -428,7 +425,7 @@ void EntityPropertiesWindow::SetEntity(int id, uint16_t room, std::vector<Landst
     m_prev_chest_flag = (m_room == 0 ? 0 : m_gd->GetRoomData()->GetChestFlagBaseForRoom(m_room - 1)) + m_chest_id;
     m_prev_chest_contents = m_gd->GetRoomData()->GetChestContentsFromFlag(m_prev_chest_flag);
 
-    const auto entity = &entities[id - 1];
+    const auto entity = &m_entity;
     m_ctrl_dialog_header->SetLabel(Landstalker::StrPrintf("Edit Entity %d", id));
     m_ctrl_entity_type->SetSelection(entity->GetType());
     m_ctrl_x->SetValue(entity->GetXDbl());
@@ -462,8 +459,8 @@ void EntityPropertiesWindow::SetEntity(int id, uint16_t room, std::vector<Landst
     m_dialogue_map = m_gd->GetStringData()->GetRoomCharacters(m_room);
     m_dialogue_map_orig = m_dialogue_map;
     m_char_tree_stale = true;
-    RefreshDialogueNames();
     m_ctrl_dlg_map_dialogue->SetSelection(entity->GetDialogue());
+    RefreshDialogueNames();
     m_notebook->ChangeSelection(0);
     RefreshDialogueMapScript();
 
@@ -486,7 +483,7 @@ EntityPropertiesWindow::~EntityPropertiesWindow()
 
 void EntityPropertiesWindow::UpdateUI()
 {
-    int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, (*m_entities)[m_id - 1].GetBehaviour());
+    int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, m_entity.GetBehaviour());
     const auto* event_focus = wxWindow::FindFocus();
     if (event_focus == m_ctrl_behaviour_tab)
     {
@@ -496,7 +493,7 @@ void EntityPropertiesWindow::UpdateUI()
     UpdateBehaviourScript(behaviour_id);
     UpdateBehaviourUsage(behaviour_id);
 
-    if (ComboSelectionOrParsed(m_ctrl_entity_type, (*m_entities)[m_id - 1].GetType()) == 0x12) // Chest
+    if (ComboSelectionOrParsed(m_ctrl_entity_type, m_entity.GetType()) == 0x12) // Chest
     {
         m_chest_label->SetLabel(Landstalker::StrPrintf("Chest Options (Chest ID %d)", m_chest_id));
         if (m_ctrl_chest_prev->GetValue())
@@ -629,7 +626,7 @@ void EntityPropertiesWindow::UpdateBehaviourUsage(int behaviour_id)
 
 bool EntityPropertiesWindow::ApplyBehaviourNameChange()
 {
-    const int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, (*m_entities)[m_id - 1].GetBehaviour());
+    const int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, m_entity.GetBehaviour());
     const std::wstring behaviour_name = m_ctrl_behaviour_name->GetValue().ToStdWstring();
     if (behaviour_name.empty() ||
         behaviour_name == Landstalker::utf8_to_wstr(Landstalker::Behaviours::GetScriptName(behaviour_id)))
@@ -659,7 +656,7 @@ bool EntityPropertiesWindow::ApplyBehaviourNameChange()
 
 void EntityPropertiesWindow::RevertBehaviourNameChange()
 {
-    const int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, (*m_entities)[m_id - 1].GetBehaviour());
+    const int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, m_entity.GetBehaviour());
     m_ctrl_behaviour_name->ChangeValue(Landstalker::SpriteData::GetBehaviourDisplayName(behaviour_id));
 }
 
@@ -668,11 +665,11 @@ void EntityPropertiesWindow::OnChange(wxCommandEvent& e)
     const auto* event_object = e.GetEventObject();
     if (event_object == m_ctrl_behaviour_tab)
     {
-        m_ctrl_behaviour->SetSelection(ComboSelectionOrParsed(m_ctrl_behaviour_tab, (*m_entities)[m_id - 1].GetBehaviour()));
+        m_ctrl_behaviour->SetSelection(ComboSelectionOrParsed(m_ctrl_behaviour_tab, m_entity.GetBehaviour()));
     }
     else if (event_object == m_ctrl_behaviour)
     {
-        m_ctrl_behaviour_tab->SetSelection(ComboSelectionOrParsed(m_ctrl_behaviour, (*m_entities)[m_id - 1].GetBehaviour()));
+        m_ctrl_behaviour_tab->SetSelection(ComboSelectionOrParsed(m_ctrl_behaviour, m_entity.GetBehaviour()));
     }
 
     UpdateUI();
@@ -750,11 +747,18 @@ void EntityPropertiesWindow::UpdateCharScriptTree()
 
     // Building the character category tree is the expensive part of this dialog; don't pay
     // for it until the Dialogue tab is actually shown (OnPageChanged re-runs this then).
-    if (m_notebook->GetCurrentPage() != m_dialogue_page)
+    const int selection = m_ctrl_dlg_map_script->IsEnabled() ? m_ctrl_dlg_map_script->GetSelection() : 0;
+    if (m_notebook->GetCurrentPage() != m_dialogue_page || selection <= 0)
     {
         m_ctrl_char_script->UnselectAll();
         AssociateDataViewModel(m_ctrl_char_script, nullptr);
+        if (m_char_tree_stale)
+        {
+            m_char_models.clear();
+            m_char_tree = ScriptTreeNode{};
+        }
         m_ctrl_char_script->Disable();
+        UpdateCharScriptButtons();
         return;
     }
     if (m_char_tree_stale)
@@ -768,15 +772,15 @@ void EntityPropertiesWindow::UpdateCharScriptTree()
         m_char_tree_stale = false;
     }
 
-    const int selection = m_ctrl_dlg_map_script->IsEnabled() ? m_ctrl_dlg_map_script->GetSelection() : 0;
     const int char_id = selection - 1;
     // The last child is the synthesised "Other Functions" entry, not a character.
     const int char_count = static_cast<int>(m_char_tree.children.size()) - 1;
-    if (selection <= 0 || char_id >= char_count)
+    if (char_id >= char_count)
     {
         m_ctrl_char_script->UnselectAll();
         AssociateDataViewModel(m_ctrl_char_script, nullptr);
         m_ctrl_char_script->Disable();
+        UpdateCharScriptButtons();
         return;
     }
 
@@ -800,6 +804,7 @@ void EntityPropertiesWindow::UpdateCharScriptTree()
         m_ctrl_char_script->ExpandChildren(child);
     }
     m_ctrl_char_script->Thaw();
+    UpdateCharScriptButtons();
 }
 
 void EntityPropertiesWindow::RebuildCharScriptTree()
@@ -1027,15 +1032,16 @@ void EntityPropertiesWindow::OnCharScriptEditingDone(wxDataViewEvent& e)
 
 void EntityPropertiesWindow::RefreshDialogueNames()
 {
+    wxArrayString labels;
     for (unsigned int i = 0; i < m_ctrl_dialogue->GetCount(); ++i)
     {
         const std::wstring name = i < m_dialogue_map.size()
             ? m_gd->GetStringData()->GetCharacterDisplayName(m_dialogue_map[i])
             : L"???";
-        const wxString label = Landstalker::StrWPrintf(L"[%02d] %ls", i, name.c_str());
-        m_ctrl_dialogue->SetString(i, label);
-        m_ctrl_dlg_map_dialogue->SetString(i, label);
+        labels.Add(Landstalker::StrWPrintf(L"[%02d] %ls", i, name.c_str()));
     }
+    m_ctrl_dialogue->SetChoices(labels, m_ctrl_dialogue->GetSelection());
+    m_ctrl_dlg_map_dialogue->SetChoices(labels, m_ctrl_dlg_map_dialogue->GetSelection());
 }
 
 void EntityPropertiesWindow::OnDialogueMapDialogueChange(wxCommandEvent& e)
@@ -1111,7 +1117,7 @@ void EntityPropertiesWindow::OnCancelBehaviourName(wxCommandEvent& e)
 
 void EntityPropertiesWindow::OnClickOK(wxCommandEvent& /*evt*/)
 {
-    auto* entity = &(*m_entities)[m_id - 1];
+    auto* entity = &m_entity;
     m_ctrl_entity_type->CommitPendingSelection();
     m_ctrl_dialogue->CommitPendingSelection();
     m_ctrl_behaviour->CommitPendingSelection();
