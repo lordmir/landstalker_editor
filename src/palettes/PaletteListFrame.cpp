@@ -1,7 +1,10 @@
 #include <palettes/PaletteListFrame.h>
 #include <misc/DataViewModelAssociate.h>
 #include <algorithm>
-#include <cstdint>
+#include <charconv>
+#include <fstream>
+#include <map>
+#include <sstream>
 #include <optional>
 #include <wx/button.h>
 #include <wx/panel.h>
@@ -25,8 +28,6 @@ PaletteListFrame::PaletteListFrame(wxWindow* parent, ImageList* imglst)
       m_list(nullptr),
       m_model(nullptr),
       m_renderer(nullptr),
-      m_prev_colour(-1),
-	  m_title(""),
       m_button_panel(nullptr),
       m_add(nullptr),
       m_remove(nullptr),
@@ -57,8 +58,14 @@ PaletteListFrame::PaletteListFrame(wxWindow* parent, ImageList* imglst)
     m_list->AppendColumn(column1);
     m_list->Connect(wxEVT_CHAR, wxKeyEventHandler(PaletteListFrame::OnKeyPress), nullptr, this);
     m_list->GetMainWindow()->Connect(wxEVT_MOTION, wxMouseEventHandler(PaletteListFrame::OnMouseMove), nullptr, this);
-    m_list->GetMainWindow()->Connect(wxEVT_LEAVE_WINDOW, wxMouseEventHandler(PaletteListFrame::OnMouseLeave), nullptr, this);
     m_list->Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU, &PaletteListFrame::OnListContextMenu, this);
+    m_list->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent&) {
+        UpdatePaletteButtons();
+        FireEvent(EVT_STATUSBAR_UPDATE);
+    });
+    m_list->Bind(wxEVT_DATAVIEW_ITEM_VALUE_CHANGED, [this](wxDataViewEvent&) {
+        FireEvent(EVT_STATUSBAR_UPDATE);
+    });
     hsizer->Add(m_list, 1, wxALL | wxEXPAND, 5);
 
     m_button_panel = new wxPanel(content, wxID_ANY);
@@ -92,7 +99,6 @@ PaletteListFrame::~PaletteListFrame()
 {
     m_list->Disconnect(wxEVT_CHAR, wxKeyEventHandler(PaletteListFrame::OnKeyPress), nullptr, this);
     m_list->GetMainWindow()->Disconnect(wxEVT_MOTION, wxMouseEventHandler(PaletteListFrame::OnMouseMove), nullptr, this);
-    m_list->GetMainWindow()->Disconnect(wxEVT_LEAVE_WINDOW, wxMouseEventHandler(PaletteListFrame::OnMouseLeave), nullptr, this);
 }
 
 void PaletteListFrame::SetMode(Mode mode)
@@ -103,10 +109,10 @@ void PaletteListFrame::SetMode(Mode mode)
 
 void PaletteListFrame::Update()
 {
-    if (m_gd != nullptr)
+    std::vector<std::shared_ptr<Landstalker::PaletteEntry>> entries;
+    std::vector<std::wstring> labels;
+    if (HasPaletteSource())
     {
-        std::vector<std::shared_ptr<Landstalker::PaletteEntry>> entries;
-        std::vector<std::wstring> labels;
         switch (m_mode)
         {
         case Mode::ROOM:
@@ -171,19 +177,40 @@ void PaletteListFrame::Update()
         default:
             break;
         }
-        m_renderer->Reset();
-        m_list->UnselectAll();
-        m_model = new DataViewCtrlPaletteModel(entries, labels);
-        AssociateDataViewModel(m_list, m_model);
-        m_model->DecRef();
-        m_list->GetColumn(1)->SetWidth(m_renderer->GetTotalWidth(m_model->GetColumnMaxElements()));
     }
+    m_list->UnselectAll();
+    m_renderer->SetValue(wxVariant());
+    m_renderer->SetCursorPosition(0, 0);
+    m_model = new DataViewCtrlPaletteModel(entries, labels);
+    AssociateDataViewModel(m_list, m_model);
+    m_model->DecRef();
+    m_list->GetColumn(1)->SetWidth(m_renderer->GetTotalWidth(m_model->GetColumnMaxElements()) + 6);
     if (m_button_panel)
     {
-        m_button_panel->Show(m_gd != nullptr && IsEditableMode());
+        m_button_panel->Show(HasPaletteSource() && IsEditableMode());
         m_button_panel->GetParent()->Layout();
     }
     UpdatePaletteButtons();
+}
+
+bool PaletteListFrame::HasPaletteSource() const
+{
+    if (!m_gd)
+        return false;
+    switch (m_mode)
+    {
+    case Mode::ROOM:
+    case Mode::ROOM_MISC:
+        return m_gd->GetRoomData() != nullptr;
+    case Mode::SPRITE_LO:
+    case Mode::SPRITE_HI:
+    case Mode::PROJECTILE:
+        return m_gd->GetSpriteData() != nullptr;
+    case Mode::MISC:
+    case Mode::EQUIP:
+        return m_gd->GetGraphicsData() != nullptr;
+    }
+    return false;
 }
 
 bool PaletteListFrame::IsEditableMode() const
@@ -193,7 +220,7 @@ bool PaletteListFrame::IsEditableMode() const
 
 bool PaletteListFrame::CanAddPalette() const
 {
-    if (!m_gd || !IsEditableMode())
+    if (!HasPaletteSource() || !IsEditableMode())
     {
         return false;
     }
@@ -204,7 +231,7 @@ bool PaletteListFrame::CanAddPalette() const
 
 std::size_t PaletteListFrame::GetPaletteCount() const
 {
-    if (!m_gd)
+    if (!HasPaletteSource())
     {
         return 0;
     }
@@ -242,23 +269,23 @@ std::wstring PaletteListFrame::PaletteDisplayName(int row) const
 int PaletteListFrame::GetSelectedRow() const
 {
     const auto sel = m_list->GetSelection();
-    if (!sel.IsOk())
-    {
+    if (!m_model || !sel.IsOk())
         return -1;
-    }
-    const int row = static_cast<int>(reinterpret_cast<std::intptr_t>(sel.GetID())) - 1;
-    return (row >= 0 && row < static_cast<int>(GetPaletteCount())) ? row : -1;
+    const auto row = m_model->GetRow(sel);
+    return row < m_model->GetCount() ? static_cast<int>(row) : -1;
 }
 
-void PaletteListFrame::SelectRow(int row)
+void PaletteListFrame::SelectRow(int row, bool ensureVisible)
 {
-    if (row < 0 || row >= static_cast<int>(GetPaletteCount()))
-    {
+    if (!m_model || row < 0 || static_cast<unsigned>(row) >= m_model->GetCount())
         return;
-    }
-    const auto item = wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(row) + 1));
+    const auto item = m_model->GetItem(row);
     m_list->Select(item);
-    m_list->EnsureVisible(item);
+    if (ensureVisible)
+        m_list->EnsureVisible(item);
+    // wxGTK suppresses selection events for programmatic selections, including hover.
+    UpdatePaletteButtons();
+    FireEvent(EVT_STATUSBAR_UPDATE);
 }
 
 void PaletteListFrame::UpdatePaletteButtons()
@@ -267,7 +294,7 @@ void PaletteListFrame::UpdatePaletteButtons()
     {
         return;
     }
-    const bool editable = m_gd != nullptr && IsEditableMode();
+    const bool editable = HasPaletteSource() && IsEditableMode();
     const int count = static_cast<int>(GetPaletteCount());
     const int row = GetSelectedRow();
     const bool sel = editable && row >= 0;
@@ -279,11 +306,18 @@ void PaletteListFrame::UpdatePaletteButtons()
     m_move_up->Enable(sel && row > 0);
     m_move_down->Enable(sel && row < count - 1);
     m_rename->Enable(sel);
+    UpdateUI();
+}
+
+void PaletteListFrame::UpdateUI() const
+{
+    EnableMenuItem(ID_FILE_IMPORT_PNG_NEW, CanAddPalette());
+    EnableMenuItem(ID_FILE_IMPORT_PNG_OVERWRITE, GetSelectedRow() >= 0);
 }
 
 void PaletteListFrame::OnAddPalette()
 {
-    if (!m_gd || !IsEditableMode())
+    if (!HasPaletteSource() || !IsEditableMode())
     {
         return;
     }
@@ -300,14 +334,14 @@ void PaletteListFrame::OnAddPalette()
         wxMessageBox("The palette list is full.", "Add Palette", wxOK | wxICON_ERROR, this);
         return;
     }
+    m_gd->RefreshCaches();
     Update();
     SelectRow(*added);
-    UpdatePaletteButtons();
 }
 
 void PaletteListFrame::OnRemovePalette()
 {
-    if (!m_gd || !IsEditableMode())
+    if (!HasPaletteSource() || !IsEditableMode())
     {
         return;
     }
@@ -381,14 +415,14 @@ void PaletteListFrame::OnRemovePalette()
         wxMessageBox("Unable to delete the palette.", "Remove Palette", wxOK | wxICON_ERROR, this);
         return;
     }
+    m_gd->RefreshCaches();
     Update();
     SelectRow(std::min(row, static_cast<int>(GetPaletteCount()) - 1));
-    UpdatePaletteButtons();
 }
 
 void PaletteListFrame::OnMovePalette(int delta)
 {
-    if (!m_gd || !IsEditableMode())
+    if (!HasPaletteSource() || !IsEditableMode())
     {
         return;
     }
@@ -408,15 +442,15 @@ void PaletteListFrame::OnMovePalette(int delta)
     }
     if (ok)
     {
+        m_gd->RefreshCaches();
         Update();
         SelectRow(nrow);
-        UpdatePaletteButtons();
     }
 }
 
 void PaletteListFrame::OnRenamePalette()
 {
-    if (!m_gd || !IsEditableMode())
+    if (!HasPaletteSource() || !IsEditableMode())
     {
         return;
     }
@@ -451,136 +485,110 @@ void PaletteListFrame::OnRenamePalette()
 void PaletteListFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
     m_gd = gd;
+    Update();
 }
 
 void PaletteListFrame::ClearGameData()
 {
-    m_gd = nullptr;
+    SetGameData(nullptr);
 }
 
 bool PaletteListFrame::ExportAllPalettes(const std::filesystem::path& filename)
 {
-    bool retval = false;
-    std::ofstream fs(filename.string());
-
-    if (fs.good())
+    if (!m_gd)
+        return false;
+    std::ofstream fs(filename);
+    for (const auto& [name, entry] : m_gd->GetAllPalettes())
     {
-        for (const auto& pal : m_gd->GetAllPalettes())
-        {
-            fs << pal.first;
-            for (int i = 0; i < pal.second->GetData()->GetSize(); ++i)
-            {
-                fs << ", " << Landstalker::StrPrintf("#%06X", pal.second->GetData()->GetNthUnlockedColour(i).GetRGB(false));
-            }
-            fs << std::endl;
-        }
-        retval = true;
+        const auto pal = entry->GetData();
+        fs << name;
+        for (int i = 0; i < pal->GetSize(); ++i)
+            fs << Landstalker::StrPrintf(", #%06X", pal->GetNthUnlockedColour(i).GetRGB(false));
+        fs << '\n';
     }
-
-    return retval;
+    fs.close();
+    return !fs.fail();
 }
 
 bool PaletteListFrame::ImportPalettes(const std::filesystem::path& filename)
 {
-    bool retval = true;
-    std::ifstream fs(filename.string(), std::ios::in);
-    std::ostringstream errorss;
+    if (!m_gd)
+        return false;
+    std::ifstream fs(filename);
+    auto fail = [this](const wxString& reason) {
+        wxMessageBox(reason, "Import Palettes", wxOK | wxICON_ERROR, this);
+        return false;
+    };
+    if (!fs)
+        return fail("Unable to open the palette file.");
 
-    if (fs.good())
+    // Validate the entire file before changing any shared palette.
+    std::map<std::string, std::vector<uint16_t>> pending;
+    std::string line;
+    int row = 0;
+    while (std::getline(fs, line))
     {
-        std::string line;
-        std::string value;
-        std::string name;
-        std::vector<std::string> colours;
-        while (std::getline(fs, line))
+        ++row;
+        if (Landstalker::Trim(line).empty())
+            continue;
+        const auto prefix = wxString::Format("Line %d: ", row);
+        std::istringstream fields(line);
+        std::string field;
+        std::getline(fields, field, ',');
+        const auto name = Landstalker::RemoveQuotes(field);
+        const auto entry = m_gd->GetPalette(name);
+        if (!entry || !entry->GetData())
+            return fail(prefix + "Unknown palette " + name);
+        if (pending.contains(name))
+            return fail(prefix + "Duplicate palette " + name);
+        auto& colours = pending[name];
+        while (std::getline(fields, field, ','))
         {
-            std::istringstream iss(line);
-            while (std::getline(iss, value, ','))
-            {
-                if (name.empty())
-                {
-                    name = Landstalker::RemoveQuotes(value);
-                }
-                else
-                {
-                    auto c = Landstalker::RemoveQuotes(value);
-                    if (!c.empty())
-                    {
-                        colours.push_back(c);
-                    }
-                }
-            }
-            auto pal = m_gd->GetPalette(name);
-            if (pal == nullptr)
-            {
-                retval = false;
-                errorss << "Palette with name \"" << name << "\" does not exist!" << std::endl;
-            }
-            else if(pal->GetData()->GetSize() != static_cast<int>(colours.size()))
-            {
-                retval = false;
-                errorss <<  name << ": Bad palette size! Expected " << pal->GetData()->GetSize()
-                        << " entries, got " << colours.size() << " entries." << std::endl;
-            }
-            else
-            {
-                Landstalker::Palette::Colour colour;
-                uint32_t buf;
-                int i = 0;
-                for (const auto& col : colours)
-                {
-                    if (!Landstalker::StrToHex(col, buf) || buf > 0xFFFFFF)
-                    {
-                        errorss << name << ": Bad Hex colour value \"" << col << "\"" << std::endl;
-                        retval = false;
-                        break;
-                    }
-                    else
-                    {
-                        colour.FromRGB(buf);
-                        pal->GetData()->SetNthUnlockedGenesisColour(i++, colour.GetGenesis());
-                    }
-                }
-            }
-            name = "";
-            colours.clear();
+            auto hex = Landstalker::Trim(field);
+            if (hex.size() >= 2 && hex.front() == '"' && hex.back() == '"')
+                hex = hex.substr(1, hex.size() - 2);
+            if (hex.starts_with("#") || hex.starts_with("$"))
+                hex.erase(0, 1);
+            else if (hex.starts_with("0x") || hex.starts_with("0X"))
+                hex.erase(0, 2);
+            uint32_t rgb = 0;
+            const auto end = hex.data() + hex.size();
+            const auto parsed = std::from_chars(hex.data(), end, rgb, 16);
+            if (hex.size() > 6 || parsed.ec != std::errc{} || parsed.ptr != end)
+                return fail(prefix + "Invalid RGB colour in " + name);
+            Landstalker::Palette::Colour colour;
+            colour.FromRGB(rgb);
+            colours.push_back(colour.GetGenesis());
         }
+        if (line.back() == ',' || colours.size() != static_cast<size_t>(entry->GetData()->GetSize()))
+            return fail(prefix + "Wrong number of colours in " + name);
     }
-    
-    if (!retval)
+    if (!fs.eof() || fs.bad() || pending.empty())
+        return fail("Unable to read palette data from the file.");
+    for (const auto& [name, colours] : pending)
     {
-        wxMessageBox("Errors during import!\n" + errorss.str(), "Errors during import", wxICON_ERROR);
+        const auto pal = m_gd->GetPalette(name)->GetData();
+        for (size_t i = 0; i < colours.size(); ++i)
+            pal->SetNthUnlockedGenesisColour(i, colours[i]);
     }
-
-    return retval;
+    m_list->Refresh();
+    FireEvent(EVT_STATUSBAR_UPDATE);
+    return true;
 }
 
-void PaletteListFrame::UpdateStatusBar(wxStatusBar& status, wxCommandEvent& /*evt*/) const
+void PaletteListFrame::UpdateStatusBar(wxStatusBar& status, wxCommandEvent&) const
 {
-    int sel_colour = m_renderer->GetCursorPosition();
-    auto sel_item = m_list->GetSelection();
-    if(sel_item != m_prev_itm || sel_colour != m_prev_colour)
+    const auto entry = GetSelectedPaletteEntry();
+    const auto pal = entry ? entry->GetData() : nullptr;
+    const int pos = pal ? m_renderer->GetCursorPosition(pal->GetSize()) : -1;
+    if (pos < 0)
     {
-        if(sel_item.IsOk() && sel_colour >= 0)
-        {
-            int row = reinterpret_cast<intptr_t>(sel_item.GetID()) - 1;
-            wxVariant data;
-            m_model->GetValueByRow(data, row, 1);
-            Landstalker::PaletteEntry* p = static_cast<Landstalker::PaletteEntry*>(data.GetVoidPtr());
-            if(sel_colour < p->GetData()->GetSize())
-            {
-                const auto& c = p->GetData()->GetNthUnlockedColour(sel_colour);
-                status.SetStatusText(Landstalker::StrPrintf("%s, Index %d - Genesis: 0x%04X, RGB: #%06X",
-                    p->GetName().c_str(), p->GetData()->GetNthUnlockedIndex(sel_colour), c.GetGenesis(), c.GetRGB(false)), 0);
-            }
-        }
-        else
-        {
-            status.SetStatusText("");
-        }
-        m_prev_itm = sel_item;
-        m_prev_colour = sel_colour;
+        status.SetStatusText("");
+        return;
     }
+    const auto colour = pal->GetNthUnlockedColour(pos);
+    status.SetStatusText(Landstalker::StrPrintf("%s, Index %d - Genesis: 0x%04X, RGB: #%06X",
+        entry->GetName().c_str(), pal->GetNthUnlockedIndex(pos), colour.GetGenesis(), colour.GetRGB(false)), 0);
 }
 
 void PaletteListFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
@@ -601,7 +609,7 @@ void PaletteListFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
 void PaletteListFrame::OnMenuClick(wxMenuEvent& evt)
 {
     const auto id = evt.GetId();
-    if ((id >= 21000) && (id < 31000))
+    if (HasPaletteSource() && id >= ID_FILE_EXPORT && id <= ID_FILE_IMPORT_PNG_OVERWRITE)
     {
         switch (id)
         {
@@ -617,8 +625,6 @@ void PaletteListFrame::OnMenuClick(wxMenuEvent& evt)
         case ID_FILE_IMPORT_PNG_OVERWRITE:
             OnImportPngOverwrite();
             break;
-        default:
-            wxMessageBox(wxString::Format("Unrecognised Event %d", evt.GetId()));
         }
         UpdateUI();
     }
@@ -629,65 +635,41 @@ void PaletteListFrame::OnMouseMove(wxMouseEvent& evt)
     // The HitTest() function uses this way to convert the coordinates
     wxPoint pos = m_list->ScreenToClient(m_list->GetMainWindow()->ClientToScreen(evt.GetPosition()));
     wxDataViewItem itm;
-    wxDataViewColumn* col;
+    wxDataViewColumn* col = nullptr;
     m_list->HitTest(pos, itm, col);
 
-    if (itm.IsOk())
+    if (m_model && itm.IsOk() && col)
     {
-        int colour = 0;
-        if (col->GetModelColumn() == 1)
+        const auto entry = m_model->GetPaletteEntry(m_model->GetRow(itm));
+        const int count = entry ? entry->GetData()->GetSize() : 0;
+        const int colour = col->GetModelColumn() == 1
+            ? m_renderer->HitColour(pos.x - m_list->GetItemRect(itm, col).x, count) : 0;
+        if (itm != m_list->GetSelection())
+            SelectRow(m_model->GetRow(itm), false);
+        if (colour >= 0 && colour != m_renderer->GetCursorPosition(count))
         {
-            auto rect = m_list->GetItemRect(itm, col);
-            colour = m_renderer->HitColour({evt.GetX() - rect.GetX(), evt.GetY()}, false);
+            m_renderer->SetCursorPosition(colour, count);
+            m_list->Refresh();
+            FireEvent(EVT_STATUSBAR_UPDATE);
         }
-        if (itm != m_prev_itm)
-        {
-            m_list->Select(itm);
-        }
-        if (colour != m_prev_colour)
-        {
-            m_renderer->SetCursorPosition(colour);
-            m_model->ValueChanged(itm, 1);
-        }
-        // The buttons act on the hovered row, so keep their enabled state in step with it.
-        UpdatePaletteButtons();
-        FireEvent(EVT_STATUSBAR_UPDATE);
     }
-    else
-    {
-        FireEvent(EVT_STATUSBAR_UPDATE);
-    }
-    evt.Skip();
-}
-
-void PaletteListFrame::OnMouseLeave(wxMouseEvent& evt)
-{
-    FireEvent(EVT_STATUSBAR_UPDATE);
     evt.Skip();
 }
 
 void PaletteListFrame::OnKeyPress(wxKeyEvent& evt)
 {
-    switch (evt.GetKeyCode())
+    const int key = evt.GetKeyCode();
+    const auto entry = GetSelectedPaletteEntry();
+    if (!entry || (key != WXK_LEFT && key != WXK_RIGHT))
     {
-    case WXK_LEFT:
-        m_renderer->MoveCursorLeft();
-        m_list->Refresh(true);
-        m_model->ValueChanged(m_list->GetSelection(), 1);
-        FireEvent(EVT_STATUSBAR_UPDATE);
-        evt.Skip(false);
-        break;
-    case WXK_RIGHT:
-        m_renderer->MoveCursorRight();
-        m_list->Refresh(true);
-        m_model->ValueChanged(m_list->GetSelection(), 1);
-        FireEvent(EVT_STATUSBAR_UPDATE);
-        evt.Skip(false);
-        break;
-    default:
-        FireEvent(EVT_STATUSBAR_UPDATE);
         evt.Skip();
+        return;
     }
+    const int count = entry->GetData()->GetSize();
+    const int delta = key == WXK_LEFT ? -1 : 1;
+    m_renderer->SetCursorPosition(m_renderer->GetCursorPosition(count) + delta, count);
+    m_list->Refresh();
+    FireEvent(EVT_STATUSBAR_UPDATE);
 }
 
 void PaletteListFrame::OnMenuImport()
@@ -696,10 +678,7 @@ void PaletteListFrame::OnMenuImport()
         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (fd.ShowModal() != wxID_CANCEL)
     {
-        std::string path = fd.GetPath().ToStdString();
-        ImportPalettes(path);
-
-        Refresh();
+        ImportPalettes(fd.GetPath().ToStdWstring());
     }
 }
 
@@ -709,9 +688,8 @@ void PaletteListFrame::OnMenuExport()
         wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
     if (fd.ShowModal() != wxID_CANCEL)
     {
-        std::string path = fd.GetPath().ToStdString();
-        ExportAllPalettes(path);
-        Update();
+        if (!ExportAllPalettes(fd.GetPath().ToStdWstring()))
+            wxMessageBox("Unable to write the palette file.", "Export Palettes", wxOK | wxICON_ERROR, this);
     }
 }
 
@@ -732,23 +710,8 @@ std::shared_ptr<Landstalker::PaletteEntry> PaletteListFrame::GetPaletteEntry(int
 
 std::shared_ptr<Landstalker::PaletteEntry> PaletteListFrame::GetSelectedPaletteEntry() const
 {
-    // Read straight from the data view model, so this works in every mode - including the fixed
-    // ones that concatenate several palette lists and have no simple row-to-entry mapping.
-    if (!m_model)
-    {
-        return nullptr;
-    }
-    const auto sel = m_list->GetSelection();
-    if (!sel.IsOk())
-    {
-        return nullptr;
-    }
-    const int row = static_cast<int>(reinterpret_cast<std::intptr_t>(sel.GetID())) - 1;
-    if (row < 0)
-    {
-        return nullptr;
-    }
-    return m_model->GetPaletteEntry(row);
+    const int row = GetSelectedRow();
+    return row < 0 ? nullptr : m_model->GetPaletteEntry(row);
 }
 
 bool PaletteListFrame::PickAndReadPng(Landstalker::ImageBuffer::IndexedImage& out)
@@ -778,6 +741,8 @@ bool PaletteListFrame::PickAndReadPng(Landstalker::ImageBuffer::IndexedImage& ou
 bool PaletteListFrame::ApplyPngPalette(std::shared_ptr<Landstalker::Palette> pal,
     const Landstalker::ImageBuffer::IndexedImage& img)
 {
+    if (!pal || pal->GetSize() <= 0 || !img.ok || !img.indexed)
+        return false;
     const int png_colours = static_cast<int>(img.palette.size());
     Landstalker::Palette::Colour colour;
     if (pal->IsVarWidth())
@@ -859,10 +824,9 @@ void PaletteListFrame::OnImportPngOverwrite()
 void PaletteListFrame::OnListContextMenu(wxDataViewEvent& evt)
 {
     // Act on the right-clicked row (hover-select usually already picked it, but be explicit).
-    if (evt.GetItem().IsOk())
-    {
-        m_list->Select(evt.GetItem());
-    }
+    if (!m_model || !evt.GetItem().IsOk())
+        return;
+    SelectRow(m_model->GetRow(evt.GetItem()), false);
     const auto entry = GetSelectedPaletteEntry();
     if (!entry || !entry->GetData()->IsVarWidth())
     {
@@ -907,8 +871,6 @@ void PaletteListFrame::OnSetPaletteLength()
     {
         SelectRow(row);
     }
-    UpdatePaletteButtons();
-    FireEvent(EVT_STATUSBAR_UPDATE);
 }
 
 void PaletteListFrame::OnImportPngNewEntry()
@@ -949,7 +911,8 @@ void PaletteListFrame::OnImportPngNewEntry()
         wxMessageBox("The palette list is full.", "Import Palette from PNG", wxOK | wxICON_ERROR, this);
         return;
     }
-    if (!ApplyPngPalette(GetPaletteEntry(*added)->GetData(), img))
+    const auto entry = GetPaletteEntry(*added);
+    if (!entry || !ApplyPngPalette(entry->GetData(), img))
     {
         // Roll the freshly added palette back so a cancelled or rejected import leaves nothing behind.
         switch (m_mode)
@@ -962,7 +925,7 @@ void PaletteListFrame::OnImportPngNewEntry()
         Update();
         return;
     }
+    m_gd->RefreshCaches();
     Update();
     SelectRow(*added);
-    UpdatePaletteButtons();
 }

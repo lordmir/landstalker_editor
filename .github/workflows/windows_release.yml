@@ -51,26 +51,36 @@ jobs:
         with:
           cmake-version: '3.30.x'
 
-      - name: 'Build Release'
+      - name: Configure Release
         working-directory: ${{github.workspace}}/landstalker_editor
-        run: |
-          cmake -S . -B build -A x64 -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Release -DLANDSTALKER_BUILD_TESTING=ON
-          cmake --build build --config Release
-          cmake --install build --prefix ./release --config Release
+        run: cmake -S . -B build -A x64 -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Release -DLANDSTALKER_BUILD_TESTING=ON
+
+      - name: Build Release
+        working-directory: ${{github.workspace}}/landstalker_editor
+        run: cmake --build build --config Release
+
+      - name: Install Release
+        working-directory: ${{github.workspace}}/landstalker_editor
+        run: cmake --install build --prefix ./release --config Release
 
       - name: 'Run Tests'
         working-directory: ${{github.workspace}}/landstalker_editor
         env:
           LANDSTALKER_DISASM_PATH: ${{github.workspace}}/landstalker_disasm
         run: |
-          ctest --test-dir build -C Release --output-on-failure
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
-      - name: 'Build Debug'
+      - name: Configure Debug
         working-directory: ${{github.workspace}}/landstalker_editor
-        run: |
-          cmake -S . -B build_debug -A x64 -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build_debug --config Debug
-          cmake --install build_debug --prefix ./debug --config Debug
+        run: cmake -S . -B build_debug -A x64 -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build Debug
+        working-directory: ${{github.workspace}}/landstalker_editor
+        run: cmake --build build_debug --config Debug
+
+      - name: Install Debug
+        working-directory: ${{github.workspace}}/landstalker_editor
+        run: cmake --install build_debug --prefix ./debug --config Debug
 
       - name: Archive artifacts
         uses: actions/upload-artifact@v4

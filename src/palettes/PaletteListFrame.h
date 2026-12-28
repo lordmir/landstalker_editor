@@ -40,7 +40,7 @@ private:
 	virtual void OnMenuClick(wxMenuEvent& evt);
 
 	void OnMouseMove(wxMouseEvent& evt);
-	void OnMouseLeave(wxMouseEvent& evt);
+	void UpdateUI() const override;
 	void OnKeyPress(wxKeyEvent& evt);
 	// Right-click on a row: offers "Set Palette Length..." for variable-width palettes (e.g. the
 	// title fades), whose colour count the user can change. Fixed-width palettes get no menu.
@@ -65,6 +65,7 @@ private:
 	// Only the flat, editable lists (room and sprite low/high palettes) get the add/remove/move
 	// buttons; the others are fixed-shape and stay button-less, as the derived data they hold
 	// cannot be reordered independently.
+	bool HasPaletteSource() const;
 	bool IsEditableMode() const;
 	// Whether a new palette can be appended to the current list: an editable mode with room left
 	// under its cap. Gates both the "Add" button and the "Import ... as New Entry" menu item.
@@ -73,7 +74,7 @@ private:
 	// The row the palette buttons act on - the last one the mouse hovered, since the list
 	// selects on hover so a single click still edits a swatch.
 	int GetSelectedRow() const;
-	void SelectRow(int row);
+	void SelectRow(int row, bool ensureVisible = true);
 	void UpdatePaletteButtons();
 	void OnAddPalette();
 	void OnRemovePalette();
@@ -88,10 +89,6 @@ private:
 	wxDataViewCtrl* m_list;
 	DataViewCtrlPaletteModel* m_model;
 	DataViewCtrlPaletteRenderer* m_renderer;
-	mutable wxDataViewItem m_prev_itm;
-	mutable int m_prev_colour;
-	std::string m_title;
-
 	wxPanel* m_button_panel;
 	wxButton* m_add;
 	wxButton* m_remove;

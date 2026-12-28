@@ -1335,7 +1335,7 @@ void TilesetEditor::RenderFloatBitmap()
 	{
 		const uint8_t v = m_float_data[i];
 		const int pal_colour = (v == SEL_TRANSPARENT) ? -1 : GetColour(v);
-		if ((pal_colour < 0) || (m_selected_palette == nullptr))
+		if (pal_colour < 0 || !m_selected_palette || !m_selected_palette->ColourInRange(pal_colour))
 		{
 			alpha[i] = 0;
 			continue;
@@ -1627,8 +1627,9 @@ wxColour TilesetEditor::GetPaletteColour(int index) const
 		return *wxBLACK;
 	}
 	const auto cmap = m_tileset->GetColourIndicies();
-	const uint32_t colour = m_selected_palette->getBGRA(
-		(index < static_cast<int>(cmap.size())) ? cmap[index] : index);
+	const int mapped = index < static_cast<int>(cmap.size()) ? cmap[index] : index;
+	if (mapped >= 16 || !m_selected_palette->ColourInRange(mapped)) return *wxBLACK;
+	const uint32_t colour = m_selected_palette->getBGRA(mapped);
 	return wxColour(colour & 0xFFFFFF);
 }
 
@@ -1929,11 +1930,12 @@ int TilesetEditor::GetTilemapSize() const
 
 void TilesetEditor::SetActivePalette(const std::string& name)
 {
-	if (m_selected_palette_name != name)
+	const auto entry = m_gd ? m_gd->GetPalette(name) : nullptr;
+	if (entry && entry->GetData() && (entry != m_selected_palette_entry || entry->GetData() != m_selected_palette))
 	{
 		m_selected_palette_name = name;
-		m_selected_palette_entry = m_gd->GetPalette(m_selected_palette_name);
-		m_selected_palette = m_selected_palette_entry->GetData();
+		m_selected_palette_entry = entry;
+		m_selected_palette = entry->GetData();
 		ForceRedraw();
 	}
 }

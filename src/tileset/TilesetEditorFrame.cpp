@@ -724,6 +724,7 @@ void TilesetEditorFrame::ExportAsBin()
 
 void TilesetEditorFrame::ExportAsPng()
 {
+	if (!m_tileset || !m_selected_palette || !m_tileset->GetTileCount()) return;
 	wxFileDialog fd(this, _("Export Tileset As PNG"), "", "tileset.png", "PNG Image (*.png)|*.png|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
 	if (fd.ShowModal() != wxID_CANCEL)
 	{
@@ -918,7 +919,7 @@ void TilesetEditorFrame::UpdateStatusBar(wxStatusBar& status, wxCommandEvent& /*
 		const auto selection = m_tilesetEditor->GetHoveredTile();
 		ss << "Tile at mouse: " << selection.GetIndex();
 	}
-	else if (colour != -1)
+	else if (colour >= 0 && m_selected_palette && m_selected_palette->GetData()->ColourInRange(colour))
 	{
 		const auto& pal = m_selected_palette->GetData();
 		const auto& name = pal->getOwner(colour);
@@ -1068,7 +1069,7 @@ void TilesetEditorFrame::RefreshProperties(wxPropertyGridManager& props) const
 		}
 		font_category->Hide(m_font_entry == nullptr);
 	}
-	props.GetGrid()->SetPropertyValue("P", wxString(m_selected_palette->GetName()));
+	if (m_selected_palette) props.GetGrid()->SetPropertyValue("P", wxString(m_selected_palette->GetName()));
 }
 
 void TilesetEditorFrame::UpdateProperties(wxPropertyGridManager& props) const
@@ -1093,6 +1094,7 @@ void TilesetEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	{
 		// Palette change
 		SetActivePalette(property->GetValueAsString().ToStdString());
+		if (!m_selected_palette) return;
 		if (m_tileset_entry)
 		{
 			m_tileset_entry->SetDefaultPalette(m_selected_palette->GetName());
@@ -1411,9 +1413,16 @@ void TilesetEditorFrame::ClearGameData()
 
 void TilesetEditorFrame::SetActivePalette(std::string name)
 {
-	if (name == "")
+	if (!m_gd) return;
+	// A tileset's saved display preference can outlive a removed room or sprite palette.
+	if (!m_gd->GetPalette(name))
 	{
-		name = m_gd->GetAllPalettes().cbegin()->first;
+		const auto& palettes = m_gd->GetAllPalettes();
+		const auto fallback = std::find_if(palettes.begin(), palettes.end(), [](const auto& item) {
+			return item.second && item.second->GetData() && !item.second->GetData()->IsVarWidth();
+		});
+		if (fallback == palettes.end()) return;
+		name = fallback->first;
 	}
 	m_selected_palette = m_gd->GetPalette(name);
 	m_tilesetEditor->SetActivePalette(name);
