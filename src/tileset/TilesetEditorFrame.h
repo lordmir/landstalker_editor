@@ -35,7 +35,6 @@ public:
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
 	virtual void ClearGameData();
 	void SetActivePalette(std::string name);
-	bool Open(std::vector<uint8_t>& pixels, bool uses_compression = false, int tile_width = 8, int tile_height = 8, int tile_bitdepth = 4);
 	bool Open(const std::string& name);
 	bool OpenAnimated(const std::string& name);
 
@@ -91,7 +90,6 @@ private:
 	AnimatedTilesetPreview* m_animPreview = nullptr;
 	mutable wxSlider* m_zoomslider = nullptr;
 	wxTimer m_statusbar_timer;
-	mutable wxPGChoices m_palette_list;
 	mutable wxPGChoices m_blocktype_list;
 	std::shared_ptr<Landstalker::PaletteEntry> m_selected_palette;
 	std::shared_ptr<Landstalker::Tileset> m_tileset;
@@ -100,13 +98,8 @@ private:
 	// Set only for the end credit font, whose glyphs carry an editable advance width.
 	std::shared_ptr<Landstalker::EndCreditFontEntry> m_font_entry;
 	Landstalker::Tile m_tile;
-	int m_inputBuffer;
 	mutable wxAuiManager m_mgr;
 	bool m_animated;
-
-	std::string m_title;
-	std::shared_ptr<wxFont> m_normal_font;
-	std::shared_ptr<wxFont> m_bold_font;
 
 	wxDECLARE_EVENT_TABLE();
 };

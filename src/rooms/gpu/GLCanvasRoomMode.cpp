@@ -1,10 +1,10 @@
-#include "GLCanvasRoomMode.h"
-#include "GLCanvasEntityEditor.h"
-#include "GLCanvasObjectCoordinator.h"
-#include "GLCanvasObjectSupport.h"
-#include "GLCanvasDoorEditor.h"
-#include "GLCanvasTileSwapEditor.h"
-#include "GLCanvasWarpEditor.h"
+#include <rooms/gpu/GLCanvasRoomMode.h>
+#include <rooms/gpu/GLCanvasEntityEditor.h>
+#include <rooms/gpu/GLCanvasObjectCoordinator.h>
+#include <rooms/gpu/GLCanvasObjectSupport.h>
+#include <rooms/gpu/GLCanvasDoorEditor.h>
+#include <rooms/gpu/GLCanvasTileSwapEditor.h>
+#include <rooms/gpu/GLCanvasWarpEditor.h>
 
 #include <algorithm>
 #include <cmath>

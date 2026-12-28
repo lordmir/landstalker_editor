@@ -1,7 +1,7 @@
 #ifndef _GL_CANVAS_HEIGHTMAP_MODE_H_
 #define _GL_CANVAS_HEIGHTMAP_MODE_H_
 
-#include "GLCanvas.h"
+#include <rooms/gpu/GLCanvas.h>
 #include <cstdint>
 
 // Handles heightmap cell editing, restriction editing, and heightmap overlays.

@@ -1,7 +1,7 @@
 #ifndef _GL_CANVAS_H_
 #define _GL_CANVAS_H_
 
-#include "GLLoader.h"
+#include <rooms/gpu/GLLoader.h>
 #include <wx/wx.h>
 #include <wx/glcanvas.h>
 #include <wx/stopwatch.h>
@@ -13,12 +13,12 @@
 #include <landstalker/3d_maps/Doors.h>
 #include <landstalker/3d_maps/TileSwaps.h>
 #include <landstalker/rooms/WarpList.h>
-#include "SpriteInstance.h"
-#include "MapRenderer.h"
-#include "HeightmapRenderer.h"
-#include "SpriteRenderer.h"
-#include "GLCanvasRoomInfoOverlay.h"
-#include "GLCanvasInputTypes.h"
+#include <rooms/gpu/SpriteInstance.h>
+#include <rooms/gpu/MapRenderer.h>
+#include <rooms/gpu/HeightmapRenderer.h>
+#include <rooms/gpu/SpriteRenderer.h>
+#include <rooms/gpu/GLCanvasRoomInfoOverlay.h>
+#include <rooms/gpu/GLCanvasInputTypes.h>
 
 wxDECLARE_EVENT(EVT_GPU_EDITOR_MODE_CHANGE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_GPU_LAYER_OPACITY_CHANGE, wxCommandEvent);

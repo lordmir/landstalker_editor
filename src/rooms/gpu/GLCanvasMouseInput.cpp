@@ -1,9 +1,9 @@
-#include "GLCanvasMouseInput.h"
+#include <rooms/gpu/GLCanvasMouseInput.h>
 
-#include "GLCanvas.h"
-#include "GLCanvasHeightmapMode.h"
-#include "GLCanvasLayerEditMode.h"
-#include "GLCanvasRoomMode.h"
+#include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/GLCanvasHeightmapMode.h>
+#include <rooms/gpu/GLCanvasLayerEditMode.h>
+#include <rooms/gpu/GLCanvasRoomMode.h>
 
 #include <cmath>
 

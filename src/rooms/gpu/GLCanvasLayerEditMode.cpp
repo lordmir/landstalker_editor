@@ -1,4 +1,4 @@
-#include "GLCanvasLayerEditMode.h"
+#include <rooms/gpu/GLCanvasLayerEditMode.h>
 
 GLCanvasLayerEditMode::GLCanvasLayerEditMode(GLCanvas& canvas)
     : m_canvas(canvas)

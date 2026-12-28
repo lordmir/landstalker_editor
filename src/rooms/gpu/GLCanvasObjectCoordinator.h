@@ -1,7 +1,7 @@
 #ifndef _GL_CANVAS_OBJECT_COORDINATOR_H_
 #define _GL_CANVAS_OBJECT_COORDINATOR_H_
 
-#include "GLCanvas.h"
+#include <rooms/gpu/GLCanvas.h>
 
 // Coordinates operations that can target any selectable room object type.
 class GLCanvasObjectCoordinator {

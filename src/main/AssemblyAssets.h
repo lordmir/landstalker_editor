@@ -1,7 +1,7 @@
 #ifndef _ASSEMBLY_ASSETS_H_
 #define _ASSEMBLY_ASSETS_H_
 
-#include "AssemblyReferences.h"
+#include <main/AssemblyReferences.h>
 #include <string>
 #include <vector>
 

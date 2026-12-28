@@ -1,4 +1,4 @@
-#include "AssemblyAssets.h"
+#include <main/AssemblyAssets.h>
 #include <landstalker/main/Rom.h>
 #include <landstalker/main/GameData.h>
 #include <cstdio>

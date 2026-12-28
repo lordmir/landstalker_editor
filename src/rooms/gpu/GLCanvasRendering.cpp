@@ -1,8 +1,8 @@
-#include "GLCanvas.h"
-#include "GLLoader.h"
-#include "GLCanvasHeightmapMode.h"
-#include "GLCanvasLayerEditMode.h"
-#include "GLCanvasRoomMode.h"
+#include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/GLLoader.h>
+#include <rooms/gpu/GLCanvasHeightmapMode.h>
+#include <rooms/gpu/GLCanvasLayerEditMode.h>
+#include <rooms/gpu/GLCanvasRoomMode.h>
 
 #include <algorithm>
 #include <cmath>

@@ -1,7 +1,7 @@
 #ifndef _GL_CANVAS_TILE_SWAP_EDITOR_H_
 #define _GL_CANVAS_TILE_SWAP_EDITOR_H_
 
-#include "GLCanvas.h"
+#include <rooms/gpu/GLCanvas.h>
 
 // Tile-swap editing facade over canvas-owned tile-swap state.
 class GLCanvasTileSwapEditor {

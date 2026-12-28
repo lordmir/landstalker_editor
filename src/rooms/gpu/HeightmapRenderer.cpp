@@ -1,6 +1,6 @@
-#include "HeightmapRenderer.h"
-#include "GLLoader.h"
-#include "PixelFont.h"
+#include <rooms/gpu/HeightmapRenderer.h>
+#include <rooms/gpu/GLLoader.h>
+#include <rooms/gpu/PixelFont.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>

@@ -98,23 +98,16 @@ void TilesetEditor::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 		m_selected_palette = nullptr;
 		m_selected_palette_entry = nullptr;
 		m_selected_palette_name = "";
+		m_selectedtile = m_hoveredtile = -1;
 		ClearHistory();
+		UpdateRowCount();
+		Refresh();
 	}
 }
 
 std::shared_ptr<Landstalker::Tileset> TilesetEditor::GetTileset()
 {
 	return m_tileset;
-}
-
-bool TilesetEditor::Save(wxString filename, bool compressed)
-{
-	return m_tileset->Save(filename.ToStdString(), compressed);
-}
-
-bool TilesetEditor::Open(wxString filename, bool compressed, int tile_width, int tile_height, int tile_bitdepth)
-{
-	return Open(std::make_shared<Landstalker::Tileset>(filename.ToStdString(), compressed, tile_width, tile_height, tile_bitdepth));
 }
 
 bool TilesetEditor::Open(std::shared_ptr<Landstalker::Tileset> ts)
@@ -135,13 +128,9 @@ bool TilesetEditor::Open(std::shared_ptr<Landstalker::Tileset> ts)
 	return false;
 }
 
-bool TilesetEditor::Open(std::vector<uint8_t>& pixels, bool uses_compression, int tile_width, int tile_height, int tile_bitdepth)
-{
-	return Open(std::make_shared<Landstalker::Tileset>(pixels, uses_compression, tile_width, tile_height, tile_bitdepth));
-}
-
 void TilesetEditor::RedrawTiles(int index)
 {
+	if (!m_tileset) return;
 	if ((index < 0) || (index >= static_cast<int>(m_tileset->GetTileCount())))
 	{
 		ForceRedraw();
@@ -155,7 +144,7 @@ void TilesetEditor::RedrawTiles(int index)
 
 wxCoord TilesetEditor::OnGetRowHeight(size_t /*row*/) const
 {
-	return wxCoord(m_pixelsize * m_tileset->GetTileHeight());
+	return m_tileset ? wxCoord(m_pixelsize * m_tileset->GetTileHeight()) : 0;
 }
 
 void TilesetEditor::OnDraw(wxDC& dc)
@@ -1574,10 +1563,7 @@ void TilesetEditor::ResetSelectionState()
 
 void TilesetEditor::OnCaptureLost(wxMouseCaptureLostEvent& /*evt*/)
 {
-	// Capture already gone - just drop the drag state.
-	m_sel_drag = SelDrag::None;
-	m_sel_snapshot_valid = false;
-	m_sel_op_changed = false;
+	if (m_sel_drag != SelDrag::None) CancelSelectionDrag();
 }
 
 void TilesetEditor::RefreshTileRect(int tile)
@@ -1926,7 +1912,7 @@ void TilesetEditor::ForceRedraw()
 
 void TilesetEditor::SetPixelSize(int n)
 {
-	m_pixelsize = n;
+	m_pixelsize = std::max(1, n);
 	UpdateRowCount();
 	ForceRedraw();
 }
@@ -1955,11 +1941,6 @@ void TilesetEditor::SetActivePalette(const std::string& name)
 std::string TilesetEditor::GetActivePalette() const
 {
 	return m_selected_palette_name;
-}
-
-std::array<bool, 16> TilesetEditor::GetLockedColours() const
-{
-	return m_tileset->GetLockedColours();
 }
 
 bool TilesetEditor::GetTileNumbersEnabled() const
@@ -2155,7 +2136,7 @@ int TilesetEditor::GetColour(int index) const
 
 bool TilesetEditor::IsSelectionValid() const
 {
-	return ((m_selectedtile != -1) && (m_selectedtile < static_cast<int>(m_tileset->GetTileCount())));
+	return m_tileset && m_selectedtile >= 0 && m_selectedtile < static_cast<int>(m_tileset->GetTileCount());
 }
 
 Landstalker::Tile TilesetEditor::GetSelectedTile() const
@@ -2237,11 +2218,19 @@ void TilesetEditor::RestoreHistoryState(std::vector<uint8_t>&& state)
 
 void TilesetEditor::ClearHistory()
 {
+	m_pendingswap = -1;
 	m_undo_stack.clear();
 	m_redo_stack.clear();
 	m_stroke_dirty = false;
 	// Called when a tileset is (re)opened: any selection or float belongs to the old one.
 	ResetSelectionState();
+}
+
+void TilesetEditor::RevealTile(int tile)
+{
+	if (!m_tileset || tile < 0 || static_cast<size_t>(tile) >= m_tileset->GetTileCount()) return;
+	SelectTile(tile);
+	if (m_columns > 0) ScrollToRow(tile / m_columns);
 }
 
 void TilesetEditor::SelectTile(int tile)
@@ -2271,7 +2260,7 @@ void TilesetEditor::SelectTile(int tile)
 
 void TilesetEditor::InsertTileBefore(const Landstalker::Tile& tile)
 {
-	if (tile.GetIndex() <= m_tileset->GetTileCount())
+	if (m_tileset && tile.GetIndex() <= m_tileset->GetTileCount())
 	{
 		PushUndo(m_tileset->GetBits(false));
 		m_tileset->InsertTilesBefore(tile.GetIndex());
@@ -2288,7 +2277,7 @@ void TilesetEditor::InsertTileBefore(const Landstalker::Tile& tile)
 
 void TilesetEditor::InsertTileAfter(const Landstalker::Tile& tile)
 {
-	if (tile.GetIndex() <= m_tileset->GetTileCount())
+	if (m_tileset && tile.GetIndex() < m_tileset->GetTileCount())
 	{
 		PushUndo(m_tileset->GetBits(false));
 		m_tileset->InsertTilesBefore(tile.GetIndex() + 1);
@@ -2313,13 +2302,15 @@ void TilesetEditor::InsertTilesAtEnd(int count)
 
 void TilesetEditor::DeleteTileAt(const Landstalker::Tile& tile)
 {
-	if (tile.GetIndex() <= m_tileset->GetTileCount())
+	if (m_tileset && tile.GetIndex() < m_tileset->GetTileCount())
 	{
 		PushUndo(m_tileset->GetBits(false));
+		m_pendingswap = -1;
 		m_tileset->DeleteTile(tile.GetIndex());
+		UpdateRowCount();
 		if (!IsSelectionValid())
 		{
-			SelectTile(m_tileset->GetTileCount() - 1);
+			SelectTile(static_cast<int>(m_tileset->GetTileCount()) - 1);
 		}
 		ForceRedraw();
 		FireEvent(EVT_TILESET_CHANGE, std::to_string(tile.GetTileValue()));
@@ -2328,7 +2319,7 @@ void TilesetEditor::DeleteTileAt(const Landstalker::Tile& tile)
 
 void TilesetEditor::CutTile(const Landstalker::Tile& tile)
 {
-	if (tile.GetIndex() <= m_tileset->GetTileCount())
+	if (m_tileset && tile.GetIndex() < m_tileset->GetTileCount())
 	{
 		m_clipboard = m_tileset->GetTile(tile);
 		DeleteTileAt(tile);
@@ -2337,7 +2328,7 @@ void TilesetEditor::CutTile(const Landstalker::Tile& tile)
 
 void TilesetEditor::CopyTile(const Landstalker::Tile& tile) const
 {
-	if (tile.GetIndex() <= m_tileset->GetTileCount())
+	if (m_tileset && tile.GetIndex() < m_tileset->GetTileCount())
 	{
 		m_clipboard = m_tileset->GetTile(tile);
 	}
@@ -2345,11 +2336,14 @@ void TilesetEditor::CopyTile(const Landstalker::Tile& tile) const
 
 void TilesetEditor::PasteTile(const Landstalker::Tile& tile)
 {
-	if ((tile.GetIndex() <= m_tileset->GetTileCount()) && !IsClipboardEmpty())
+	if (m_tileset && tile.GetIndex() < m_tileset->GetTileCount() && !IsClipboardEmpty())
 	{
+		if (m_clipboard.size() != m_tileset->GetTileWidth() * m_tileset->GetTileHeight() ||
+		    *std::max_element(m_clipboard.begin(), m_clipboard.end()) >= (1u << m_tileset->GetTileBitDepth()))
+			throw std::runtime_error("Tile size or colours do not fit the destination tileset.");
 		PushUndo(m_tileset->GetBits(false));
-		m_tileset->GetTilePixels(tile.GetTileValue()) = m_clipboard;
-		m_redraw_list.insert(tile.GetTileValue());
+		m_tileset->SetTile(tile, m_clipboard);
+		m_redraw_list.insert(tile.GetIndex());
 		Refresh();
 		FireEvent(EVT_TILESET_CHANGE, std::to_string(tile.GetTileValue()));
 	}
@@ -2357,7 +2351,7 @@ void TilesetEditor::PasteTile(const Landstalker::Tile& tile)
 
 void TilesetEditor::SwapTile(const Landstalker::Tile& tile)
 {
-	if (tile.GetIndex() <= m_tileset->GetTileCount())
+	if (m_tileset && tile.GetIndex() < m_tileset->GetTileCount())
 	{
 		m_pendingswap = tile.GetIndex();
 	}
@@ -2365,7 +2359,7 @@ void TilesetEditor::SwapTile(const Landstalker::Tile& tile)
 
 void TilesetEditor::EditTile(const Landstalker::Tile& tile)
 {
-	if (tile.GetIndex() < m_tileset->GetTileCount())
+	if (m_tileset && tile.GetIndex() < m_tileset->GetTileCount())
 	{
 		FireEvent(EVT_TILESET_EDIT_REQUEST, std::to_string(tile.GetIndex()));
 	}

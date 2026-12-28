@@ -1,5 +1,5 @@
-#include "GLCanvasWarpEditor.h"
-#include "GLLoader.h"
+#include <rooms/gpu/GLCanvasWarpEditor.h>
+#include <rooms/gpu/GLLoader.h>
 
 #include <algorithm>
 #include <array>
@@ -8,9 +8,9 @@
 #include <limits>
 #include <sstream>
 
-#include "GLCanvasObjectSupport.h"
-#include "PixelFont.h"
-#include "RoomProjection.h"
+#include <rooms/gpu/GLCanvasObjectSupport.h>
+#include <rooms/gpu/PixelFont.h>
+#include <rooms/gpu/RoomProjection.h>
 
 namespace {
 

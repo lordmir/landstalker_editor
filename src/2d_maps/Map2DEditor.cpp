@@ -3,6 +3,7 @@
 #include <wx/dcmemory.h>
 #include <wx/dcbuffer.h>
 #include <algorithm>
+#include <cmath>
 #include <main/ImageBufferWx.h>
 
 wxBEGIN_EVENT_TABLE(Map2DEditor, wxHVScrolledWindow)
@@ -23,8 +24,6 @@ wxDEFINE_EVENT(EVT_MAP_TILE_PICK, wxCommandEvent);
 wxDEFINE_EVENT(EVT_MAP_HOVER, wxCommandEvent);
 wxDEFINE_EVENT(EVT_MAP_EDIT_REQUEST, wxCommandEvent);
 wxDEFINE_EVENT(EVT_MAP_CHANGE, wxCommandEvent);
-wxDEFINE_EVENT(EVT_MAP_TILE_CHANGE, wxCommandEvent);
-wxDEFINE_EVENT(EVT_MAP_ACTIVATE, wxCommandEvent);
 
 using namespace Landstalker;
 
@@ -42,8 +41,6 @@ Map2DEditor::Map2DEditor(wxWindow* parent)
 	  m_hoveredtile(-1),
 	  m_enabletilenumbers(true),
 	  m_enableborders(true),
-	  m_enableselection(true),
-	  m_enablehover(true),
 	  m_enablealpha(true),
       m_drawtile(Tile(0))
 {
@@ -57,72 +54,54 @@ Map2DEditor::~Map2DEditor()
 {
 }
 
-bool Map2DEditor::Save(const wxString& filename, Tilemap2D::Compression compression, int base)
+void Map2DEditor::ClearGameData()
 {
-	auto orig_base = m_map->GetBase();
-	m_map->SetBase(base);
-	m_map->Save(filename.ToStdString(), compression);
-	m_map->SetBase(orig_base);
+	ClearHistory();
+	m_g.reset();
+	m_map.reset();
+	m_map_entry.reset();
+	m_tileset.reset();
+	m_tileset_entry.reset();
+	m_active_palette.reset();
+	m_tiles_bmp.reset();
+	m_selectedtile = m_hoveredtile = -1;
+	SetRowColumnCount(0, 0);
+	Refresh();
+}
+
+bool Map2DEditor::ReplaceMap(Tilemap2D map)
+{
+	if (!m_map_entry || !map.GetWidth() || !map.GetHeight()) return false;
+	*m_map = std::move(map);
+	m_map_entry->SetBase(m_map->GetBase());
+	m_map_entry->SetCompression(m_map->GetCompression());
+	ClearHistory();
+	RedrawAll();
+	FireEvent(EVT_MAP_CHANGE, "");
 	return true;
-}
-
-bool Map2DEditor::Open(const wxString& filename, Tilemap2D::Compression compression, int base)
-{
-	auto retval = m_map->Open(filename.ToStdString(), compression, base);
-	ClearHistory();
-	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
-	return retval;
-}
-
-bool Map2DEditor::Open(const std::vector<Tile>& map, int width, int height, int base)
-{
-	std::vector<uint8_t> data;
-	for (auto t : map)
-	{
-		data.push_back(t.GetIndex() >> 8);
-		data.push_back(t.GetIndex() & 0xFF);
-	}
-	return Open(data, Tilemap2D::Compression::NONE, width, height, base);
-}
-
-bool Map2DEditor::Open(const std::vector<uint8_t>& map, Tilemap2D::Compression compression, int width, int height, int base)
-{
-	auto retval = m_map->Open(map, width, height, compression, base);
-	ClearHistory();
-	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
-	return retval;
 }
 
 bool Map2DEditor::Open(std::shared_ptr<Tilemap2DEntry> map)
 {
-	if (m_g == nullptr)
-	{
+	if (!m_g || !map || !map->GetData() || !map->GetData()->GetWidth() || !map->GetData()->GetHeight())
 		return false;
-	}
+	auto tiles = m_g->GetTileset(map->GetTileset());
+	if (!tiles || !tiles->GetData() || !tiles->GetData()->GetTileCount()) return false;
+	auto palette = m_g->GetPalette(tiles->GetDefaultPalette());
+	if (!palette || !palette->GetData()) return false;
 	m_map_entry = map;
 	m_map = map->GetData();
-	m_tileset_entry = m_g->GetTileset(map->GetTileset());
-	m_tileset = m_tileset_entry->GetData();
-	m_active_palette = m_g->GetPalette(m_g->GetTileset(map->GetTileset())->GetDefaultPalette());
+	m_tileset_entry = tiles;
+	m_tileset = tiles->GetData();
+	m_active_palette = palette;
 	ClearHistory();
 	RedrawAll();
 	return true;
 }
 
-bool Map2DEditor::New(int width, int height, int base)
-{
-	m_map_entry = nullptr;
-	m_map = std::make_shared<Tilemap2D>();
-	m_map->Clear();
-	m_map->Resize(width, height);
-	m_map->FillIncrementing(base);
-	ClearHistory();
-	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
-	return false;
-}
-
 void Map2DEditor::RedrawAll()
 {
+	if (!m_map) return;
 	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
 	// Also reached after an import replaces the map wholesale: any selection, float or
 	// in-progress operation refers to content (and possibly dimensions) that no longer
@@ -132,12 +111,13 @@ void Map2DEditor::RedrawAll()
 	m_selectedtile = 0;
 	m_hoveredtile = -1;
 	m_mode = Mode::SELECT;
-	ScrollToRowColumn(0, 0);
+	if (m_tileset) ScrollToRowColumn(0, 0);
 	ForceRedraw();
 }
 
 void Map2DEditor::RedrawTiles(int index)
 {
+	if (!m_map) return;
 	bool refresh = false;
 	if (index == -1)
 	{
@@ -199,14 +179,9 @@ void Map2DEditor::RefreshMapTile(int tile)
 
 void Map2DEditor::SetPixelSize(int n)
 {
-	m_pixelsize = n;
+	m_pixelsize = std::max(1, n);
 
 	ForceRedraw();
-}
-
-int Map2DEditor::GetPixelSize() const
-{
-	return m_pixelsize;
 }
 
 void Map2DEditor::SetActivePalette(const std::string& name)
@@ -215,16 +190,12 @@ void Map2DEditor::SetActivePalette(const std::string& name)
 	{
 		return;
 	}
-	if (m_active_palette->GetName() != name)
+	auto palette = m_g->GetPalette(name);
+	if (palette && palette->GetData() && palette != m_active_palette)
 	{
-		m_active_palette = m_g->GetPalette(name);
+		m_active_palette = palette;
 		ForceRedraw();
 	}
-}
-
-std::string Map2DEditor::GetTileset() const
-{
-	return m_tileset_entry->GetName();
 }
 
 void Map2DEditor::SetTileset(const std::string& name)
@@ -233,42 +204,23 @@ void Map2DEditor::SetTileset(const std::string& name)
 	{
 		return;
 	}
-	if (m_tileset_entry->GetName() != name)
+	auto entry = m_g->GetTileset(name);
+	if (entry && entry->GetData() && entry->GetData()->GetTileCount() && entry != m_tileset_entry)
 	{
-		m_tileset_entry = m_g->GetTileset(name);
+		m_tileset_entry = entry;
 		m_tileset = m_tileset_entry->GetData();
 		ForceRedraw();
 	}
 }
 
-std::string Map2DEditor::GetActivePalette() const
-{
-	return m_active_palette->GetName();
-}
-
 int Map2DEditor::GetTilemapWidth() const
 {
-	return m_map->GetWidth();
+	return m_map ? m_map->GetWidth() : 0;
 }
 
 int Map2DEditor::GetTilemapHeight() const
 {
-	return m_map->GetHeight();
-}
-
-std::shared_ptr<Tileset> Map2DEditor::GetTileset()
-{
-	return m_tileset;
-}
-
-std::shared_ptr<Palette> Map2DEditor::GetPalette()
-{
-	return GetSelectedPalette();
-}
-
-std::shared_ptr<Tilemap2D> Map2DEditor::GetMap()
-{
-	return m_map;
+	return m_map ? m_map->GetHeight() : 0;
 }
 
 void Map2DEditor::SetMode(const Map2DEditor::Mode& mode)
@@ -286,8 +238,10 @@ void Map2DEditor::SetMode(const Map2DEditor::Mode& mode)
 	{
 		CancelShapeDrag();
 	}
+	if (m_stroke_active) EndStroke();
 	ClearBoxSelection(true);
 	m_mode = mode;
+	Refresh();
 }
 
 bool Map2DEditor::IsShapeMode(Mode mode)
@@ -338,42 +292,6 @@ void Map2DEditor::SetTileNumbersEnabled(bool enabled)
 	{
 		m_enabletilenumbers = enabled;
 		ForceRedraw();
-	}
-}
-
-bool Map2DEditor::GetSelectionEnabled() const
-{
-	return m_enableselection;
-}
-
-void Map2DEditor::SetSelectionEnabled(bool enabled)
-{
-	if (m_enableselection != enabled)
-	{
-		if (enabled == false)
-		{
-			m_selectedtile = -1;
-		}
-		m_enableselection = enabled;
-		Refresh(false);
-	}
-}
-
-bool Map2DEditor::GetHoverEnabled() const
-{
-	return m_enablehover;
-}
-
-void Map2DEditor::SetHoverEnabled(bool enabled)
-{
-	if (m_enablehover != enabled)
-	{
-		if (enabled == false)
-		{
-			m_hoveredtile = -1;
-		}
-		m_enablehover = enabled;
-		Refresh(false);
 	}
 }
 
@@ -440,16 +358,6 @@ void Map2DEditor::SetSelectedTile(const Tile& tile)
 	SetTileAtPosition(GetSelection(), tile);
 }
 
-Tile Map2DEditor::GetHoveredTile() const
-{
-	return GetTileAtPosition(GetHover());
-}
-
-void Map2DEditor::SetHoveredTile(const Tile& tile)
-{
-	SetTileAtPosition(GetHover(), tile);
-}
-
 Tile Map2DEditor::GetTileAtPosition(const TilePosition& tp) const
 {
 	if (IsPositionValid(tp))
@@ -487,6 +395,9 @@ bool Map2DEditor::CanRedo() const
 
 void Map2DEditor::Undo()
 {
+	if (m_sel_drag != SelDrag::None) { CancelBoxDrag(); return; }
+	if (m_stroke_active) { CancelStroke(); return; }
+	if (m_shape_active) { CancelShapeDrag(); return; }
 	if (!m_map || m_undo_stack.empty())
 	{
 		return;
@@ -499,7 +410,7 @@ void Map2DEditor::Undo()
 
 void Map2DEditor::Redo()
 {
-	if (!m_map || m_redo_stack.empty())
+	if (!m_map || m_redo_stack.empty() || HasCapture())
 	{
 		return;
 	}
@@ -529,11 +440,13 @@ void Map2DEditor::PushUndoState(Landstalker::Tilemap2D&& state)
 	}
 }
 
-void Map2DEditor::RestoreHistoryState(Landstalker::Tilemap2D&& state)
+void Map2DEditor::RestoreHistoryState(Landstalker::Tilemap2D state)
 {
-	// Any box selection or pending float refers to content that is about to change.
+	// Take ownership before resetting the selection. CancelBoxDrag passes the
+	// snapshot owned by that very selection.
 	ResetBoxSelectionState();
 	*m_map = std::move(state);
+	if (m_map_entry) m_map_entry->SetBase(m_map->GetBase());
 	// A restored state can have different dimensions, invalidating selection and layout.
 	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
 	const int count = static_cast<int>(m_map->GetWidth() * m_map->GetHeight());
@@ -590,6 +503,7 @@ wxCoord Map2DEditor::OnGetColumnWidth(size_t /*column*/) const
 
 void Map2DEditor::DrawTile(wxDC& dc, int x, int y, const Tile& tile)
 {
+	if (tile.GetIndex() >= m_tileset->GetTileCount()) return;
 	// Direct render of one tile, for content not in the cached map bitmap - the draw-tool
 	// hover preview. Everything else goes through DrawCachedTile.
 	const int tw = static_cast<int>(m_tileset->GetTileWidth());
@@ -617,7 +531,9 @@ void Map2DEditor::RenderTilesBitmap()
 	{
 		for (int x = 0; x < w; ++x)
 		{
-			buf.InsertTile(x * tw, y * th, 0, m_map->GetTile(x, y), *m_tileset, false);
+			const auto tile = m_map->GetTile(x, y);
+			if (tile.GetIndex() < m_tileset->GetTileCount())
+				buf.InsertTile(x * tw, y * th, 0, tile, *m_tileset, false);
 		}
 	}
 	m_tiles_bmp = std::make_unique<wxBitmap>(buf.MakeImage({ GetSelectedPalette() }, true));
@@ -674,6 +590,7 @@ void Map2DEditor::InitialiseBrushesAndPens()
 
 void Map2DEditor::ForceRedraw()
 {
+	m_float_bmp.reset();
 	m_tiles_bmp_dirty = true;
 	wxVarHScrollHelper::RefreshAll();
 	wxVarVScrollHelper::RefreshAll();
@@ -682,11 +599,12 @@ void Map2DEditor::ForceRedraw()
 
 std::shared_ptr<Palette> Map2DEditor::GetSelectedPalette()
 {
-	return m_active_palette->GetData();
+	return m_active_palette ? m_active_palette->GetData() : nullptr;
 }
 
 Map2DEditor::TilePosition Map2DEditor::ToPosition(int index) const
 {
+	if (index < 0 || !GetTilemapWidth()) return { -1, -1 };
 	TilePosition tp{ index % GetTilemapWidth(), index / GetTilemapWidth() };
 	if (IsPositionValid(tp) == false)
 	{
@@ -739,6 +657,8 @@ void Map2DEditor::SelectTile(const TilePosition& tp)
 
 bool Map2DEditor::HandleKeyDown(int key, int modifiers)
 {
+	if (!m_map) return false;
+	if (m_sel_drag != SelDrag::None && key != WXK_ESCAPE) return true;
 	// Esc abandons an in-progress shape drag or pencil stroke.
 	if (m_shape_active && (key == WXK_ESCAPE))
 	{
@@ -911,7 +831,7 @@ void Map2DEditor::AdjustBoxTileIds(int delta)
 	}
 	const auto adjust = [&](Tile t)
 	{
-		t.SetIndex(static_cast<uint16_t>(((t.GetIndex() + delta) % 1024 + 1024) % 1024));
+		t.SetIndex(static_cast<uint16_t>(((t.GetIndex() + delta) % 2048 + 2048) % 2048));
 		return t;
 	};
 	if (m_sel_floating)
@@ -954,10 +874,12 @@ bool Map2DEditor::HasBoxSelection() const
 
 wxPoint Map2DEditor::RawCellFromPoint(const wxPoint& point) const
 {
+	if (!m_tileset) return { -1, -1 };
 	const int cw = m_tileset->GetTileWidth() * m_pixelsize;
 	const int ch = m_tileset->GetTileHeight() * m_pixelsize;
-	return { static_cast<int>(GetVisibleColumnsBegin()) + point.x / cw,
-	         static_cast<int>(GetVisibleRowsBegin()) + point.y / ch };
+	if (cw <= 0 || ch <= 0) return { -1, -1 };
+	return { static_cast<int>(GetVisibleColumnsBegin()) + static_cast<int>(std::floor(double(point.x) / cw)),
+	         static_cast<int>(GetVisibleRowsBegin()) + static_cast<int>(std::floor(double(point.y) / ch)) };
 }
 
 void Map2DEditor::BeginBoxAction(int cx, int cy)
@@ -1283,8 +1205,9 @@ void Map2DEditor::RenderBoxFloatBitmap()
 	{
 		for (int x = 0; x < m_sel_rect.width; ++x)
 		{
-			buf.InsertTile(x * tw, y * th, 0, m_float_tiles[x + y * m_sel_rect.width],
-				*m_tileset, false);
+			const auto& tile = m_float_tiles[x + y * m_sel_rect.width];
+			if (tile.GetIndex() < m_tileset->GetTileCount())
+				buf.InsertTile(x * tw, y * th, 0, tile, *m_tileset, false);
 		}
 	}
 	m_float_bmp = std::make_unique<wxBitmap>(buf.MakeImage({ GetSelectedPalette() }, true));
@@ -1499,6 +1422,7 @@ void Map2DEditor::DrawBoxSelection(wxDC& dc)
 	const int th = static_cast<int>(m_tileset->GetTileHeight());
 	const int cw = tw * m_pixelsize;
 	const int ch = th * m_pixelsize;
+	if (m_sel_floating && !m_float_bmp) RenderBoxFloatBitmap();
 	if (m_sel_floating && (m_float_bmp != nullptr))
 	{
 		wxMemoryDC mem(*m_float_bmp);
@@ -1519,6 +1443,7 @@ void Map2DEditor::DrawBoxSelection(wxDC& dc)
 
 void Map2DEditor::ResetBoxSelectionState()
 {
+	if (HasCapture()) ReleaseMouse();
 	m_sel_rect = wxRect();
 	m_sel_drag = SelDrag::None;
 	m_sel_floating = false;
@@ -1632,7 +1557,7 @@ void Map2DEditor::RefreshShapeRect()
 
 void Map2DEditor::DrawShapePreview(wxDC& dc)
 {
-	if (!m_shape_active)
+	if (!m_shape_active || m_drawtile.GetIndex() >= m_tileset->GetTileCount())
 	{
 		return;
 	}
@@ -1790,7 +1715,7 @@ void Map2DEditor::OnDraw(wxDC& dc)
 	// the damaged cells plus overlays, all clipped to the damaged area. The previous
 	// design - a zoom-scaled cache filled with per-cell draws - made opening slow.
 	dc.SetBackground(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_APPWORKSPACE)));
-	if (!m_tileset || !m_map)
+	if (!m_tileset || !m_tileset->GetTileCount() || !m_map || !m_active_palette)
 	{
 		dc.Clear();
 		return;
@@ -1866,7 +1791,7 @@ void Map2DEditor::DrawOverlays(wxDC& dc, int sx, int ex, int sy, int ey)
 		m_border_pen->SetStyle(wxPENSTYLE_TRANSPARENT);
 	}
 
-	const bool preview = m_enablehover && IsDrawMode(m_mode) && !m_shape_active && IsHoverValid();
+	const bool preview = IsDrawMode(m_mode) && !m_shape_active && IsHoverValid();
 	for (int y = sy; y < ey; ++y)
 	{
 		for (int x = sx; x < ex; ++x)
@@ -1941,7 +1866,6 @@ void Map2DEditor::OnMouseMove(wxMouseEvent& evt)
 		const wxPoint cell = RawCellFromPoint(evt.GetPosition());
 		StrokeTo(cell.x, cell.y);
 	}
-	if (!m_enablehover) return;
 	int sel = ConvertXYToTileIdx(evt.GetPosition());
 	if (sel != m_hoveredtile)
 	{
@@ -1962,7 +1886,6 @@ void Map2DEditor::OnMouseLeave(wxMouseEvent& evt)
 		evt.Skip();
 		return;
 	}
-	if (!m_enablehover) return;
 	if (m_hoveredtile != -1)
 	{
 		const int old = m_hoveredtile;
@@ -1978,7 +1901,7 @@ void Map2DEditor::OnMouseDown(wxMouseEvent& evt)
 	// Clicking the canvas takes the keyboard, so Esc and the Ctrl shortcuts work without
 	// first having to tab into the window.
 	SetFocus();
-	if (!m_enableselection) return;
+	if (!m_map || !m_tileset) return;
 	auto sel = ConvertXYToTilePos(evt.GetPosition());
 	if (evt.RightDown())
 	{
@@ -2060,11 +1983,8 @@ void Map2DEditor::OnMouseUp(wxMouseEvent& evt)
 
 void Map2DEditor::OnCaptureLost(wxMouseCaptureLostEvent& /*evt*/)
 {
-	// Capture already gone - drop the box-drag state, clear any shape preview off the
-	// screen, and commit an in-progress stroke so its painted cells stay undoable.
-	m_sel_drag = SelDrag::None;
-	m_sel_snapshot.reset();
-	m_sel_op_changed = false;
+	// A move temporarily erases its source. Restore it before dropping the snapshot.
+	if (m_sel_drag != SelDrag::None) CancelBoxDrag();
 	if (m_shape_active)
 	{
 		CancelShapeDrag();
@@ -2077,9 +1997,9 @@ void Map2DEditor::OnCaptureLost(wxMouseCaptureLostEvent& /*evt*/)
 
 void Map2DEditor::OnDoubleClick(wxMouseEvent& evt)
 {
-	if (m_mode == Mode::SELECT)
+	if (m_mode == Mode::SELECT && IsSelectionValid())
 	{
-		FireTilesetEvent(EVT_MAP_EDIT_REQUEST, std::to_string(GetSelectedTile().GetIndex()));
+		FireEvent(EVT_MAP_EDIT_REQUEST, std::to_string(GetSelectedTile().GetIndex()));
 	}
 	else if (IsDrawMode(m_mode))
 	{
@@ -2095,75 +2015,90 @@ void Map2DEditor::FireEvent(const wxEventType& e, const std::string& data)
 {
 	wxCommandEvent evt(e);
 	evt.SetString(data);
-	evt.SetClientData(&m_map);
-	wxPostEvent(this->GetParent(), evt);
-}
-
-void Map2DEditor::FireTilesetEvent(const wxEventType& e, const std::string& data)
-{
-	wxCommandEvent evt(e);
-	evt.SetString(data);
-	evt.SetClientData(&m_tileset);
 	wxPostEvent(this->GetParent(), evt);
 }
 
 bool Map2DEditor::InsertRow(int row)
 {
-	if (row > static_cast<int>(m_map->GetHeight()))
+	if (!m_map || row < 0 || (m_map->GetCompression() != Tilemap2D::Compression::NONE && GetTilemapHeight() >= 255) ||
+	    row > static_cast<int>(m_map->GetHeight()))
 	{
 		return false;
 	}
+	if (m_stroke_active || m_shape_active || m_sel_drag != SelDrag::None) return false;
+	ClearBoxSelection(true);
 	PushUndo();
 	auto pos = GetSelection();
 	m_map->InsertRow(row, GetSelectedTile());
 	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
+	m_hoveredtile = -1;
+	pos.y = std::min(pos.y, GetTilemapHeight() - 1);
 	SetSelection(pos);
 	RedrawTiles();
+	FireEvent(EVT_MAP_CHANGE, "");
 	return true;
 }
 
 bool Map2DEditor::DeleteRow(int row)
 {
-	if (row >= static_cast<int>(m_map->GetHeight()))
+	if (!m_map || row < 0 || GetTilemapHeight() <= 1 ||
+	    row >= static_cast<int>(m_map->GetHeight()))
 	{
 		return false;
 	}
+	if (m_stroke_active || m_shape_active || m_sel_drag != SelDrag::None) return false;
+	ClearBoxSelection(true);
 	PushUndo();
 	auto pos = GetSelection();
 	m_map->DeleteRow(row);
 	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
+	m_hoveredtile = -1;
+	pos.y = std::min(pos.y, GetTilemapHeight() - 1);
 	SetSelection(pos);
 	RedrawTiles();
+	FireEvent(EVT_MAP_CHANGE, "");
 	return true;
 }
 
 bool Map2DEditor::InsertColumn(int column)
 {
-	if (column > static_cast<int>(m_map->GetWidth()))
+	if (!m_map || column < 0 || (m_map->GetCompression() != Tilemap2D::Compression::NONE && GetTilemapWidth() >= 255) ||
+	    column > static_cast<int>(m_map->GetWidth()))
 	{
 		return false;
 	}
+	if (m_stroke_active || m_shape_active || m_sel_drag != SelDrag::None) return false;
+	ClearBoxSelection(true);
 	PushUndo();
 	auto pos = GetSelection();
 	m_map->InsertColumn(column, GetSelectedTile());
 	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
+	m_hoveredtile = -1;
+	pos.x = std::min(pos.x, GetTilemapWidth() - 1);
 	SetSelection(pos);
 	RedrawTiles();
+	FireEvent(EVT_MAP_CHANGE, "");
 	return true;
 }
 
 bool Map2DEditor::DeleteColumn(int column)
 {
-	if (column >= static_cast<int>(m_map->GetWidth()))
+	if (!m_map || column < 0 || GetTilemapWidth() <= 1 ||
+	    column >= static_cast<int>(m_map->GetWidth()))
 	{
 		return false;
 	}
+	if (m_stroke_active || m_shape_active || m_sel_drag != SelDrag::None) return false;
+	ClearBoxSelection(true);
 	PushUndo();
 	auto pos = GetSelection();
 	m_map->DeleteColumn(column);
 	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
+	m_hoveredtile = -1;
+	pos.x = std::min(pos.x, GetTilemapWidth() - 1);
 	SetSelection(pos);
 	RedrawTiles();
+	FireEvent(EVT_MAP_CHANGE, "");
 	return true;
 }
 

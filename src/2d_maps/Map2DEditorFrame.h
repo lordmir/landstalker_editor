@@ -18,8 +18,6 @@ public:
 
 	void SetActivePalette(const std::string& name);
 	void SetTileset(const std::string& name);
-	void SetDrawTile(const Landstalker::Tile& tile);
-	void Redraw();
 	void RedrawTiles(int index = -1) const;
 
 	bool ExportBin(const std::string& filename) const;
@@ -59,9 +57,9 @@ private:
 	void OnExportCsv();
 	void OnImportBin();
 	void OnImportCsv();
+	void OnImportPng();
 
 	mutable wxAuiManager m_mgr;
-	std::string m_title;
 	TilesetEditor* m_tileset;
 	Map2DEditor* m_mapedit;
 	mutable wxSlider* m_zoomslider;
@@ -74,7 +72,6 @@ private:
 	std::shared_ptr<Landstalker::Tilemap2DEntry> m_map;
 	std::shared_ptr<Landstalker::TilesetEntry> m_tiles;
 	std::shared_ptr<Landstalker::PaletteEntry> m_palette;
-	Landstalker::Tile m_tile;
 	int m_zoom;
 
 	wxDECLARE_EVENT_TABLE();

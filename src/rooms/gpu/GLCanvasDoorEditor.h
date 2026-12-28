@@ -1,7 +1,7 @@
 #ifndef _GL_CANVAS_DOOR_EDITOR_H_
 #define _GL_CANVAS_DOOR_EDITOR_H_
 
-#include "GLCanvas.h"
+#include <rooms/gpu/GLCanvas.h>
 
 // Door editing facade over canvas-owned door state.
 class GLCanvasDoorEditor {

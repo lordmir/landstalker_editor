@@ -1,4 +1,4 @@
-#include "GLCanvasObjectSupport.h"
+#include <rooms/gpu/GLCanvasObjectSupport.h>
 
 #include <algorithm>
 #include <cmath>

@@ -1,10 +1,10 @@
-#include "GLCanvas.h"
-#include "GLCanvasHeightmapHitTest.h"
-#include "GLCanvasKeyboardInput.h"
-#include "GLCanvasMouseInput.h"
-#include "GLCanvasObjectCoordinator.h"
-#include "GLCanvasRoomMode.h"
-#include "RoomProjection.h"
+#include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/GLCanvasHeightmapHitTest.h>
+#include <rooms/gpu/GLCanvasKeyboardInput.h>
+#include <rooms/gpu/GLCanvasMouseInput.h>
+#include <rooms/gpu/GLCanvasObjectCoordinator.h>
+#include <rooms/gpu/GLCanvasRoomMode.h>
+#include <rooms/gpu/RoomProjection.h>
 #include <rooms/RoomViewerFrame.h>
 #include <main/EditorFrame.h>
 #include <algorithm>

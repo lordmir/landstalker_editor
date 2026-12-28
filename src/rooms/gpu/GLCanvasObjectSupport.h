@@ -7,10 +7,10 @@
 #include <landstalker/main/GameData.h>
 #include <landstalker/3d_maps/Doors.h>
 #include <landstalker/3d_maps/TileSwaps.h>
-#include "SpriteInstance.h"
-#include "MapRenderer.h"
-#include "GLCanvas.h"
-#include "RoomProjection.h"
+#include <rooms/gpu/SpriteInstance.h>
+#include <rooms/gpu/MapRenderer.h>
+#include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/RoomProjection.h>
 
 namespace GLCanvasObjectSupport {
 

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-#include "GLLoader.h"
+#include <rooms/gpu/GLLoader.h>
 
 namespace PixelFont {
 constexpr int GLYPH_WIDTH = 5;

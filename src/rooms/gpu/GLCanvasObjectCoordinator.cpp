@@ -1,12 +1,12 @@
-#include "GLCanvasObjectCoordinator.h"
+#include <rooms/gpu/GLCanvasObjectCoordinator.h>
 
 #include <wx/msgdlg.h>
 
 #include <algorithm>
 #include <cmath>
 
-#include "GLCanvasObjectSupport.h"
-#include "RoomProjection.h"
+#include <rooms/gpu/GLCanvasObjectSupport.h>
+#include <rooms/gpu/RoomProjection.h>
 #include <rooms/EntityControlFrame.h>
 #include <rooms/RoomViewerFrame.h>
 #include <rooms/TileSwapControlFrame.h>

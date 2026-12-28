@@ -1,4 +1,4 @@
-#include "GLCanvasHeightmapMode.h"
+#include <rooms/gpu/GLCanvasHeightmapMode.h>
 
 #include <algorithm>
 #include <array>

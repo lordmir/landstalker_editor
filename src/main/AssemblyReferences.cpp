@@ -1,4 +1,4 @@
-#include "AssemblyReferences.h"
+#include <main/AssemblyReferences.h>
 #include <landstalker/main/RomOffsets.h>
 
 #include <algorithm>

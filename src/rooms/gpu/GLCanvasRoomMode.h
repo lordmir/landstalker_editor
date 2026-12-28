@@ -1,7 +1,7 @@
 #ifndef _GL_CANVAS_ROOM_MODE_H_
 #define _GL_CANVAS_ROOM_MODE_H_
 
-#include "GLCanvas.h"
+#include <rooms/gpu/GLCanvas.h>
 
 // Handles the default room view, object selection, and room-level mouse shortcuts.
 class GLCanvasRoomMode {

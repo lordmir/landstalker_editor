@@ -2,7 +2,7 @@
 #define _GL_CANVAS_WARP_EDITOR_H_
 
 #include <utility>
-#include "GLCanvas.h"
+#include <rooms/gpu/GLCanvas.h>
 
 // Warp-specific editing, hit-testing, dragging, and overlay rendering.
 class GLCanvasWarpEditor {

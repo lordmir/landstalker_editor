@@ -19,6 +19,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\src\2d_maps\IndexedMapImport.cpp" />
     <ClCompile Include="..\src\2d_maps\Map2DEditor.cpp" />
     <ClCompile Include="..\src\2d_maps\Map2DEditorFrame.cpp" />
     <ClCompile Include="..\src\behaviours\BehaviourCommandDataViewRenderer.cpp" />
@@ -172,6 +173,7 @@
     <ClCompile Include="..\src\audio\YmInstrumentYaml.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\src\2d_maps\IndexedMapImport.h" />
     <ClInclude Include="..\src\2d_maps\Map2DEditor.h" />
     <ClInclude Include="..\src\2d_maps\Map2DEditorFrame.h" />
     <ClInclude Include="..\src\behaviours\BehaviourCommandDataViewRenderer.h" />
@@ -189,7 +191,6 @@
     <ClInclude Include="..\src\main\BrowserTreeCtrl.h" />
     <ClInclude Include="..\src\main\EditorFrame.h" />
     <ClInclude Include="..\src\main\Icons.h" />
-    <ClInclude Include="..\src\main\Images.h" />
     <ClInclude Include="..\src\main\ImageBufferWx.h" />
     <ClInclude Include="..\src\main\ImageList.h" />
     <ClInclude Include="..\src\main\MainFrame.h" />
@@ -311,6 +312,7 @@
     <ClInclude Include="..\src\text\StringEditorFrame.h" />
     <ClInclude Include="..\src\tileset\TilesetEditor.h" />
     <ClInclude Include="..\src\tileset\TilesetEditorFrame.h" />
+    <ClInclude Include="..\src\tileset\IndexedTilesetImport.h" />
     <ClInclude Include="..\src\tileset\TilesetImportDialog.h" />
     <ClInclude Include="..\src\wxresource\wxcrafter.h" />
     <ClInclude Include="..\src\audio\CubePlayback.h" />
@@ -337,6 +339,7 @@
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\src\wxresource\resource\win_resources.rc">
+      <AdditionalIncludeDirectories>..\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">false</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">false</ExcludedFromBuild>
     </ResourceCompile>

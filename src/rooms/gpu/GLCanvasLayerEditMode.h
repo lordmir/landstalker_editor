@@ -1,7 +1,7 @@
 #ifndef _GL_CANVAS_LAYER_EDIT_MODE_H_
 #define _GL_CANVAS_LAYER_EDIT_MODE_H_
 
-#include "GLCanvas.h"
+#include <rooms/gpu/GLCanvas.h>
 
 // Handles foreground/background tile painting and tile selection workflows.
 class GLCanvasLayerEditMode {

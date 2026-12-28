@@ -1,6 +1,6 @@
-#include "GLCanvasHeightmapHitTest.h"
+#include <rooms/gpu/GLCanvasHeightmapHitTest.h>
 
-#include "GLCanvas.h"
+#include <rooms/gpu/GLCanvas.h>
 
 #include <algorithm>
 #include <cmath>

@@ -1,7 +1,7 @@
 #ifndef _GL_CANVAS_KEYBOARD_INPUT_H_
 #define _GL_CANVAS_KEYBOARD_INPUT_H_
 
-#include "GLCanvasInputTypes.h"
+#include <rooms/gpu/GLCanvasInputTypes.h>
 
 class GLCanvas;
 class wxKeyEvent;

@@ -1,7 +1,7 @@
-#include "GLCanvasRoomInfoOverlay.h"
+#include <rooms/gpu/GLCanvasRoomInfoOverlay.h>
 
-#include "GLCanvas.h"
-#include "PixelFont.h"
+#include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/PixelFont.h>
 
 #include <GL/glew.h>
 #include <algorithm>

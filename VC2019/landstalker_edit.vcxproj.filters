@@ -270,6 +270,9 @@
     <ClCompile Include="..\src\2d_maps\Map2DEditorFrame.cpp">
       <Filter>src\2D Maps</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\2d_maps\IndexedMapImport.cpp">
+      <Filter>src\2D Maps</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\2d_maps\Map2DEditor.cpp">
       <Filter>src\2D Maps</Filter>
     </ClCompile>
@@ -707,9 +710,6 @@
     <ClInclude Include="..\src\main\Icons.h">
       <Filter>include\Main</Filter>
     </ClInclude>
-    <ClInclude Include="..\src\main\Images.h">
-      <Filter>include\Main</Filter>
-    </ClInclude>
     <ClInclude Include="..\src\main\ImageBufferWx.h">
       <Filter>include\Main</Filter>
     </ClInclude>
@@ -721,6 +721,9 @@
     </ClInclude>
     <ClInclude Include="..\src\main\MainFrame.h">
       <Filter>include\Main</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\2d_maps\IndexedMapImport.h">
+      <Filter>include\2D Maps</Filter>
     </ClInclude>
     <ClInclude Include="..\src\2d_maps\Map2DEditor.h">
       <Filter>include\2D Maps</Filter>
@@ -921,6 +924,9 @@
       <Filter>include\Text</Filter>
     </ClInclude>
     <ClInclude Include="..\src\tileset\TilesetEditorFrame.h">
+      <Filter>include\Tileset</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\tileset\IndexedTilesetImport.h">
       <Filter>include\Tileset</Filter>
     </ClInclude>
     <ClInclude Include="..\src\tileset\TilesetImportDialog.h">

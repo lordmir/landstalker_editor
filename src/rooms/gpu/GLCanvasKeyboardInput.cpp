@@ -1,9 +1,9 @@
-#include "GLCanvasKeyboardInput.h"
+#include <rooms/gpu/GLCanvasKeyboardInput.h>
 
-#include "GLCanvas.h"
-#include "GLCanvasHeightmapMode.h"
-#include "GLCanvasLayerEditMode.h"
-#include "GLCanvasRoomMode.h"
+#include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/GLCanvasHeightmapMode.h>
+#include <rooms/gpu/GLCanvasLayerEditMode.h>
+#include <rooms/gpu/GLCanvasRoomMode.h>
 
 namespace {
 constexpr unsigned int kDirectionUp = 1U;

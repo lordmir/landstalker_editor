@@ -1,7 +1,7 @@
 #ifndef _GL_CANVAS_ENTITY_EDITOR_H_
 #define _GL_CANVAS_ENTITY_EDITOR_H_
 
-#include "GLCanvas.h"
+#include <rooms/gpu/GLCanvas.h>
 
 // Entity-specific editing, hit-testing, dragging, and overlay rendering.
 class GLCanvasEntityEditor {

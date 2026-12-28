@@ -1,6 +1,6 @@
-#include "GLCanvas.h"
-#include "PixelFont.h"
-#include "RoomProjection.h"
+#include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/PixelFont.h>
+#include <rooms/gpu/RoomProjection.h>
 
 #include <GL/glew.h>
 #include <algorithm>

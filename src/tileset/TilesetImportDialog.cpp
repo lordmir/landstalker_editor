@@ -1,5 +1,5 @@
 #include <tileset/TilesetImportDialog.h>
-#include <misc/LookupChoiceControl.h>
+#include <landstalker/misc/Labels.h>
 
 #include <wx/spinctrl.h>
 #include <wx/statbmp.h>
@@ -11,12 +11,6 @@
 
 namespace
 {
-	enum { ID_ROOM_CHOICE = wxID_HIGHEST + 1 };
-
-	// A room palette holds 13 editable colours at indices 2-14; 0/1/15 are the fixed slots.
-	constexpr int ROOM_BASE = 2;
-	constexpr int ROOM_SIZE = 13;
-
 	wxColour GenesisToWx(uint16_t genesis)
 	{
 		const Landstalker::Palette::Colour c(genesis);
@@ -24,46 +18,102 @@ namespace
 	}
 }
 
-TilesetImportDialog::TilesetImportDialog(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd,
-	const Landstalker::ImageBuffer::IndexedImage& image, int tile_w, int tile_h, int bpp,
-	int max_tiles, PaletteMode mode, const wxArrayString& palette_names,
-	const std::string& overwrite_name, const std::array<uint16_t, 16>& current_palette)
-	: wxDialog(parent, wxID_ANY, "Import Tileset from PNG", wxDefaultPosition, wxDefaultSize,
-		wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
-	  m_gd(gd),
-	  m_image(image),
-	  m_current_palette(current_palette),
-	  m_mode(mode),
-	  m_tile_w(tile_w > 0 ? tile_w : 8),
-	  m_tile_h(tile_h > 0 ? tile_h : 8),
-	  m_bpp(bpp)
-{
-	m_image_palette.fill(0);
-	Preprocess(palette_names);
-	BuildControls(max_tiles, palette_names, overwrite_name);
-	UpdatePaletteEnable();
-	RebuildPreview();
-	m_orig_swatch->SetBitmap(MakeSwatchBitmap(m_image_palette));
-	CentreOnParent();
-}
+using namespace Landstalker;
 
-void TilesetImportDialog::Preprocess(const wxArrayString& palette_names)
+std::shared_ptr<PaletteEntry> TilesetImportDialog::Import(wxWindow* parent, GameData& game,
+	Tileset& tiles, PalettePreferences& preferences, std::shared_ptr<PaletteEntry> current, bool animated)
 {
-	for (int i = 0; i < 16; ++i)
+	const wxString title = "Import Tileset from Indexed PNG";
+	wxFileDialog file(parent, title, "", "", "PNG images (*.png)|*.png;*.PNG|All files (*.*)|*.*",
+		wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+	if (file.ShowModal() != wxID_OK) return nullptr;
+	auto fail = [&](const wxString& msg) -> std::shared_ptr<PaletteEntry>
 	{
-		const uint32_t rgb = (static_cast<std::size_t>(i) < m_image.palette.size()) ? m_image.palette[i] : 0;
-		Landstalker::Palette::Colour c;
-		c.FromRGB(rgb);
-		m_image_palette[i] = c.GetGenesis();
-	}
-	m_image_palette[0] = 0x0000;   // transparent
-	m_image_palette[1] = 0x0CCC;   // fixed light grey
-	m_image_palette[15] = 0x0000;  // black
-	m_room_names = palette_names;
+		wxMessageBox(msg, title, wxOK | wxICON_ERROR, parent);
+		return nullptr;
+	};
+
+	const auto image = ImageBuffer::ReadIndexedPNG(file.GetPath().ToStdString());
+	if (!image.ok) return fail("The PNG could not be decoded.");
+	if (!image.indexed) return fail("Choose an indexed PNG with a colour palette. RGB and greyscale images cannot be imported.");
+	if (image.palette.empty() || image.max_index < 0 || static_cast<size_t>(image.max_index) >= image.palette.size())
+		return fail("The PNG contains a pixel without a corresponding palette entry.");
+	if (!current || !current->GetData()) return fail("The tileset has no active palette.");
+	const auto available = tiles.CountWholeTiles(image.width, image.height);
+	if (!available) return fail("The image is smaller than one complete tile.");
+	if (animated && available < tiles.GetTileCount())
+		return fail("The sheet does not contain enough tiles for all animation frames.");
+	const auto count = animated ? tiles.GetTileCount() : std::min<size_t>(available, 1024);
+	const auto depth = tiles.GetTileBitDepth();
+	if (!count || !depth || depth > 4) return fail("Unsupported tileset size or colour depth.");
+	const int highest = tiles.MaxColourIndexInTiles(image.pixels, image.width, image.height, count);
+	if (highest >= (1 << depth))
+		return fail(wxString::Format("Colour index %d exceeds the tileset range of 0-%d.", highest, (1 << depth) - 1));
+
+	TilesetImportDialog dlg(parent, game, image, tiles, static_cast<int>(count), animated, current);
+	auto palette = dlg.ConfirmPalette(game, preferences);
+	if (palette)
+		tiles.SetTilesFromIndexedImage(image.pixels, image.width, image.height, dlg.m_count->GetValue());
+	return palette;
 }
 
-void TilesetImportDialog::BuildControls(int max_tiles, const wxArrayString& palette_names,
-	const std::string& overwrite_name)
+std::shared_ptr<PaletteEntry> TilesetImportDialog::ConfirmMap(wxWindow* parent, GameData& game,
+	const Image& image, const Tileset& tiles, TilesetEntry& entry,
+	std::shared_ptr<PaletteEntry> current, size_t encodedSize)
+{
+	const auto cols = image.width / tiles.GetTileWidth();
+	const auto rows = image.height / tiles.GetTileHeight();
+	auto summary = wxString::Format("%zu x %zu pixels (%zu x %zu cells)\n%zu unique tiles, %zu map bytes",
+		image.width, image.height, cols, rows, tiles.GetTileCount(), encodedSize);
+	summary += "\nReplaces tileset " + wxString(entry.GetName());
+	TilesetImportDialog dlg(parent, game, image, tiles, static_cast<int>(cols * rows), true, current, summary);
+	return dlg.ConfirmPalette(game, entry);
+}
+
+std::shared_ptr<PaletteEntry> TilesetImportDialog::ConfirmPalette(GameData& game, PalettePreferences& preferences)
+{
+	if (ShowModal() != wxID_OK) return nullptr;
+	auto fail = [&](const wxString& msg) -> std::shared_ptr<PaletteEntry>
+	{
+		wxMessageBox(msg, GetTitle(), wxOK | wxICON_ERROR, GetParent());
+		return nullptr;
+	};
+	auto palette = m_palettes.at(m_target->GetSelection());
+	const auto action = m_action->GetSelection();
+	if (action == Create)
+	{
+		auto rooms = game.GetRoomData();
+		const auto name = m_name->GetValue().Trim().Trim(false).ToStdWstring();
+		if (!name.empty() && (!Labels::IsValidPath(name) ||
+		    !Labels::IsValid(name, Labels::C_ROOM_PALETTES, static_cast<int>(rooms->GetRoomPalettes().size()))))
+			return fail("Choose a valid, unique palette name. No tiles were changed.");
+		const auto added = rooms->AddRoomPalette();
+		if (!added) return fail("The room palette list is full. No tiles were changed.");
+		palette = rooms->GetRoomPalette(*added);
+		if (!name.empty()) Labels::Update(Labels::C_ROOM_PALETTES, *added, name);
+		palette->GetData()->Clear();
+		game.RefreshCaches();
+	}
+	if (action != Keep)
+		IndexedTilesetImport::CopyColours(m_image, m_tiles, *palette->GetData());
+
+	auto names = preferences.GetAllPalettes();
+	if (std::find(names.begin(), names.end(), palette->GetName()) == names.end())
+	{
+		names.push_back(palette->GetName());
+		preferences.SetAllPalettes(names);
+	}
+	preferences.SetDefaultPalette(palette->GetName());
+	return palette;
+}
+
+TilesetImportDialog::TilesetImportDialog(wxWindow* parent, GameData& game, const Image& image,
+	const Tileset& tiles, int max_tiles, bool fixedCount, std::shared_ptr<PaletteEntry> current,
+	const wxString& mapSummary)
+	: wxDialog(parent, wxID_ANY, mapSummary.empty() ? "Import Tileset from Indexed PNG" : "Import 2D Image from Indexed PNG", wxDefaultPosition, wxDefaultSize,
+		wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+	  m_image(image), m_tiles(tiles), m_tile_w(tiles.GetTileWidth()), m_tile_h(tiles.GetTileHeight()),
+	  m_bpp(tiles.GetTileBitDepth())
 {
 	auto* outer = new wxBoxSizer(wxVERTICAL);
 	auto* top = new wxBoxSizer(wxHORIZONTAL);
@@ -81,61 +131,74 @@ void TilesetImportDialog::BuildControls(int max_tiles, const wxArrayString& pale
 	right->Add(new wxStaticText(this, wxID_ANY,
 		wxString::Format("Tiles: %dx%d, %d bpp", m_tile_w, m_tile_h, m_bpp)), 0, wxALL, 6);
 
-	auto* geo = new wxFlexGridSizer(2, 4, 4);
-	geo->AddGrowableCol(1, 1);
-	geo->Add(new wxStaticText(this, wxID_ANY, "Tile count"), 0, wxALIGN_CENTER_VERTICAL);
-	m_count = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-		wxSP_ARROW_KEYS, 1, std::max(1, max_tiles), std::max(1, max_tiles));
-	geo->Add(m_count, 1, wxEXPAND);
-	right->Add(geo, 0, wxEXPAND | wxALL, 6);
+	if (mapSummary.empty())
+	{
+		auto* geo = new wxFlexGridSizer(2, 4, 4);
+		geo->AddGrowableCol(1, 1);
+		geo->Add(new wxStaticText(this, wxID_ANY, "Tile count"), 0, wxALIGN_CENTER_VERTICAL);
+		m_count = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+			wxSP_ARROW_KEYS, 1, max_tiles, max_tiles);
+		m_count->Enable(!fixedCount);
+		geo->Add(m_count, 1, wxEXPAND);
+		right->Add(geo, 0, wxEXPAND | wxALL, 6);
+	}
+	else
+	{
+		auto* summary = new wxStaticText(this, wxID_ANY, mapSummary);
+		summary->Wrap(310);
+		right->Add(summary, 0, wxALL, 6);
+	}
 
 	right->Add(new wxStaticLine(this, wxID_ANY), 0, wxEXPAND | wxALL, 6);
 
-	if (m_mode == PaletteMode::RoomMatch)
-	{
-		right->Add(new wxStaticText(this, wxID_ANY, "Room palette"), 0, wxLEFT | wxTOP, 6);
-		m_room_choice = new LookupChoiceControl(this, ID_ROOM_CHOICE, wxEmptyString, palette_names);
-		right->Add(m_room_choice, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
-		const int match = MatchRoomPalette();
-		if (!palette_names.IsEmpty())
-		{
-			m_room_choice->SetSelection(match >= 0 ? match : 0);
-		}
-		Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { RebuildPreview(); }, ID_ROOM_CHOICE);
-	}
-	else if (m_mode == PaletteMode::Overwrite)
-	{
-		m_overwrite_check = new wxCheckBox(this, wxID_ANY,
-			wxString::Format("Overwrite palette '%s' from image", wxString::FromUTF8(overwrite_name)));
-		right->Add(m_overwrite_check, 0, wxALL, 6);
-		m_overwrite_check->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { RebuildPreview(); });
-	}
-	else
-	{
-		right->Add(new wxStaticText(this, wxID_ANY,
-			"No palette can be imported for a tileset below 4 bits per pixel."),
-			0, wxALL, 6);
-	}
+	right->Add(new wxStaticText(this, wxID_ANY, "Palette"), 0, wxLEFT | wxTOP, 6);
+	m_action = new wxChoice(this, wxID_ANY);
+	m_action->Append("Use existing colours");
+	m_action->Append("Replace editable colours from PNG");
+	const auto rooms = game.GetRoomData();
+	if (rooms) m_action->Append("Add a new room palette from PNG");
+	m_action->SetSelection(Keep);
+	right->Add(m_action, 0, wxEXPAND | wxALL, 6);
 
-	if (m_mode != PaletteMode::None)
+	m_target = new wxChoice(this, wxID_ANY);
+	m_palettes.push_back(current);
+	m_target->Append(wxString(current->GetName()) + " (current)");
+	if (rooms)
 	{
-		right->Add(new wxStaticLine(this, wxID_ANY), 0, wxEXPAND | wxALL, 6);
-		right->Add(new wxStaticText(this, wxID_ANY, "Original palette"), 0, wxLEFT | wxTOP, 6);
-		m_orig_swatch = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
-		right->Add(m_orig_swatch, 0, wxLEFT | wxBOTTOM, 6);
-		right->Add(new wxStaticText(this, wxID_ANY, "Selected palette"), 0, wxLEFT, 6);
-		m_sel_swatch = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
-		right->Add(m_sel_swatch, 0, wxLEFT | wxBOTTOM, 6);
+		const auto& palettes = rooms->GetRoomPalettes();
+		for (size_t i = 0; i < palettes.size(); ++i)
+		{
+			if (palettes[i] == current) continue;
+			m_palettes.push_back(palettes[i]);
+			wxString label(rooms->GetRoomPaletteDisplayName(static_cast<uint8_t>(i)));
+			Palette candidate(*palettes[i]->GetData());
+			if (IndexedTilesetImport::CopyColours(image, tiles, candidate) &&
+			    candidate.GetBytes() == palettes[i]->GetData()->GetBytes())
+				label += " (matches PNG)";
+			m_target->Append(label);
+		}
 	}
-	else
+	m_target->SetSelection(0);
+	right->Add(m_target, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
+	m_name = new wxTextCtrl(this, wxID_ANY);
+	m_name->SetHint("New palette name (optional)");
+	right->Add(m_name, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
+	m_info = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxSize(310, 56), wxST_NO_AUTORESIZE);
+	right->Add(m_info, 0, wxEXPAND | wxALL, 6);
+	right->Add(new wxStaticText(this, wxID_ANY, "PNG palette"), 0, wxLEFT, 6);
+	Colours source{};
+	for (size_t i = 0; i < std::min(source.size(), image.palette.size()); ++i)
 	{
-		// Swatches are meaningless without a palette import, but the members must exist for the
-		// preview code; park them, hidden.
-		m_orig_swatch = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
-		m_sel_swatch = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
-		m_orig_swatch->Hide();
-		m_sel_swatch->Hide();
+		Palette::Colour colour;
+		colour.FromRGB(image.palette[i]);
+		source[i] = colour.GetGenesis();
 	}
+	right->Add(new wxStaticBitmap(this, wxID_ANY, MakeSwatchBitmap(source)), 0, wxALL, 6);
+	right->Add(new wxStaticText(this, wxID_ANY, "Result"), 0, wxLEFT, 6);
+	m_sel_swatch = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
+	right->Add(m_sel_swatch, 0, wxALL, 6);
+	m_action->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { RebuildPreview(); });
+	m_target->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { RebuildPreview(); });
 
 	right->AddStretchSpacer(1);
 	top->Add(right, 0, wxEXPAND | wxALL, 6);
@@ -144,96 +207,13 @@ void TilesetImportDialog::BuildControls(int max_tiles, const wxArrayString& pale
 	SetSizerAndFit(outer);
 	SetMinSize(wxSize(720, 520));
 
-	m_count->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { RebuildPreview(); });
-	m_count->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { RebuildPreview(); });
-}
-
-void TilesetImportDialog::UpdatePaletteEnable()
-{
-	// Nothing to enable/disable in the current layout; kept for symmetry with the sprite dialog.
-}
-
-std::vector<uint16_t> TilesetImportDialog::ImageRoomColours() const
-{
-	std::vector<uint16_t> out;
-	out.reserve(ROOM_SIZE);
-	for (int i = 0; i < ROOM_SIZE; ++i)
+	if (m_count)
 	{
-		out.push_back(m_image_palette[ROOM_BASE + i]);
+		m_count->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { RebuildPreview(); });
+		m_count->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { RebuildPreview(); });
 	}
-	return out;
-}
-
-int TilesetImportDialog::FindRoomPaletteIndex(const wxString& name) const
-{
-	const int idx = m_room_names.Index(name);
-	return idx == wxNOT_FOUND ? -1 : idx;
-}
-
-int TilesetImportDialog::MatchRoomPalette() const
-{
-	const auto want = ImageRoomColours();
-	const auto& palettes = m_gd->GetRoomData()->GetRoomPalettes();
-	for (int i = 0; i < static_cast<int>(palettes.size()); ++i)
-	{
-		const auto pal = palettes[i]->GetData();
-		bool equal = true;
-		for (int n = 0; n < ROOM_SIZE; ++n)
-		{
-			if (pal->GetNthUnlockedColour(static_cast<uint8_t>(n)).GetGenesis() != want[n])
-			{
-				equal = false;
-				break;
-			}
-		}
-		if (equal)
-		{
-			return i;
-		}
-	}
-	return -1;
-}
-
-std::vector<uint16_t> TilesetImportDialog::CurrentRoomColours() const
-{
-	if (!m_room_choice)
-	{
-		return ImageRoomColours();
-	}
-	const int idx = FindRoomPaletteIndex(m_room_choice->GetValue());
-	if (idx < 0)
-	{
-		return ImageRoomColours();  // a typed / unmatched name means a new palette from the image
-	}
-	const auto pal = m_gd->GetRoomData()->GetRoomPalette(static_cast<uint8_t>(idx))->GetData();
-	std::vector<uint16_t> out;
-	out.reserve(ROOM_SIZE);
-	for (int n = 0; n < ROOM_SIZE; ++n)
-	{
-		out.push_back(pal->GetNthUnlockedColour(static_cast<uint8_t>(n)).GetGenesis());
-	}
-	return out;
-}
-
-std::array<uint16_t, 16> TilesetImportDialog::DisplayPalette() const
-{
-	if (m_mode == PaletteMode::RoomMatch)
-	{
-		std::array<uint16_t, 16> pal{};
-		pal.fill(0);
-		pal[1] = 0x0CCC;
-		const auto room = CurrentRoomColours();
-		for (int i = 0; i < ROOM_SIZE && i < static_cast<int>(room.size()); ++i)
-		{
-			pal[ROOM_BASE + i] = room[i];
-		}
-		return pal;
-	}
-	if (m_mode == PaletteMode::Overwrite && m_overwrite_check && m_overwrite_check->GetValue())
-	{
-		return m_image_palette;
-	}
-	return m_current_palette;
+	RebuildPreview();
+	CentreOnParent();
 }
 
 int TilesetImportDialog::ChooseZoom() const
@@ -330,8 +310,25 @@ void TilesetImportDialog::RebuildPreview()
 	const int cols = static_cast<int>(m_image.width) / m_tile_w;
 	const int rows = static_cast<int>(m_image.height) / m_tile_h;
 	const int total = std::max(1, cols * rows);
-	const int count = std::min(m_count->GetValue(), total);
-	const auto pal = DisplayPalette();
+	const int count = m_count ? std::min(m_count->GetValue(), total) : total;
+	const auto action = m_action->GetSelection();
+	m_target->Enable(action != Create);
+	m_name->Enable(action == Create);
+	Palette preview = action == Create ? Palette("New", Palette::Type::ROOM)
+		: Palette(*m_palettes.at(m_target->GetSelection())->GetData());
+	if (action == Create) preview.Clear();
+	const unsigned copied = action == Keep ? 0 : IndexedTilesetImport::CopyColours(m_image, m_tiles, preview);
+	const auto pal = IndexedTilesetImport::Preview(m_tiles, preview);
+	if (action == Keep)
+		m_info->SetLabel("Palette colours will stay unchanged.");
+	else if (!copied)
+		m_info->SetLabel("No PNG entries match editable slots in this palette.");
+	else
+		m_info->SetLabel(wxString::Format("%u editable colours will be imported. ", copied) +
+			(action == Replace ? "This affects all uses of this palette." : "Room assignments stay unchanged."));
+	m_info->Wrap(310);
+	FindWindow(wxID_OK)->Enable(action == Keep || copied > 0);
+	Layout();
 	const int zoom = ChooseZoom();
 
 	wxBitmap bmp = MakeSheetBitmap(pal, zoom);
@@ -368,28 +365,4 @@ void TilesetImportDialog::RebuildPreview()
 	}
 	m_preview_scroll->Layout();
 	m_updating = false;
-}
-
-int TilesetImportDialog::GetTileCount() const { return m_count->GetValue(); }
-
-bool TilesetImportDialog::RoomCreateNew() const
-{
-	return m_room_choice && FindRoomPaletteIndex(m_room_choice->GetValue()) < 0;
-}
-
-int TilesetImportDialog::RoomExistingIndex() const
-{
-	return m_room_choice ? FindRoomPaletteIndex(m_room_choice->GetValue()) : -1;
-}
-
-std::wstring TilesetImportDialog::RoomNewName() const
-{
-	return m_room_choice ? m_room_choice->GetValue().ToStdWstring() : std::wstring();
-}
-
-std::vector<uint16_t> TilesetImportDialog::RoomColours() const { return ImageRoomColours(); }
-
-bool TilesetImportDialog::Overwrite() const
-{
-	return m_overwrite_check && m_overwrite_check->GetValue();
 }

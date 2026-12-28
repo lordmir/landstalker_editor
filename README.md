@@ -53,6 +53,24 @@ Work-in-progress documentation [here](https://github.com/lordmir/landstalker_edi
 | Audio Samples               | :heavy_check_mark: | :heavy_check_mark: |                                                            |
 | Music                       | :heavy_check_mark: | :heavy_check_mark: |                                                            |
 
+## Importing indexed PNG images
+
+Choose the command that matches what you want to replace. Both require an indexed PNG. RGB, RGBA and greyscale images are rejected even if they contain very few colours.
+
+**2D map editor → File → Import 2D Image from Indexed PNG** replaces the map layout and its active tileset. Other maps using the same tileset will also see the new artwork. The importer pads the right and bottom edges with palette index 0 to fit the current tile dimensions. Identical tiles and their horizontal, vertical and combined flips share one tileset entry. The preview shows the padded dimensions, unique tile count and encoded map size.
+
+The importer preserves the map base, offsets and compression format. For compressed maps it compares first-use, frequency and column-first tile orders, keeping the smallest encoding and favouring first use on ties. The tileset can hold up to 1,024 unique tiles, subject to the remaining tile indices above the map base. Compressed maps can be up to 255 cells per side. Raw maps have no size header, so their in-game dimensions must match the imported layout.
+
+**Tileset editor → File → Import Tileset from Indexed PNG** replaces only the active tileset. It reads whole tiles from left to right, then top to bottom, using the current tile dimensions and bit depth. Check the preview and tile count before confirming. Animated tilesets retain their frame size and tile count.
+
+Both commands offer the following palette options.
+
+- **Use existing colours** leaves palette entries unchanged. This is the default.
+- **Replace editable colours from PNG** updates the selected palette wherever it is used. Locked slots and entries missing from the PNG stay unchanged.
+- **Add a new room palette from PNG** creates a separate palette and selects it for preview. Assign it to rooms separately in the room editor.
+
+The preview shows the colours after conversion to Mega Drive precision. Room palettes accept entries 2 through 14. Tilesets with a custom colour mapping use the corresponding destination slots.
+
 ## Audio previews
 
 Select a music track or sound effect in the Audio tree and press **Play**. **Pause** and **Resume** keep your position. **Restart** picks up your latest edits, including changes to instruments and PCM samples. **Stop** ends playback. Changing the selected entry or leaving the editor also stops playback.

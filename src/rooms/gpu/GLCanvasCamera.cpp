@@ -1,5 +1,5 @@
-#include "GLCanvas.h"
-#include "RoomProjection.h"
+#include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/RoomProjection.h>
 
 #include <algorithm>
 #include <array>

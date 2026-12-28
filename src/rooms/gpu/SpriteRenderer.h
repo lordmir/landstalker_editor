@@ -7,8 +7,8 @@
 #include <string>
 #include <functional>
 #include <landstalker/main/GameData.h>
-#include "SpriteInstance.h"
-#include "GLLoader.h"
+#include <rooms/gpu/SpriteInstance.h>
+#include <rooms/gpu/GLLoader.h>
 
 class SpriteRenderer {
 public:

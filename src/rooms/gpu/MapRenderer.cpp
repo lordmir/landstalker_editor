@@ -1,6 +1,6 @@
-#include "MapRenderer.h"
-#include "GLLoader.h"
-#include "ShaderSources.h"
+#include <rooms/gpu/MapRenderer.h>
+#include <rooms/gpu/GLLoader.h>
+#include <rooms/gpu/ShaderSources.h>
 #include <landstalker/main/GameData.h>
 #include <algorithm>
 #include <chrono>

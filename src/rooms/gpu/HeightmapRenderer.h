@@ -5,7 +5,7 @@
 #include <memory>
 #include <landstalker/main/GameData.h>
 #include <landstalker/3d_maps/Tilemap3D.h>
-#include "GLLoader.h"
+#include <rooms/gpu/GLLoader.h>
 
 class HeightmapRenderer {
 public:

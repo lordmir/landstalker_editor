@@ -1,5 +1,5 @@
-#include "GLCanvasDoorEditor.h"
-#include "GLCanvasDoorTileSwapSupport.h"
+#include <rooms/gpu/GLCanvasDoorEditor.h>
+#include <rooms/gpu/GLCanvasDoorTileSwapSupport.h>
 
 GLCanvasDoorEditor::GLCanvasDoorEditor(GLCanvas& canvas)
 	: m_canvas(canvas)

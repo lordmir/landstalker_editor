@@ -47,3 +47,16 @@ target_link_libraries(editor_audio_tests PRIVATE
     landstalker cube_audio_driver yaml-cpp::yaml-cpp GTest::gtest_main
 )
 gtest_discover_tests(editor_audio_tests)
+
+add_executable(indexed_tileset_tests
+    test_indexed_tileset.cpp
+    ${CMAKE_SOURCE_DIR}/src/2d_maps/IndexedMapImport.cpp
+)
+target_include_directories(indexed_tileset_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(indexed_tileset_tests PRIVATE landstalker GTest::gtest_main)
+if(LANDSTALKER_BUILD_SHARED)
+    target_link_libraries(indexed_tileset_tests PRIVATE png_shared)
+else()
+    target_link_libraries(indexed_tileset_tests PRIVATE png_static)
+endif()
+gtest_discover_tests(indexed_tileset_tests)

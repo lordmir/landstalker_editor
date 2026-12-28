@@ -44,10 +44,7 @@ public:
 
 	void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
 	std::shared_ptr<Landstalker::Tileset> GetTileset();
-	bool Save(wxString filename, bool compressed = false);
-	bool Open(wxString filename, bool compressed = false, int tile_width = 8, int tile_height = 8, int tile_bitdepth = 4);
 	bool Open(std::shared_ptr<Landstalker::Tileset> ts);
-	bool Open(std::vector<uint8_t>& pixels, bool uses_compression = false, int tile_width = 8, int tile_height = 8, int tile_bitdepth = 4);
 	void RedrawTiles(int index = -1);
 	void ForceRedraw();
 	// Recomputes the grid's row/column count from the tileset's current tile count. Callers that
@@ -64,7 +61,6 @@ public:
 	int GetTilemapSize() const;
 	void SetActivePalette(const std::string& name);
 	std::string GetActivePalette() const;
-	std::array<bool, 16> GetLockedColours() const;
 
 	bool GetTileNumbersEnabled() const;
 	void SetTileNumbersEnabled(bool enabled);
@@ -109,6 +105,7 @@ public:
 	void FlipSelection(bool horizontal);
 
 	void SelectTile(int tile);
+	void RevealTile(int tile);
 	void InsertTileBefore(const Landstalker::Tile& tile);
 	void InsertTileAfter(const Landstalker::Tile& tile);
 	void InsertTilesAtEnd(int count = 1);
@@ -270,9 +267,6 @@ private:
 	bool m_sel_snapshot_valid = false;
 	PixelClipboard m_pixel_clipboard;
 
-	std::string m_name;
-
-	std::string m_palette;
 	std::shared_ptr<Landstalker::Tileset> m_tileset = nullptr;
 	std::string m_selected_palette_name;
 	std::shared_ptr<Landstalker::PaletteEntry> m_selected_palette_entry;

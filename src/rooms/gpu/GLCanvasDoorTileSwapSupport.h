@@ -1,8 +1,8 @@
 #ifndef _GL_CANVAS_DOOR_TILE_SWAP_SUPPORT_H_
 #define _GL_CANVAS_DOOR_TILE_SWAP_SUPPORT_H_
 
-#include "GLCanvas.h"
-#include "GLLoader.h"
+#include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/GLLoader.h>
 
 #include <algorithm>
 #include <array>
@@ -10,9 +10,9 @@
 #include <limits>
 #include <set>
 
-#include "GLCanvasObjectSupport.h"
-#include "PixelFont.h"
-#include "RoomProjection.h"
+#include <rooms/gpu/GLCanvasObjectSupport.h>
+#include <rooms/gpu/PixelFont.h>
+#include <rooms/gpu/RoomProjection.h>
 
 #include <landstalker/misc/Utils.h>
 

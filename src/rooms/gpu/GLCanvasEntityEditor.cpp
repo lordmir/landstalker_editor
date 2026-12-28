@@ -1,5 +1,5 @@
-#include "GLCanvasEntityEditor.h"
-#include "GLLoader.h"
+#include <rooms/gpu/GLCanvasEntityEditor.h>
+#include <rooms/gpu/GLLoader.h>
 
 #include <algorithm>
 #include <array>
@@ -7,9 +7,9 @@
 #include <iomanip>
 #include <sstream>
 
-#include "GLCanvasObjectSupport.h"
-#include "PixelFont.h"
-#include "RoomProjection.h"
+#include <rooms/gpu/GLCanvasObjectSupport.h>
+#include <rooms/gpu/PixelFont.h>
+#include <rooms/gpu/RoomProjection.h>
 
 #include <landstalker/misc/Utils.h>
 

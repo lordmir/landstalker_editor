@@ -1,4 +1,4 @@
-#include "GLLoader.h"
+#include <rooms/gpu/GLLoader.h>
 
 #include <wx/log.h>
 

@@ -1,6 +1,6 @@
 // Microsoft Visual C++ generated resource script.
 //
-#include "../../main/resource.h"
+#include <main/resource.h>
 /////////////////////////////////////////////////////////////////////////////
 // English (United Kingdom) resources
 
@@ -16,7 +16,7 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_UK
 
 1 TEXTINCLUDE 
 BEGIN
-    "resource.h\0"
+    "main/resource.h\0"
 END
 
 2 TEXTINCLUDE 

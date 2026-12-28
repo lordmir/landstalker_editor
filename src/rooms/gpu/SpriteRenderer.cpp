@@ -1,6 +1,6 @@
-#include "SpriteRenderer.h"
-#include "GLLoader.h"
-#include "ShaderSources.h"
+#include <rooms/gpu/SpriteRenderer.h>
+#include <rooms/gpu/GLLoader.h>
+#include <rooms/gpu/ShaderSources.h>
 #include <landstalker/sprites/SpriteFrame.h>
 #include <landstalker/palettes/Palette.h>
 #include <landstalker/main/ImageBuffer.h>

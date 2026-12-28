@@ -4,8 +4,6 @@
 #include <wx/wx.h>
 #include <wx/vscroll.h>
 #include <deque>
-#include <map>
-#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -58,31 +56,21 @@ public:
 	Map2DEditor(wxWindow* parent);
 	~Map2DEditor();
 
-	bool Save(const wxString& filename, Landstalker::Tilemap2D::Compression compression = Landstalker::Tilemap2D::Compression::NONE, int base = 0);
-	bool Open(const wxString& filename, Landstalker::Tilemap2D::Compression compression = Landstalker::Tilemap2D::Compression::NONE, int base = 0);
-	bool Open(const std::vector<Landstalker::Tile>& map, int width = 0, int height = 0, int base = 0);
-	bool Open(const std::vector<uint8_t>& map, Landstalker::Tilemap2D::Compression compression = Landstalker::Tilemap2D::Compression::NONE, int width = 0, int height = 0, int base = 0);
 	bool Open(std::shared_ptr<Landstalker::Tilemap2DEntry> map);
-	bool New(int width, int height, int base = 0);
 	void RedrawTiles(int index = -1);
 	void RedrawMapTile(const TilePosition& tp);
 	void RedrawMapTile(int index = -1);
 	void RedrawAll();
 
 	void SetGameData(std::shared_ptr<Landstalker::GameData> gd) { m_g = gd; }
-	void ClearGameData() { m_g = nullptr; }
+	void ClearGameData();
+	bool ReplaceMap(Landstalker::Tilemap2D map);
 
 	void SetPixelSize(int n);
-	int GetPixelSize() const;
 	void SetActivePalette(const std::string& name);
-	std::string GetActivePalette() const;
 	void SetTileset(const std::string& name);
-	std::string GetTileset() const;
 	int GetTilemapWidth() const;
 	int GetTilemapHeight() const;
-	std::shared_ptr<Landstalker::Tileset> GetTileset();
-	std::shared_ptr<Landstalker::Palette> GetPalette();
-	std::shared_ptr<Landstalker::Tilemap2D> GetMap();
 	void SetMode(const Mode& mode);
 	Mode GetMode() const;
 	void SetDrawTile(const Landstalker::Tile& tile);
@@ -90,10 +78,6 @@ public:
 
 	bool GetTileNumbersEnabled() const;
 	void SetTileNumbersEnabled(bool enabled);
-	bool GetSelectionEnabled() const;
-	void SetSelectionEnabled(bool enabled);
-	bool GetHoverEnabled() const;
-	void SetHoverEnabled(bool enabled);
 	bool GetAlphaEnabled() const;
 	void SetAlphaEnabled(bool enabled);
 	bool GetBordersEnabled() const;
@@ -116,18 +100,16 @@ public:
 	TilePosition GetHover() const;
 	Landstalker::Tile GetSelectedTile() const;
 	void SetSelectedTile(const Landstalker::Tile& tile);
-	Landstalker::Tile GetHoveredTile() const;
-	void SetHoveredTile(const Landstalker::Tile& tile);
 	Landstalker::Tile GetTileAtPosition(const TilePosition& tp) const;
 	void SetTileAtPosition(const TilePosition& tp, const Landstalker::Tile& tile);
 	bool IsPositionValid(const TilePosition& tp) const;
 	// Box-selection keyboard interface; returns true if the key was consumed.
 	bool HandleKeyDown(int key, int modifiers);
-	// Box-selection operations the frame's toolbar buttons drive directly.
+
+private:
 	bool HasBoxSelection() const;
 	void ToggleBoxAttribute(Landstalker::TileAttributes::Attribute attr,
-		AttrToggleMode toggle_mode = AttrToggleMode::FlipMirror);
-private:
+		AttrToggleMode toggle_mode);
 	// H/V/P key handling: box ops in BOX_SELECT, draw-tile flags in the draw modes,
 	// the selected cell's flags in SELECT.
 	bool HandleAttributeKey(Landstalker::TileAttributes::Attribute attr, int modifiers);
@@ -141,7 +123,7 @@ private:
 	void DrawSelectionBorders(wxDC& dc);
 	void PushUndo();
 	void PushUndoState(Landstalker::Tilemap2D&& state);
-	void RestoreHistoryState(Landstalker::Tilemap2D&& state);
+	void RestoreHistoryState(Landstalker::Tilemap2D state);
 	void ClearHistory();
 
 	// Box selection (BOX_SELECT mode), in map cell coordinates. A "floating" selection
@@ -216,7 +198,6 @@ private:
 	void OnDoubleClick(wxMouseEvent& evt);
 
 	void FireEvent(const wxEventType& e, const std::string& data);
-	void FireTilesetEvent(const wxEventType& e, const std::string& data);
 
 	std::shared_ptr<Landstalker::Tilemap2D> m_map;
 	std::shared_ptr<Landstalker::Tilemap2DEntry> m_map_entry;
@@ -224,7 +205,6 @@ private:
 	std::shared_ptr<Landstalker::TilesetEntry> m_tileset_entry;
 	std::shared_ptr<Landstalker::GameData> m_g;
 	std::shared_ptr<Landstalker::PaletteEntry> m_active_palette;
-	Landstalker::Palette m_default_palette;
 	// The map rendered once at native resolution; painting blits scaled from this.
 	// Allocating a bitmap per tile per paint made opening the editor crawl.
 	std::unique_ptr<wxBitmap> m_tiles_bmp;
@@ -242,8 +222,6 @@ private:
 
 	bool m_enabletilenumbers;
 	bool m_enableborders;
-	bool m_enableselection;
-	bool m_enablehover;
 	bool m_enablealpha;
 
 	Landstalker::Tile m_drawtile;
@@ -287,7 +265,5 @@ wxDECLARE_EVENT(EVT_MAP_TILE_PICK, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MAP_HOVER, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MAP_EDIT_REQUEST, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MAP_CHANGE, wxCommandEvent);
-wxDECLARE_EVENT(EVT_MAP_TILE_CHANGE, wxCommandEvent);
-wxDECLARE_EVENT(EVT_MAP_ACTIVATE, wxCommandEvent);
 
 #endif // _MAP_2D_EDITOR_H_
