@@ -89,7 +89,11 @@ wxString StringDataViewModel::GetColumnType(unsigned int col) const
 
 void StringDataViewModel::GetValueByRow(wxVariant& variant, unsigned int row, unsigned int col) const
 {
-    assert(row < m_sd->GetStringCount(m_type));
+    if (row >= GetRowCount() || col >= GetColumnCount())
+    {
+        variant.MakeNull();
+        return;
+    }
     if (col == 0)
     {
         variant = static_cast<long>(row);
@@ -144,7 +148,7 @@ void StringDataViewModel::GetValueByRow(wxVariant& variant, unsigned int row, un
 
 bool StringDataViewModel::GetAttrByRow(unsigned int row, unsigned int col, wxDataViewItemAttr& attr) const
 {
-    assert(row < m_sd->GetStringCount(m_type));
+    if (row >= GetRowCount() || col >= GetColumnCount()) return false;
     if (col == 0)
     {
         attr.SetBold(true);
@@ -210,12 +214,19 @@ bool StringDataViewModel::GetAttrByRow(unsigned int row, unsigned int col, wxDat
 
 bool StringDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col)
 {
-    assert(row < m_sd->GetStringCount(m_type));
-    if (col == 0)
+    if (row >= GetRowCount() || col == 0 || col >= GetColumnCount() ||
+        variant.GetType() != GetColumnType(col)) return false;
+    if (variant.IsType("long"))
+    {
+        const long value = variant.GetLong();
+        if (m_type == Landstalker::StringData::Type::INTRO ?
+            (value < 0 || value > 65535) : (value < -128 || value > 127)) return false;
+    }
+    else if (m_type == Landstalker::StringData::Type::INTRO && variant.GetString().length() > 16)
     {
         return false;
     }
-    else if (m_type == Landstalker::StringData::Type::INTRO)
+    if (m_type == Landstalker::StringData::Type::INTRO)
     {
         Landstalker::IntroString news = m_sd->GetIntroString(row);
         switch (col)
@@ -250,15 +261,18 @@ bool StringDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int r
         switch (col)
         {
         case 1:
-            news.SetColumn(static_cast<uint16_t>(variant.GetLong()));
+            news.SetColumn(static_cast<int8_t>(variant.GetLong()));
             break;
         case 2:
-            news.SetHeight(static_cast<uint16_t>(variant.GetLong()));
+            news.SetHeight(static_cast<int8_t>(variant.GetLong()));
             break;
         default:
             news.SetStr(variant.GetString().ToStdWstring());
             break;
         }
+        // The ROM reader stops at FF FF, so this pair would hide all subsequent rows.
+        if (news.GetHeight() == -1 && news.GetColumn() == -1) return false;
+        if (news.GetHeight() != -1 && news.GetColumn() >= 0 && news.Str().empty()) return false;
         m_sd->SetEndCreditString(row, news);
     }
     else
@@ -268,9 +282,15 @@ bool StringDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int r
     return true;
 }
 
+bool StringDataViewModel::CanResize() const
+{
+    return m_type != Landstalker::StringData::Type::DEFAULT_NAME &&
+           m_type != Landstalker::StringData::Type::SYSTEM;
+}
+
 bool StringDataViewModel::DeleteRow(unsigned int row)
 {
-    if (row < m_sd->GetStringCount(m_type))
+    if (CanResize() && row < GetRowCount())
     {
         m_sd->DeleteString(m_type, row);
         RowDeleted(row);
@@ -281,9 +301,12 @@ bool StringDataViewModel::DeleteRow(unsigned int row)
 
 bool StringDataViewModel::AddRow(unsigned int row)
 {
-    if (row <= m_sd->GetStringCount(m_type))
+    if (CanResize() && row <= GetRowCount())
     {
         m_sd->InsertString(m_type, row, L"");
+        // A zero column encodes a single glyph and cannot hold a blank line.
+        if (m_type == Landstalker::StringData::Type::END_CREDITS)
+            m_sd->SetEndCreditString(row, Landstalker::EndCreditString());
         RowInserted(row);
         return true;
     }

@@ -256,4 +256,16 @@ TEST(IndexedMap, RejectsInvalidOrUnrepresentableInput)
 	map.SetCompression(Tilemap2D::Compression::LZ77);
 	EXPECT_THROW(IndexedMapImport::Build(MakeImage(255 * 8 + 1, 1), map, Tileset()), std::runtime_error);
 }
+
+TEST(IndexedMap, PreviewLimitsUseBothTileDimensions)
+{
+	const Tileset tiles(8, 4, 4);
+	EXPECT_TRUE(IndexedMapImport::FitsPreview(512, 1024, tiles));
+	EXPECT_FALSE(IndexedMapImport::FitsPreview(513, 1024, tiles));
+	EXPECT_TRUE(IndexedMapImport::FitsPreview(4095, 1, tiles));
+	EXPECT_FALSE(IndexedMapImport::FitsPreview(4096, 1, tiles));
+	EXPECT_FALSE(IndexedMapImport::FitsPreview(1, 8192, tiles));
+	EXPECT_FALSE(IndexedMapImport::FitsPreview(1, 0, tiles));
+	EXPECT_FALSE(IndexedMapImport::FitsPreview(static_cast<size_t>(-1), 1, tiles));
+}
 }

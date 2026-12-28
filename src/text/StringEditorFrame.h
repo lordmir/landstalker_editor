@@ -40,14 +40,13 @@ private:
 	void OnMoveDown();
 
 	bool IsAddRemoveAllowed() const;
-	bool IsSelTop() const;
-	bool IsSelBottom() const;
+	int SelectedRow() const;
+	void SelectRow(unsigned int row);
 
 	Landstalker::StringData::Type m_type;
 	mutable wxAuiManager m_mgr;
 	wxDataViewCtrl* m_stringView;
 	StringDataViewModel* m_model;
-	std::string m_title;
 
 	wxButton* m_append_button = nullptr;
 	wxButton* m_insert_button = nullptr;

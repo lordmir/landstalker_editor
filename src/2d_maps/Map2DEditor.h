@@ -48,7 +48,7 @@ public:
 	// How a box selection's H/V/P attribute operations behave.
 	enum class AttrToggleMode
 	{
-		FlipMirror,  // tristate set/clear and mirror the cell layout (a true flip)
+		FlipMirror,  // mirror the cell layout and invert each flip bit
 		TriState,    // tristate set/clear only; cells stay where they are
 		Toggle       // invert each cell's own bit, no tristate logic
 	};
@@ -58,9 +58,6 @@ public:
 
 	bool Open(std::shared_ptr<Landstalker::Tilemap2DEntry> map);
 	void RedrawTiles(int index = -1);
-	void RedrawMapTile(const TilePosition& tp);
-	void RedrawMapTile(int index = -1);
-	void RedrawAll();
 
 	void SetGameData(std::shared_ptr<Landstalker::GameData> gd) { m_g = gd; }
 	void ClearGameData();
@@ -68,7 +65,10 @@ public:
 
 	void SetPixelSize(int n);
 	void SetActivePalette(const std::string& name);
-	void SetTileset(const std::string& name);
+	std::shared_ptr<Landstalker::PaletteEntry> GetActivePalette() const { return m_active_palette; }
+	bool SetTileset(const std::string& name);
+	bool CanResize(size_t width, size_t height) const;
+	void SetMapProperties(uint16_t base, uint8_t left, uint8_t top);
 	int GetTilemapWidth() const;
 	int GetTilemapHeight() const;
 	void SetMode(const Mode& mode);
@@ -124,7 +124,9 @@ private:
 	void PushUndo();
 	void PushUndoState(Landstalker::Tilemap2D&& state);
 	void RestoreHistoryState(Landstalker::Tilemap2D state);
-	void ClearHistory();
+	void CancelPendingEdits();
+	void RedrawMapTile(int index);
+	void RedrawAll();
 
 	// Box selection (BOX_SELECT mode), in map cell coordinates. A "floating" selection
 	// carries lifted or pasted cells that haven't been stamped back yet.
@@ -147,7 +149,7 @@ private:
 	void FinishBoxDrag();
 	void CancelBoxDrag();
 	bool CancelActiveBoxOp();
-	void ClearBoxSelection(bool confirm_floating);
+	void ClearBoxSelection();
 	void ConfirmBoxFloating();
 	void DiscardBoxFloating();
 	void LiftBoxSelection(bool erase_source);
@@ -202,7 +204,6 @@ private:
 	std::shared_ptr<Landstalker::Tilemap2D> m_map;
 	std::shared_ptr<Landstalker::Tilemap2DEntry> m_map_entry;
 	std::shared_ptr<Landstalker::Tileset> m_tileset;
-	std::shared_ptr<Landstalker::TilesetEntry> m_tileset_entry;
 	std::shared_ptr<Landstalker::GameData> m_g;
 	std::shared_ptr<Landstalker::PaletteEntry> m_active_palette;
 	// The map rendered once at native resolution; painting blits scaled from this.
@@ -254,7 +255,6 @@ private:
 	std::unique_ptr<wxPen> m_border_pen;
 	std::unique_ptr<wxPen> m_selected_border_pen;
 	std::unique_ptr<wxPen> m_highlighted_border_pen;
-	std::unique_ptr<wxBrush> m_highlighted_brush;
 	std::unique_ptr<wxBitmap> m_stipple;
 
 	wxDECLARE_EVENT_TABLE();

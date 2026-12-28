@@ -77,6 +77,13 @@ void PickOrder(Result& result, const std::vector<Tile>& cells, const std::vector
 }
 }
 
+bool FitsPreview(size_t width, size_t height, const Tileset& tiles)
+{
+	const size_t tw = tiles.GetTileWidth(), th = tiles.GetTileHeight();
+	return width && height && tw && th && width <= 32767 / tw && height <= 32767 / th &&
+	       width * tw <= 16777216 / (height * th);
+}
+
 Result Build(ImageBuffer::IndexedImage image, const Tilemap2D& original, const Tileset& tiles)
 {
 	const size_t tw = tiles.GetTileWidth(), th = tiles.GetTileHeight();
@@ -95,7 +102,7 @@ Result Build(ImageBuffer::IndexedImage image, const Tilemap2D& original, const T
 	if (original.GetCompression() != Tilemap2D::Compression::NONE && (width > 255 || height > 255))
 		throw std::runtime_error("Compressed tilemaps can be at most 255 tiles wide and 255 tiles high.");
 	// The editor renders one native-resolution bitmap for the entire map.
-	if (width > 32767 / tw || height > 32767 / th || width * tw > 16777216 / (height * th))
+	if (!FitsPreview(width, height, tiles))
 		throw std::runtime_error("The padded image is too large for the map preview.");
 
 	if (width * tw != image.width || height * th != image.height)

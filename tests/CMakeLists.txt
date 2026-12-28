@@ -71,3 +71,12 @@ if(MSVC)
         target_link_libraries(${test_target} PRIVATE dbghelp)
     endforeach()
 endif()
+
+add_executable(string_editor_tests
+    test_string_editor.cpp
+    ${CMAKE_SOURCE_DIR}/src/text/StringDataViewModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/text/StringTableIO.cpp
+)
+target_include_directories(string_editor_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(string_editor_tests PRIVATE landstalker wx::base wx::core GTest::gtest_main)
+gtest_discover_tests(string_editor_tests)

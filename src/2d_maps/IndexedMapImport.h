@@ -14,6 +14,9 @@ struct Result
 	size_t encodedSize = 0;
 };
 
+// All map input paths share the same native-resolution bitmap limits.
+bool FitsPreview(size_t width, size_t height, const Landstalker::Tileset& tiles);
+
 Result Build(Landstalker::ImageBuffer::IndexedImage image, const Landstalker::Tilemap2D& original,
 	const Landstalker::Tileset& tiles);
 }
