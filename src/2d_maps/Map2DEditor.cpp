@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <main/ImageBufferWx.h>
+#include <main/TilePaint.h>
 
 wxBEGIN_EVENT_TABLE(Map2DEditor, wxHVScrolledWindow)
 EVT_PAINT(Map2DEditor::OnPaint)
@@ -147,27 +148,51 @@ void Map2DEditor::RedrawTiles(int index)
 		ForceRedraw();
 		return;
 	}
-	// A floating paste can use tiles absent from the underlying map.
-	if (m_sel_floating)
+	if (m_drawtile.GetIndex() == index)
+	{
+		m_drawtile_bmp = wxNullBitmap;
+		if (m_shape_active) RefreshShapeRect();
+		else if (IsDrawMode(m_mode)) RefreshMapTile(m_hoveredtile);
+	}
+	if (m_sel_floating && std::any_of(m_float_tiles.begin(), m_float_tiles.end(),
+		[index](const Tile& tile) { return tile.GetIndex() == index; }))
 	{
 		m_float_bmp.reset();
 		RefreshBoxRect(m_sel_rect);
 	}
-	for (std::size_t y = 0; y < m_map->GetHeight(); ++y)
-		for (std::size_t x = 0; x < m_map->GetWidth(); ++x)
-			if (m_map->GetTile(x, y).GetIndex() == index)
+	for (int y = 0; y < GetTilemapHeight(); ++y)
+	{
+		for (int x = 0; x < GetTilemapWidth(); ++x)
+		{
+			if (m_map->GetTile(x, y).GetIndex() != index) continue;
+			const int cell = ToIndex({x, y});
+			MarkDirty(cell);
+			if (m_tiles_bmp_dirty)
 			{
-				m_tiles_bmp_dirty = true;
-				Refresh();
+				Refresh(false);
 				return;
 			}
+			RefreshMapTile(cell);
+		}
+	}
 }
 
-void Map2DEditor::RedrawMapTile(int index)
+void Map2DEditor::SetCell(const Tile& tile, int x, int y)
 {
-	// Called for data changes (unlike the hover paths), so the cached bitmap is stale.
-	m_tiles_bmp_dirty = true;
-	RefreshMapTile(index);
+	m_map->SetTile(tile, x, y);
+	MarkDirty(ToIndex({x, y}));
+}
+
+void Map2DEditor::MarkDirty(int index)
+{
+	if (m_tiles_bmp_dirty) return;
+	m_dirty_cells.insert(index);
+	// For a dense edit one contiguous render is cheaper than patching individual tiles.
+	if (m_dirty_cells.size() > m_map->GetWidth() * m_map->GetHeight() / 2)
+	{
+		m_tiles_bmp_dirty = true;
+		m_dirty_cells.clear();
+	}
 }
 
 void Map2DEditor::RefreshMapTile(int tile)
@@ -189,14 +214,16 @@ void Map2DEditor::RefreshMapTile(int tile)
 	            (tile / w - GetVisibleRowsBegin()) * cellheight,
 	            cellwidth + 1, cellheight + 1);
 	rect.Inflate(1, 1);
-	RefreshRect(rect);
+	if (rect.Intersects(GetClientRect())) RefreshRect(rect, false);
 }
 
 void Map2DEditor::SetPixelSize(int n)
 {
-	m_pixelsize = std::clamp(n, 1, 16);
-
-	ForceRedraw();
+	n = std::clamp(n, 1, 16);
+	if (n == m_pixelsize) return;
+	m_pixelsize = n;
+	wxVarHScrollHelper::RefreshAll();
+	wxVarVScrollHelper::RefreshAll();
 }
 
 void Map2DEditor::SetActivePalette(const std::string& name)
@@ -238,10 +265,11 @@ void Map2DEditor::SetMapProperties(uint16_t base, uint8_t left, uint8_t top)
 		return;
 	ClearBoxSelection();
 	PushUndo();
+	const bool baseChanged = m_map->GetBase() != base;
 	m_map_entry->SetBase(base);
 	m_map->SetLeft(left);
 	m_map->SetTop(top);
-	ForceRedraw();
+	if (baseChanged) ForceRedraw();
 	FireEvent(EVT_MAP_CHANGE, "");
 }
 
@@ -273,7 +301,7 @@ void Map2DEditor::SetMode(const Map2DEditor::Mode& mode)
 	if (m_stroke_active) EndStroke();
 	ClearBoxSelection();
 	m_mode = mode;
-	Refresh();
+	RefreshMapTile(m_hoveredtile);
 }
 
 bool Map2DEditor::IsShapeMode(Mode mode)
@@ -295,7 +323,9 @@ Map2DEditor::Mode Map2DEditor::GetMode() const
 
 void Map2DEditor::SetDrawTile(const Tile& tile)
 {
+	if (m_drawtile == tile) return;
 	m_drawtile = tile;
+	m_drawtile_bmp = wxNullBitmap;
 	// The hover and shape previews render the draw tile, so cycling it with +/- (or
 	// picking a new one) has to repaint them to be visible.
 	if (IsDrawMode(m_mode) && IsHoverValid())
@@ -323,7 +353,7 @@ void Map2DEditor::SetTileNumbersEnabled(bool enabled)
 	if (m_enabletilenumbers != enabled)
 	{
 		m_enabletilenumbers = enabled;
-		ForceRedraw();
+		Refresh(false);
 	}
 }
 
@@ -337,7 +367,7 @@ void Map2DEditor::SetAlphaEnabled(bool enabled)
 	if (m_enablealpha != enabled)
 	{
 		m_enablealpha = enabled;
-		ForceRedraw();
+		Refresh(false);
 	}
 }
 
@@ -351,7 +381,7 @@ void Map2DEditor::SetBordersEnabled(bool enabled)
 	if (m_enableborders != enabled)
 	{
 		m_enableborders = enabled;
-		ForceRedraw();
+		Refresh(false);
 	}
 }
 
@@ -410,8 +440,8 @@ void Map2DEditor::SetTileAtPosition(const TilePosition& tp, const Tile& tile)
 		return;
 	}
 	PushUndo();
-	m_map->SetTile(tile, tp.x, tp.y);
-	RedrawMapTile(ToIndex(tp));
+	SetCell(tile, tp.x, tp.y);
+	RefreshMapTile(ToIndex(tp));
 	FireEvent(EVT_MAP_CHANGE, std::to_string(ToIndex(tp)));
 }
 
@@ -528,17 +558,39 @@ wxCoord Map2DEditor::OnGetColumnWidth(size_t /*column*/) const
 	}
 }
 
-void Map2DEditor::DrawTile(wxDC& dc, int x, int y, const Tile& tile)
+const wxBitmap& Map2DEditor::DrawTileBitmap()
 {
-	if (tile.GetIndex() >= m_tileset->GetTileCount()) return;
-	// Direct render of one tile, for content not in the cached map bitmap - the draw-tool
-	// hover preview. The map itself uses the cached bitmap.
-	const int tw = static_cast<int>(m_tileset->GetTileWidth());
-	const int th = static_cast<int>(m_tileset->GetTileHeight());
-	wxBitmap bmp = MakeTileBitmap(m_tileset->GetTileBGRA(tile, *GetSelectedPalette()), tw, th);
-	wxMemoryDC tdc(bmp);
-	dc.StretchBlit({ x, y }, { tw * m_pixelsize, th * m_pixelsize },
-		&tdc, { 0, 0 }, { tw, th }, wxCOPY, true, { 0, 0 });
+	if (!m_drawtile_bmp.IsOk() && m_drawtile.GetIndex() < m_tileset->GetTileCount())
+	{
+		m_drawtile_bmp = MakeTileBitmap(m_tileset->GetTileBGRA(m_drawtile, *GetSelectedPalette()),
+			m_tileset->GetTileWidth(), m_tileset->GetTileHeight());
+	}
+	return m_drawtile_bmp;
+}
+
+void Map2DEditor::UpdateTilesBitmap()
+{
+	wxAlphaPixelData pixels(*m_tiles_bmp);
+	if (!pixels)
+	{
+		RenderTilesBitmap();
+		return;
+	}
+	const int tw = m_tileset->GetTileWidth(), th = m_tileset->GetTileHeight();
+	ImageBufferWx buf;
+	const auto palette = GetSelectedPalette();
+	for (int index : m_dirty_cells)
+	{
+		const auto pos = ToPosition(index);
+		if (!IsPositionValid(pos)) continue;
+		const auto tile = m_map->GetTile(pos.x, pos.y);
+		// Clear the scratch tile even for missing artwork, matching a full render.
+		buf.Resize(tw, th);
+		if (tile.GetIndex() < m_tileset->GetTileCount())
+			buf.InsertTile(0, 0, 0, tile, *m_tileset, false);
+		TilePaint::CopyPixels(pixels, buf.MakeImage({palette}, true), pos.x * tw, pos.y * th);
+	}
+	m_dirty_cells.clear();
 }
 
 void Map2DEditor::RenderTilesBitmap()
@@ -564,6 +616,7 @@ void Map2DEditor::RenderTilesBitmap()
 		}
 	}
 	m_tiles_bmp = std::make_unique<wxBitmap>(buf.MakeImage({ GetSelectedPalette() }, true));
+	m_dirty_cells.clear();
 	m_tiles_bmp_dirty = false;
 }
 
@@ -617,10 +670,11 @@ void Map2DEditor::InitialiseBrushesAndPens()
 void Map2DEditor::ForceRedraw()
 {
 	m_float_bmp.reset();
+	m_drawtile_bmp = wxNullBitmap;
+	m_dirty_cells.clear();
 	m_tiles_bmp_dirty = true;
 	wxVarHScrollHelper::RefreshAll();
 	wxVarVScrollHelper::RefreshAll();
-	Refresh();
 }
 
 std::shared_ptr<Palette> Map2DEditor::GetSelectedPalette()
@@ -871,7 +925,7 @@ void Map2DEditor::AdjustBoxTileIds(int delta)
 		{
 			t = adjust(t);
 		}
-		RenderBoxFloatBitmap();
+		m_float_bmp.reset();
 		RefreshBoxRect(m_sel_rect);
 		return;
 	}
@@ -884,7 +938,7 @@ void Map2DEditor::AdjustBoxTileIds(int delta)
 			const auto t = adjust(m_map->GetTile(m_sel_rect.x + x, m_sel_rect.y + y));
 			if (m_map->GetTile(m_sel_rect.x + x, m_sel_rect.y + y) != t)
 			{
-				m_map->SetTile(t, m_sel_rect.x + x, m_sel_rect.y + y);
+				SetCell(t, m_sel_rect.x + x, m_sel_rect.y + y);
 				changed = true;
 			}
 		}
@@ -892,7 +946,6 @@ void Map2DEditor::AdjustBoxTileIds(int delta)
 	if (changed)
 	{
 		PushUndoState(std::move(snapshot));
-		m_tiles_bmp_dirty = true;
 		RefreshBoxRect(m_sel_rect);
 		FireEvent(EVT_MAP_CHANGE, "");
 	}
@@ -1171,21 +1224,21 @@ void Map2DEditor::LiftBoxSelection(bool erase_source)
 			{
 				if (m_map->GetTile(m_sel_rect.x + x, m_sel_rect.y + y) != Tile())
 				{
-					m_map->SetTile(Tile(), m_sel_rect.x + x, m_sel_rect.y + y);
+					SetCell(Tile(), m_sel_rect.x + x, m_sel_rect.y + y);
 					changed = true;
 				}
 			}
 		}
 		if (changed)
 		{
-			m_tiles_bmp_dirty = true;
+
 			RefreshBoxRect(m_sel_rect);
 			m_sel_op_changed = true;
 		}
 	}
 	m_sel_floating = true;
 	m_sel_from_paste = false;
-	RenderBoxFloatBitmap();
+	m_float_bmp.reset();
 	RefreshBoxRect(m_sel_rect);
 }
 
@@ -1204,14 +1257,13 @@ bool Map2DEditor::StampBoxFloating()
 			const Tile& t = m_float_tiles[x + y * m_sel_rect.width];
 			if (m_map->GetTile(m_sel_rect.x + x, m_sel_rect.y + y) != t)
 			{
-				m_map->SetTile(t, m_sel_rect.x + x, m_sel_rect.y + y);
+				SetCell(t, m_sel_rect.x + x, m_sel_rect.y + y);
 				changed = true;
 			}
 		}
 	}
 	if (changed)
 	{
-		m_tiles_bmp_dirty = true;
 		RefreshBoxRect(m_sel_rect);
 	}
 	return changed;
@@ -1253,7 +1305,7 @@ void Map2DEditor::ClearBoxCells()
 		{
 			if (m_map->GetTile(m_sel_rect.x + x, m_sel_rect.y + y) != Tile())
 			{
-				m_map->SetTile(Tile(), m_sel_rect.x + x, m_sel_rect.y + y);
+				SetCell(Tile(), m_sel_rect.x + x, m_sel_rect.y + y);
 				changed = true;
 			}
 		}
@@ -1261,7 +1313,6 @@ void Map2DEditor::ClearBoxCells()
 	if (changed)
 	{
 		PushUndoState(std::move(snapshot));
-		m_tiles_bmp_dirty = true;
 		RefreshBoxRect(m_sel_rect);
 		FireEvent(EVT_MAP_CHANGE, "");
 	}
@@ -1319,7 +1370,7 @@ void Map2DEditor::ToggleBoxAttribute(TileAttributes::Attribute attr, AttrToggleM
 	if (m_sel_floating)
 	{
 		m_float_tiles = transform(m_float_tiles);
-		RenderBoxFloatBitmap();
+		m_float_bmp.reset();
 		RefreshBoxRect(m_sel_rect);
 		return;
 	}
@@ -1333,7 +1384,7 @@ void Map2DEditor::ToggleBoxAttribute(TileAttributes::Attribute attr, AttrToggleM
 			const Tile& t = result[x + y * w];
 			if (m_map->GetTile(m_sel_rect.x + x, m_sel_rect.y + y) != t)
 			{
-				m_map->SetTile(t, m_sel_rect.x + x, m_sel_rect.y + y);
+				SetCell(t, m_sel_rect.x + x, m_sel_rect.y + y);
 				changed = true;
 			}
 		}
@@ -1341,7 +1392,6 @@ void Map2DEditor::ToggleBoxAttribute(TileAttributes::Attribute attr, AttrToggleM
 	if (changed)
 	{
 		PushUndoState(std::move(snapshot));
-		m_tiles_bmp_dirty = true;
 		RefreshBoxRect(m_sel_rect);
 		FireEvent(EVT_MAP_CHANGE, "");
 	}
@@ -1394,7 +1444,7 @@ void Map2DEditor::PasteBoxCells()
 	m_float_tiles = m_cell_clipboard.tiles;
 	m_sel_floating = true;
 	m_sel_from_paste = true;
-	RenderBoxFloatBitmap();
+	m_float_bmp.reset();
 	RefreshBoxRect(m_sel_rect);
 }
 
@@ -1438,9 +1488,9 @@ void Map2DEditor::RefreshBoxRect(const wxRect& rect)
 	RefreshRect(r);
 }
 
-void Map2DEditor::DrawBoxSelection(wxDC& dc)
+void Map2DEditor::DrawBoxSelection(wxDC& dc, const wxRect& cells)
 {
-	if (!HasBoxSelection())
+	if (!HasBoxSelection() || !wxRect(m_sel_rect).Inflate(1).Intersects(cells))
 	{
 		return;
 	}
@@ -1449,16 +1499,17 @@ void Map2DEditor::DrawBoxSelection(wxDC& dc)
 	const int cw = tw * m_pixelsize;
 	const int ch = th * m_pixelsize;
 	if (m_sel_floating && !m_float_bmp) RenderBoxFloatBitmap();
-	if (m_sel_floating && m_float_bmp && m_float_bmp->IsOk())
+	if (m_sel_floating && m_float_bmp && m_float_bmp->IsOk() && cells.Intersects(m_sel_rect))
 	{
 		// Transparent pixels replace the destination just as they do when stamped.
 		dc.SetPen(*wxTRANSPARENT_PEN);
 		dc.SetBrush(m_enablealpha ? *m_alpha_brush : *wxBLACK_BRUSH);
-		dc.DrawRectangle(m_sel_rect.x * cw, m_sel_rect.y * ch, m_sel_rect.width * cw, m_sel_rect.height * ch);
+		const auto visible = cells.Intersect(m_sel_rect);
+		dc.DrawRectangle(visible.x * cw, visible.y * ch, visible.width * cw, visible.height * ch);
 		wxMemoryDC mem(*m_float_bmp);
-		dc.StretchBlit(m_sel_rect.x * cw, m_sel_rect.y * ch,
-		               m_sel_rect.width * cw, m_sel_rect.height * ch,
-		               &mem, 0, 0, m_sel_rect.width * tw, m_sel_rect.height * th, wxCOPY, true);
+		dc.StretchBlit(visible.x * cw, visible.y * ch, visible.width * cw, visible.height * ch,
+		               &mem, (visible.x - m_sel_rect.x) * tw, (visible.y - m_sel_rect.y) * th,
+		               visible.width * tw, visible.height * th, wxCOPY, true);
 		mem.SelectObject(wxNullBitmap);
 	}
 	// White underlay + black dashes stays visible over any artwork.
@@ -1486,7 +1537,6 @@ void Map2DEditor::ResetBoxSelectionState()
 	m_shape_active = false;
 	m_stroke_active = false;
 	m_stroke_snapshot.reset();
-	m_stroke_changed = false;
 }
 
 void Map2DEditor::BeginShapeDrag(int cx, int cy)
@@ -1532,14 +1582,13 @@ void Map2DEditor::CommitShapeDrag()
 	{
 		if (IsPositionValid({ pt.x, pt.y }) && (m_map->GetTile(pt.x, pt.y) != m_drawtile))
 		{
-			m_map->SetTile(m_drawtile, pt.x, pt.y);
+			SetCell(m_drawtile, pt.x, pt.y);
 			changed = true;
 		}
 	}
 	if (changed)
 	{
 		PushUndoState(std::move(snapshot));
-		m_tiles_bmp_dirty = true;
 		FireEvent(EVT_MAP_CHANGE, "");
 	}
 	// Repaint regardless, to clear the preview overlay.
@@ -1585,7 +1634,7 @@ void Map2DEditor::RefreshShapeRect()
 	                             std::abs(m_shape_current.y - m_shape_anchor.y) + 1)));
 }
 
-void Map2DEditor::DrawShapePreview(wxDC& dc)
+void Map2DEditor::DrawShapePreview(wxDC& dc, const wxRect& cells)
 {
 	if (!m_shape_active || m_drawtile.GetIndex() >= m_tileset->GetTileCount())
 	{
@@ -1595,14 +1644,12 @@ void Map2DEditor::DrawShapePreview(wxDC& dc)
 	const int th = static_cast<int>(m_tileset->GetTileHeight());
 	const int cw = tw * m_pixelsize;
 	const int ch = th * m_pixelsize;
-	// One native-resolution bitmap of the draw tile, blitted per cell: a filled shape can
-	// cover hundreds of cells and building a bitmap for each is visibly slow.
-	wxBitmap bmp = MakeTileBitmap(m_tileset->GetTileBGRA(m_drawtile, *GetSelectedPalette()), tw, th);
+	auto bmp = DrawTileBitmap();
 	wxMemoryDC tdc(bmp);
 	dc.SetPen(*wxTRANSPARENT_PEN);
 	for (const auto& pt : MakeShapeCells())
 	{
-		if (!IsPositionValid({ pt.x, pt.y }))
+		if (!cells.Contains(pt))
 		{
 			continue;
 		}
@@ -1628,6 +1675,7 @@ void Map2DEditor::FloodFillAt(int cx, int cy)
 		return;
 	}
 	auto snapshot = Tilemap2D(*m_map);
+	wxRect changed(cx, cy, 1, 1);
 	// Painted cells no longer match the target, which doubles as the visited check.
 	std::vector<wxPoint> stack{ { cx, cy } };
 	while (!stack.empty())
@@ -1638,15 +1686,15 @@ void Map2DEditor::FloodFillAt(int cx, int cy)
 		{
 			continue;
 		}
-		m_map->SetTile(m_drawtile, p.x, p.y);
+		SetCell(m_drawtile, p.x, p.y);
+		changed.Union(wxRect(p, wxSize(1, 1)));
 		stack.push_back({ p.x + 1, p.y });
 		stack.push_back({ p.x - 1, p.y });
 		stack.push_back({ p.x, p.y + 1 });
 		stack.push_back({ p.x, p.y - 1 });
 	}
 	PushUndoState(std::move(snapshot));
-	m_tiles_bmp_dirty = true;
-	Refresh();
+	RefreshBoxRect(changed);
 	FireEvent(EVT_MAP_CHANGE, "");
 }
 
@@ -1658,16 +1706,14 @@ void Map2DEditor::BeginStroke(int cx, int cy)
 		return;
 	}
 	m_stroke_active = true;
-	m_stroke_changed = false;
-	m_stroke_snapshot = std::make_unique<Tilemap2D>(*m_map);
+	m_stroke_snapshot.reset();
 	m_stroke_last = wxPoint(cx, cy);
 	CaptureMouse();
 	if (m_map->GetTile(cx, cy) != m_drawtile)
 	{
-		m_map->SetTile(m_drawtile, cx, cy);
-		m_stroke_changed = true;
-		m_tiles_bmp_dirty = true;
-		RedrawMapTile(cx + cy * GetTilemapWidth());
+		m_stroke_snapshot = std::make_unique<Tilemap2D>(*m_map);
+		SetCell(m_drawtile, cx, cy);
+		RefreshMapTile(cx + cy * GetTilemapWidth());
 	}
 }
 
@@ -1685,10 +1731,9 @@ void Map2DEditor::StrokeTo(int cx, int cy)
 	{
 		if (IsPositionValid({ px, py }) && (m_map->GetTile(px, py) != m_drawtile))
 		{
-			m_map->SetTile(m_drawtile, px, py);
-			m_stroke_changed = true;
-			m_tiles_bmp_dirty = true;
-			RedrawMapTile(px + py * GetTilemapWidth());
+			if (!m_stroke_snapshot) m_stroke_snapshot = std::make_unique<Tilemap2D>(*m_map);
+			SetCell(m_drawtile, px, py);
+			RefreshMapTile(px + py * GetTilemapWidth());
 		}
 	});
 	m_stroke_last = next;
@@ -1706,14 +1751,13 @@ void Map2DEditor::EndStroke()
 	}
 	m_stroke_active = false;
 	// Repainting cells with the tiles they already held leaves nothing to undo.
-	const bool push = m_stroke_changed && m_stroke_snapshot && !(*m_map == *m_stroke_snapshot);
+	const bool push = m_stroke_snapshot && !(*m_map == *m_stroke_snapshot);
 	if (push)
 	{
 		PushUndoState(std::move(*m_stroke_snapshot));
 		FireEvent(EVT_MAP_CHANGE, "");
 	}
 	m_stroke_snapshot.reset();
-	m_stroke_changed = false;
 }
 
 void Map2DEditor::CancelStroke()
@@ -1727,18 +1771,16 @@ void Map2DEditor::CancelStroke()
 		return;
 	}
 	m_stroke_active = false;
-	if (m_stroke_snapshot && m_stroke_changed)
+	if (m_stroke_snapshot)
 	{
 		// Puts the map back exactly as it was before the stroke started.
 		*m_map = std::move(*m_stroke_snapshot);
-		m_tiles_bmp_dirty = true;
-		Refresh();
+		ForceRedraw();
 	}
 	m_stroke_snapshot.reset();
-	m_stroke_changed = false;
 }
 
-void Map2DEditor::OnDraw(wxDC& dc)
+void Map2DEditor::OnDraw(wxDC& dc, const wxRegion& region)
 {
 	// Same pipeline as the tileset and blockset editors: content renders at native
 	// resolution into m_tiles_bmp when data changes, and each paint is one scaled blit of
@@ -1751,9 +1793,15 @@ void Map2DEditor::OnDraw(wxDC& dc)
 		dc.Clear();
 		return;
 	}
-	if (m_tiles_bmp_dirty || (m_tiles_bmp == nullptr))
+	if (m_tiles_bmp_dirty || !m_tiles_bmp || !m_tiles_bmp->IsOk() ||
+	    m_tiles_bmp->GetWidth() != OnGetColumnWidth(0) / m_pixelsize * GetTilemapWidth() ||
+	    m_tiles_bmp->GetHeight() != OnGetRowHeight(0) / m_pixelsize * GetTilemapHeight())
 	{
 		RenderTilesBitmap();
+	}
+	else if (!m_dirty_cells.empty())
+	{
+		UpdateTilesBitmap();
 	}
 	if (!m_tiles_bmp || !m_tiles_bmp->IsOk())
 	{
@@ -1761,6 +1809,12 @@ void Map2DEditor::OnDraw(wxDC& dc)
 		return;
 	}
 
+	for (wxRegionIterator it(region); it; ++it)
+		DrawRegion(dc, it.GetRect());
+}
+
+void Map2DEditor::DrawRegion(wxDC& dc, wxRect damage)
+{
 	const int tw = static_cast<int>(m_tileset->GetTileWidth());
 	const int th = static_cast<int>(m_tileset->GetTileHeight());
 	const int cellwidth = tw * m_pixelsize;
@@ -1773,9 +1827,8 @@ void Map2DEditor::OnDraw(wxDC& dc)
 		return;
 	}
 
-	wxRect damage = GetUpdateRegion().GetBox();
 	damage.Offset(GetVisibleColumnsBegin() * cellwidth, GetVisibleRowsBegin() * cellheight);
-	dc.SetClippingRegion(damage);
+	wxDCClipper clip(dc, damage);
 	dc.Clear();
 
 	const int sx = std::max(static_cast<int>(GetVisibleColumnsBegin()), damage.GetLeft() / cellwidth);
@@ -1801,60 +1854,56 @@ void Map2DEditor::OnDraw(wxDC& dc)
 
 	DrawOverlays(dc, sx, ex, sy, ey);
 	DrawSelectionBorders(dc);
-	DrawBoxSelection(dc);
-	DrawShapePreview(dc);
+	const wxRect cells(sx, sy, ex - sx, ey - sy);
+	DrawBoxSelection(dc, cells);
+	DrawShapePreview(dc, cells);
 }
 
 void Map2DEditor::DrawOverlays(wxDC& dc, int sx, int ex, int sy, int ey)
 {
 	const int cellwidth = m_tileset->GetTileWidth() * m_pixelsize;
 	const int cellheight = m_tileset->GetTileHeight() * m_pixelsize;
+	const bool borders = m_enableborders && m_pixelsize > 3;
+	const bool preview = IsDrawMode(m_mode) && !m_shape_active && IsHoverValid();
+	const auto hover = GetHover();
+	if (preview && hover.x >= sx && hover.x < ex && hover.y >= sy && hover.y < ey &&
+	    m_map->GetTile(hover.x, hover.y) != m_drawtile)
+	{
+		const int x = hover.x * cellwidth, y = hover.y * cellheight;
+		dc.SetPen(*wxTRANSPARENT_PEN);
+		dc.SetBrush(m_enablealpha ? *m_alpha_brush : *wxBLACK_BRUSH);
+		dc.DrawRectangle(x, y, cellwidth, cellheight);
+		auto bmp = DrawTileBitmap();
+		if (bmp.IsOk())
+		{
+			wxMemoryDC src(bmp);
+			dc.StretchBlit({x, y}, {cellwidth, cellheight}, &src, {0, 0}, bmp.GetSize(), wxCOPY, true);
+		}
+	}
+	if (borders)
+	{
+		dc.SetPen(*m_border_pen);
+		for (int x = sx; x <= ex; ++x)
+			dc.DrawLine(x * cellwidth, sy * cellheight, x * cellwidth, ey * cellheight + 1);
+		for (int y = sy; y <= ey; ++y)
+			dc.DrawLine(sx * cellwidth, y * cellheight, ex * cellwidth + 1, y * cellheight);
+	}
+	if (!m_enabletilenumbers || dc.GetCharHeight() >= cellheight - 2) return;
 	dc.SetTextForeground(wxColour(255, 255, 255));
 	dc.SetTextBackground(wxColour(150, 150, 150));
 	dc.SetBackgroundMode(wxSOLID);
-
-	if (m_pixelsize > 3)
-	{
-		m_border_pen->SetStyle(wxPENSTYLE_SOLID);
-	}
-	else
-	{
-		m_border_pen->SetStyle(wxPENSTYLE_TRANSPARENT);
-	}
-
-	const bool preview = IsDrawMode(m_mode) && !m_shape_active && IsHoverValid();
 	for (int y = sy; y < ey; ++y)
 	{
 		for (int x = sx; x < ex; ++x)
 		{
-			auto t = m_map->GetTile(x, y);
-			if (preview && (ToIndex({ x, y }) == m_hoveredtile))
+			auto t = preview && x == hover.x && y == hover.y ? m_drawtile : m_map->GetTile(x, y);
+			auto label = wxString::Format("%03d%c%c%c", t.GetIndex(), t.Attributes().getAttribute(TileAttributes::Attribute::ATTR_HFLIP) ? 'H' : ' ',
+				t.Attributes().getAttribute(TileAttributes::Attribute::ATTR_VFLIP) ? 'V' : ' ',
+				t.Attributes().getAttribute(TileAttributes::Attribute::ATTR_PRIORITY) ? '!' : ' ');
+			auto extent = dc.GetTextExtent(label);
+			if ((extent.GetWidth() < cellwidth - 2) && (extent.GetHeight() < cellheight - 2))
 			{
-				// Draw-mode preview of the draw tile under the cursor - not part of the map
-				// data, so it is not in the cached bitmap. Restore the backdrop first so its
-				// transparent pixels show the checkerboard, not the underlying map tile.
-				t = m_drawtile;
-				dc.SetPen(*wxTRANSPARENT_PEN);
-				dc.SetBrush(m_enablealpha ? *m_alpha_brush : *wxBLACK_BRUSH);
-				dc.DrawRectangle(x * cellwidth, y * cellheight, cellwidth, cellheight);
-				DrawTile(dc, x * cellwidth, y * cellheight, t);
-			}
-			if (m_enableborders)
-			{
-				dc.SetPen(*m_border_pen);
-				dc.SetBrush(*wxTRANSPARENT_BRUSH);
-				dc.DrawRectangle({ x * cellwidth, y * cellheight, cellwidth + 1, cellheight + 1 });
-			}
-			if (m_enabletilenumbers)
-			{
-				auto label = wxString::Format("%03d%c%c%c", t.GetIndex(), t.Attributes().getAttribute(TileAttributes::Attribute::ATTR_HFLIP) ? 'H' : ' ',
-					t.Attributes().getAttribute(TileAttributes::Attribute::ATTR_VFLIP) ? 'V' : ' ',
-					t.Attributes().getAttribute(TileAttributes::Attribute::ATTR_PRIORITY) ? '!' : ' ');
-				auto extent = dc.GetTextExtent(label);
-				if ((extent.GetWidth() < cellwidth - 2) && (extent.GetHeight() < cellheight - 2))
-				{
-					dc.DrawText(label, { x * cellwidth + 2, y * cellheight + 2 });
-				}
+				dc.DrawText(label, { x * cellwidth + 2, y * cellheight + 2 });
 			}
 		}
 	}
@@ -1862,9 +1911,10 @@ void Map2DEditor::DrawOverlays(wxDC& dc, int sx, int ex, int sy, int ey)
 
 void Map2DEditor::OnPaint(wxPaintEvent& /*evt*/)
 {
-	wxBufferedPaintDC dc(this);
-	this->PrepareDC(dc);
-	this->OnDraw(dc);
+	const auto region = TilePaint::UpdateRegion(*this);
+	wxAutoBufferedPaintDC dc(this);
+	PrepareDC(dc);
+	OnDraw(dc, region);
 }
 
 void Map2DEditor::OnSize(wxSizeEvent& evt)

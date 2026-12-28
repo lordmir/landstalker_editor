@@ -120,7 +120,8 @@ public:
 private:
 	virtual wxCoord OnGetRowHeight(size_t row) const override;
 
-	void OnDraw(wxDC& dc);
+	void OnDraw(wxDC& dc, const wxRegion& region);
+	void DrawRegion(wxDC& dc, const wxRect& damage);
 	void OnPaint(wxPaintEvent& evt);
 	void OnSize(wxSizeEvent& evt);
 	void OnKeyDown(wxKeyEvent& evt);
@@ -139,7 +140,7 @@ private:
 	int  ConvertXYToTile(const wxPoint& point);
 	bool ConvertXYToTilePixel(const wxPoint& point, int& tile, wxPoint& pixel) const;
 	void MouseDraw(const wxPoint& mousepos);
-	bool PaintGlobalPixel(int gx, int gy, uint8_t colour, wxRect& damage);
+	bool PaintGlobalPixel(int gx, int gy, uint8_t colour, wxRect& damage, bool pencil = false);
 	void StartDrawAction(const wxPoint& mousepos);
 	void CommitShape();
 	void CancelShape();
@@ -249,8 +250,6 @@ private:
 	// simpler implementation than per-operation deltas.
 	std::deque<std::vector<uint8_t>> m_undo_stack;
 	std::deque<std::vector<uint8_t>> m_redo_stack;
-	// Snapshot taken when a stroke starts, pushed to the undo stack on its first painted pixel.
-	std::vector<uint8_t> m_stroke_snapshot;
 	std::function<int(int)> m_draw_width_limiter;
 
 	// Pixel-selection state.

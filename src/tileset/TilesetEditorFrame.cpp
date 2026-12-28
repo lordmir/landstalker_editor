@@ -142,23 +142,21 @@ public:
 		m_ats = ats;
 		m_pal = pal;
 		m_frame = 0;
-		RebuildBitmap();
-		Refresh();
+		RefreshFrame();
 		RestartTimer();
 	}
 
 	void SetPalette(std::shared_ptr<Landstalker::Palette> pal)
 	{
 		m_pal = pal;
-		RebuildBitmap();
-		Refresh();
+		RefreshFrame();
 	}
 
-	// Rebuilds the current frame from the (possibly just edited) tileset pixels.
+	// Coalesce timer ticks and edits. Hidden panes need no pixel conversion.
 	void RefreshFrame()
 	{
-		RebuildBitmap();
-		Refresh();
+		m_dirty = true;
+		if (IsShownOnScreen()) Refresh(false);
 	}
 
 	// Restarts the timer, picking up any change to the animation speed or frame count.
@@ -197,11 +195,10 @@ private:
 		}
 		const int frames = std::max(1, static_cast<int>(m_ats->GetAnimationFrames()));
 		m_frame = (m_frame + 1) % frames;
-		RebuildBitmap();
-		Refresh();
+		RefreshFrame();
 	}
 
-	void RebuildBitmap()
+	void RebuildBitmap(int zoom)
 	{
 		m_bmp.reset();
 		if (!m_ats || !m_pal)
@@ -225,7 +222,11 @@ private:
 		{
 			m_buf.InsertTile(i * tw, 0, 0, m_frame * fst + i, *m_ats, true);
 		}
-		m_bmp = m_buf.MakeBitmap({ m_pal }, true);
+		wxImage image = m_buf.MakeImage({ m_pal }, true);
+		if (zoom > 1) image.Rescale(tw * fst * zoom, th * zoom, wxIMAGE_QUALITY_NEAREST);
+		m_bmp = std::make_unique<wxBitmap>(image);
+		m_zoom = zoom;
+		m_dirty = false;
 	}
 
 	void OnPaint(wxPaintEvent&)
@@ -233,24 +234,17 @@ private:
 		wxAutoBufferedPaintDC dc(this);
 		dc.SetBackground(wxBrush(GetBackgroundColour()));
 		dc.Clear();
-		if (!m_bmp)
-		{
-			return;
-		}
+		if (!m_ats || !m_pal || !m_pal->ColourInRange(15)) return;
 		const wxSize client = GetClientSize();
-		const int bw = m_bmp->GetWidth();
-		const int bh = m_bmp->GetHeight();
-		if ((bw <= 0) || (bh <= 0) || (client.x <= 0) || (client.y <= 0))
-		{
-			return;
-		}
-		// Largest integer zoom that fits, so pixels stay square and sharp.
+		const int bw = m_ats->GetTileWidth() * m_ats->GetFrameSizeTiles();
+		const int bh = m_ats->GetTileHeight();
+		if (bw <= 0 || bh <= 0 || client.x <= 0 || client.y <= 0) return;
 		const int zoom = std::max(1, std::min(client.x / bw, client.y / bh));
-		wxImage img = m_bmp->ConvertToImage();
-		img.Rescale(bw * zoom, bh * zoom); // nearest-neighbour by default
-		const int x = (client.x - bw * zoom) / 2;
-		const int y = (client.y - bh * zoom) / 2;
-		dc.DrawBitmap(wxBitmap(img), x, y, true);
+		if (m_dirty || zoom != m_zoom) RebuildBitmap(zoom);
+		if (m_bmp)
+		{
+			dc.DrawBitmap(*m_bmp, (client.x - bw * zoom) / 2, (client.y - bh * zoom) / 2, true);
+		}
 	}
 
 	std::shared_ptr<Landstalker::AnimatedTileset> m_ats;
@@ -258,7 +252,9 @@ private:
 	wxTimer m_timer;
 	int m_frame;
 	ImageBufferWx m_buf;
-	std::shared_ptr<wxBitmap> m_bmp;
+	std::unique_ptr<wxBitmap> m_bmp;
+	int m_zoom = 0;
+	bool m_dirty = true;
 };
 
 TilesetEditorFrame::TilesetEditorFrame(wxWindow* parent, ImageList* imglst)
@@ -273,12 +269,6 @@ TilesetEditorFrame::TilesetEditorFrame(wxWindow* parent, ImageList* imglst)
 	m_tilesetEditor = new TilesetEditor(this);
 	m_paletteEditor = new PaletteEditor(this);
 	m_animPreview = new AnimatedTilesetPreview(this);
-
-	// Drawing happens directly on the tileset canvas; the limiter stops the pencil straying
-	// past a glyph's width when the end credit font is open.
-	m_tilesetEditor->SetDrawWidthLimiter([this](int tile) {
-		return m_font_entry ? static_cast<int>(m_font_entry->GetGlyphWidth(tile)) : 0;
-	});
 
 	// add the panes to the manager
 	m_mgr.SetDockSizeConstraint(0.3, 0.3);
@@ -334,7 +324,7 @@ void TilesetEditorFrame::OnTileSelectionChanged(wxCommandEvent& evt)
 
 void TilesetEditorFrame::OnTilesetChange(wxCommandEvent& evt)
 {
-	m_tilesetEditor->RedrawTiles();
+	// The editor has already invalidated the affected tiles or changed layout.
 	// Inserting or deleting shifts the selection, so track it - the glyph width property keys
 	// off m_tile and would otherwise describe a different tile.
 	m_tile = m_tilesetEditor->GetSelectedTile();
@@ -675,7 +665,9 @@ void TilesetEditorFrame::ImportFromBin()
 		bool use_compression = path.substr(path.find_last_of(".") + 1) == "lz77";
 		auto bytes = Landstalker::ReadBytes(path);
 		m_tileset->SetBits(bytes, use_compression);
+		m_tilesetEditor->UpdateRowCount();
 		m_tilesetEditor->ForceRedraw();
+		if (m_animated && m_animPreview) m_animPreview->RefreshFrame();
 		m_tilesetEditor->SelectTile(0);
 		m_paletteEditor->SetBitsPerPixel(m_tileset->GetTileBitDepth());
 
@@ -1110,6 +1102,7 @@ void TilesetEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		m_tileset->SetColourIndicies(CommaListToVec<uint8_t>(property->GetValueAsString().ToStdString()));
 		m_paletteEditor->SetColourIndicies(m_tileset->GetColourIndicies());
 		m_tilesetEditor->RedrawTiles();
+		if (m_animated && m_animPreview) m_animPreview->RefreshFrame();
 		if (m_tileset_entry != nullptr)
 		{
 			m_tileset_entry->SetPalIndicies(VecToCommaList(m_tileset->GetColourIndicies()));
@@ -1121,7 +1114,10 @@ void TilesetEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		// larger value on the properties update fired below.
 		if (m_font_entry)
 		{
-			m_font_entry->SetGlyphWidth(m_tile.GetIndex(), static_cast<uint8_t>(property->GetValuePlain().GetLong()));
+			const auto index = m_tile.GetIndex();
+			const auto oldWidth = m_font_entry->GetGlyphWidth(index);
+			m_font_entry->SetGlyphWidth(index, static_cast<uint8_t>(property->GetValuePlain().GetLong()));
+			if (oldWidth != m_font_entry->GetGlyphWidth(index)) m_tilesetEditor->RedrawTiles(index);
 		}
 	}
 	else if (name == "ABT")
@@ -1406,6 +1402,7 @@ void TilesetEditorFrame::ClearGameData()
 	m_tileset_entry = nullptr;
 	m_animated_tileset_entry = nullptr;
 	m_font_entry = nullptr;
+	m_tilesetEditor->SetDrawWidthLimiter({});
 	HideAnimationPreview();
 	m_tilesetEditor->SetGameData(nullptr);
 	m_paletteEditor->SetGameData(nullptr);
@@ -1446,6 +1443,7 @@ bool TilesetEditorFrame::Open(const std::string& name)
 	m_animated = false;
 	m_animated_tileset_entry = nullptr;
 	m_font_entry = nullptr;
+	m_tilesetEditor->SetDrawWidthLimiter({});
 	m_tileset_entry = nullptr;
 	m_tileset = nullptr;
 	m_tilesetEditor->SetFixedColumns(0);
@@ -1454,6 +1452,13 @@ bool TilesetEditorFrame::Open(const std::string& name)
 	{
 		m_tileset_entry = e;
 		m_font_entry = std::dynamic_pointer_cast<Landstalker::EndCreditFontEntry>(e);
+		// Only the end credit font needs a per-cell overlay and per-pixel width check.
+		if (m_font_entry)
+		{
+			m_tilesetEditor->SetDrawWidthLimiter([font = m_font_entry](int tile) {
+				return static_cast<int>(font->GetGlyphWidth(tile));
+			});
+		}
 		m_tileset = m_tilesetEditor->GetTileset();
 		m_tileset->SetColourIndicies(CommaListToVec<uint8_t>(e->GetPaletteIndicies()));
 		m_tile = 0;
@@ -1477,6 +1482,7 @@ bool TilesetEditorFrame::OpenAnimated(const std::string& name)
 	bool retval = m_tilesetEditor->Open(e->GetData());
 	m_animated_tileset_entry = nullptr;
 	m_font_entry = nullptr;
+	m_tilesetEditor->SetDrawWidthLimiter({});
 	m_tileset_entry = nullptr;
 	m_tileset = nullptr;
 	if (retval)

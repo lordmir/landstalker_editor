@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <unordered_set>
 #include <cstdint>
 
 #include <landstalker/tileset/Tileset.h>
@@ -116,7 +117,10 @@ private:
 	virtual wxCoord OnGetRowHeight(size_t row) const override;
 	virtual wxCoord OnGetColumnWidth(size_t row) const override;
 
-	void DrawTile(wxDC& dc, int x, int y, const Landstalker::Tile& tile);
+	const wxBitmap& DrawTileBitmap();
+	void SetCell(const Landstalker::Tile& tile, int x, int y);
+	void MarkDirty(int index);
+	void UpdateTilesBitmap();
 	void RenderTilesBitmap();
 	void RefreshMapTile(int tile);
 	void DrawOverlays(wxDC& dc, int sx, int ex, int sy, int ey);
@@ -125,7 +129,7 @@ private:
 	void PushUndoState(Landstalker::Tilemap2D&& state);
 	void RestoreHistoryState(Landstalker::Tilemap2D state);
 	void CancelPendingEdits();
-	void RedrawMapTile(int index);
+
 	void RedrawAll();
 
 	// Box selection (BOX_SELECT mode), in map cell coordinates. A "floating" selection
@@ -169,7 +173,7 @@ private:
 	void CancelShapeDrag();
 	std::vector<wxPoint> MakeShapeCells() const;
 	void RefreshShapeRect();
-	void DrawShapePreview(wxDC& dc);
+	void DrawShapePreview(wxDC& dc, const wxRect& cells);
 	void FloodFillAt(int cx, int cy);
 	// Continuous pencil strokes (PENCIL mode): cells paint while the button is held, with
 	// coalesced mouse samples joined by line segments, as in the pixel editors.
@@ -178,7 +182,7 @@ private:
 	void EndStroke();
 	void CancelStroke();
 	void RefreshBoxRect(const wxRect& rect);
-	void DrawBoxSelection(wxDC& dc);
+	void DrawBoxSelection(wxDC& dc, const wxRect& cells);
 	void ResetBoxSelectionState();
 	void InitialiseBrushesAndPens();
 	void ForceRedraw();
@@ -189,7 +193,8 @@ private:
 	TilePosition ConvertXYToTilePos(const wxPoint& point) const;
 	void SelectTile(const TilePosition& tp);
 
-	void OnDraw(wxDC& dc);
+	void OnDraw(wxDC& dc, const wxRegion& region);
+	void DrawRegion(wxDC& dc, wxRect damage);
 	void OnPaint(wxPaintEvent& evt);
 	void OnSize(wxSizeEvent& evt);
 	void OnMouseMove(wxMouseEvent& evt);
@@ -210,6 +215,8 @@ private:
 	// Allocating a bitmap per tile per paint made opening the editor crawl.
 	std::unique_ptr<wxBitmap> m_tiles_bmp;
 	bool m_tiles_bmp_dirty = true;
+	std::unordered_set<int> m_dirty_cells;
+	wxBitmap m_drawtile_bmp;
 
 	// Undo history as whole-tilemap snapshots - a few kilobytes each.
 	std::deque<Landstalker::Tilemap2D> m_undo_stack;
@@ -247,7 +254,6 @@ private:
 
 	// Pencil-stroke state: the whole stroke is one undo entry, pushed on release.
 	bool m_stroke_active = false;
-	bool m_stroke_changed = false;
 	wxPoint m_stroke_last = { 0, 0 };
 	std::unique_ptr<Landstalker::Tilemap2D> m_stroke_snapshot;
 

@@ -10,7 +10,6 @@ std::shared_ptr<wxBitmap> ImageBufferWx::MakeBitmap(const std::vector<std::share
 
 wxImage ImageBufferWx::MakeImage(const std::vector<std::shared_ptr<Landstalker::Palette>>& pals, bool use_alpha, uint8_t low_pri_max_opacity, uint8_t high_pri_max_opacity) const
 {
-    GetRGB(pals);
     wxImage img(GetWidth(), GetHeight(), const_cast<uint8_t*>(GetRGB(pals).data()), true);
     if (use_alpha)
     {

@@ -4,7 +4,7 @@
 #include <wx/dcclient.h>
 #include <wx/dcmemory.h>
 #include <wx/dcbuffer.h>
-#include <wx/rawbmp.h>
+#include <main/TilePaint.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -131,14 +131,17 @@ bool TilesetEditor::Open(std::shared_ptr<Landstalker::Tileset> ts)
 void TilesetEditor::RedrawTiles(int index)
 {
 	if (!m_tileset) return;
-	if ((index < 0) || (index >= static_cast<int>(m_tileset->GetTileCount())))
+	if (m_columns <= 0 || index < 0 || index >= static_cast<int>(m_tileset->GetTileCount()))
 	{
 		ForceRedraw();
 	}
 	else
 	{
 		m_redraw_list.insert(index);
-		Refresh(true);
+		// Only the artwork changed. The border and neighbouring cells are unchanged.
+		const int row = index / m_columns - static_cast<int>(GetVisibleRowsBegin());
+		RefreshRect(wxRect(index % m_columns * m_cellwidth, row * m_cellheight,
+		                   m_cellwidth, m_cellheight), false);
 	}
 }
 
@@ -147,10 +150,10 @@ wxCoord TilesetEditor::OnGetRowHeight(size_t /*row*/) const
 	return m_tileset ? wxCoord(m_pixelsize * m_tileset->GetTileHeight()) : 0;
 }
 
-void TilesetEditor::OnDraw(wxDC& dc)
+void TilesetEditor::OnDraw(wxDC& dc, const wxRegion& region)
 {
 	dc.SetBackground(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_APPWORKSPACE)));
-	if (m_tileset == nullptr)
+	if (!m_tileset || !m_selected_palette || !m_selected_palette->ColourInRange(15) || m_columns <= 0 || m_cellheight <= 0)
 	{
 		dc.Clear();
 		return;
@@ -169,12 +172,20 @@ void TilesetEditor::OnDraw(wxDC& dc)
 		return;
 	}
 
-	// Constrain everything - the background clear included - to the damaged area: pencil
-	// strokes and cursor moves invalidate only a few pixels, and the repaint cost must be
-	// proportional to that, not to the window size.
-	wxRect damage = GetUpdateRegion().GetBox();
-	damage.Offset(0, GetVisibleRowsBegin() * m_cellheight);
-	dc.SetClippingRegion(damage);
+	// Keep distant cursor and selection changes separate. Their bounding box can
+	// cover the whole viewport even though only two cells need painting.
+	const int offset = GetVisibleRowsBegin() * m_cellheight;
+	for (wxRegionIterator it(region); it; ++it)
+	{
+		wxRect damage = it.GetRect();
+		damage.Offset(0, offset);
+		DrawRegion(dc, damage);
+	}
+}
+
+void TilesetEditor::DrawRegion(wxDC& dc, const wxRect& damage)
+{
+	wxDCClipper clip(dc, damage);
 	dc.Clear();
 
 	int s = GetVisibleRowsBegin();
@@ -268,46 +279,25 @@ void TilesetEditor::UpdateTilesetBitmap()
 		}
 		const int x0 = (tile % m_columns) * m_tilewidth;
 		const int y0 = (tile / m_columns) * m_tileheight;
-		// Keep the CPU-side buffer in sync so the next full re-render starts from current pixels.
-		m_buf.InsertTile(x0, y0, 0, tile, *m_tileset, false);
 		tilebuf.InsertTile(0, 0, 0, tile, *m_tileset, false);
 		const wxImage img = tilebuf.MakeImage({ m_selected_palette }, true);
-		const unsigned char* rgb = img.GetData();
-		const unsigned char* alpha = img.GetAlpha();
-		wxAlphaPixelData::Iterator p(data);
-		for (int y = 0; y < m_tileheight; ++y)
-		{
-			p.MoveTo(data, x0, y0 + y);
-			for (int x = 0; x < m_tilewidth; ++x)
-			{
-				const int i = x + y * m_tilewidth;
-				const unsigned char a = alpha ? alpha[i] : 0xFF;
-				// The bitmap stores premultiplied alpha, as AlphaBlend expects.
-				p.Red() = (rgb[i * 3] * a) / 255;
-				p.Green() = (rgb[i * 3 + 1] * a) / 255;
-				p.Blue() = (rgb[i * 3 + 2] * a) / 255;
-				p.Alpha() = a;
-				++p;
-			}
-		}
+		TilePaint::CopyPixels(data, img, x0, y0);
 	}
 	m_redraw_list.clear();
 }
 
 void TilesetEditor::OnPaint(wxPaintEvent& /*evt*/)
 {
-	wxBufferedPaintDC dc(this);
-	this->PrepareDC(dc);
-	this->OnDraw(dc);
+	const auto region = TilePaint::UpdateRegion(*this);
+	wxAutoBufferedPaintDC dc(this);
+	PrepareDC(dc);
+	OnDraw(dc, region);
 }
 
 void TilesetEditor::OnSize(wxSizeEvent& evt)
 {
 	this->GetClientSize(&m_ctrlwidth, &m_ctrlheight);
-	if (UpdateRowCount())
-	{
-		ForceRedraw();
-	}
+	UpdateRowCount();
 	wxVScrolledWindow::HandleOnSize(evt);
 	Refresh(false);
 }
@@ -702,16 +692,14 @@ void TilesetEditor::MouseDraw(const wxPoint& mousepos)
 		RefreshTileRect(old_tile);
 		RefreshTileRect(tile);
 	}
-	if (m_enabledrawing && (pixel != old_pixel))
+	if (m_enabledrawing && tile == old_tile && pixel != old_pixel)
 	{
-		if (tile == old_tile)
+		FireEvent(EVT_TILESET_HOVER, std::to_string(m_hoveredtile));
+		if (m_tool != Tool::PixelSelect)
 		{
-			// The status bar shows the pixel coordinates; the tile-change branch above
-			// already fired for cross-tile moves.
-			FireEvent(EVT_TILESET_HOVER, std::to_string(m_hoveredtile));
+			RefreshPixelRect(old_tile, old_pixel);
+			RefreshPixelRect(tile, pixel);
 		}
-		RefreshPixelRect(old_tile, old_pixel);
-		RefreshPixelRect(tile, pixel);
 	}
 	if (m_drawing && m_enabledrawing && (m_pixelsize > 0) && (m_tool == Tool::Picker))
 	{
@@ -740,37 +728,27 @@ void TilesetEditor::MouseDraw(const wxPoint& mousepos)
 	}
 	if (m_drawing && m_enabledrawing && (m_pixelsize > 0) && (m_tool == Tool::Pencil))
 	{
-		if (!m_stroke_dirty)
-		{
-			// Provisional snapshot: pushed to the undo stack only once this stroke actually
-			// changes a pixel.
-			m_stroke_snapshot = m_tileset->GetBits(false);
-		}
 		const uint8_t colour = m_secondary_active ? m_secondary_colour : m_primary_colour;
 		const int gx = mousepos.x / m_pixelsize;
 		const int gy = GetVisibleRowsBegin() * m_tileheight + mousepos.y / m_pixelsize;
+		if (m_last_drawn == wxPoint(gx, gy)) return;
 		bool changed = false;
 		wxRect damage;
 		if (m_last_drawn.x < 0)
 		{
-			changed = PaintGlobalPixel(gx, gy, colour, damage);
+			changed = PaintGlobalPixel(gx, gy, colour, damage, true);
 		}
 		else
 		{
 			// Joined to the previous sample so fast strokes don't leave gaps.
 			PlotShapeLine(m_last_drawn, wxPoint(gx, gy), [&](int x, int y)
 				{
-					changed |= PaintGlobalPixel(x, y, colour, damage);
+					changed |= PaintGlobalPixel(x, y, colour, damage, true);
 				});
 		}
 		m_last_drawn = wxPoint(gx, gy);
 		if (changed)
 		{
-			if (!m_stroke_dirty)
-			{
-				PushUndo(std::move(m_stroke_snapshot));
-			}
-			m_stroke_dirty = true;
 			damage.Inflate(1, 1);
 			RefreshRect(damage);
 			// No Update() here: WM_PAINT is low priority, so leaving the repaint pending lets
@@ -781,7 +759,7 @@ void TilesetEditor::MouseDraw(const wxPoint& mousepos)
 	}
 }
 
-bool TilesetEditor::PaintGlobalPixel(int gx, int gy, uint8_t colour, wxRect& damage)
+bool TilesetEditor::PaintGlobalPixel(int gx, int gy, uint8_t colour, wxRect& damage, bool pencil)
 {
 	if ((gx < 0) || (gy < 0) || (gx >= m_columns * m_tilewidth))
 	{
@@ -804,6 +782,12 @@ bool TilesetEditor::PaintGlobalPixel(int gx, int gy, uint8_t colour, wxRect& dam
 	if ((idx >= pixels.size()) || (pixels[idx] == colour))
 	{
 		return false;
+	}
+	// Snapshot once, immediately before the first effective edit of the stroke.
+	if (pencil && !m_stroke_dirty)
+	{
+		PushUndo(m_tileset->GetBits(false));
+		m_stroke_dirty = true;
 	}
 	pixels[idx] = colour;
 	m_redraw_list.insert(tile);
@@ -1575,8 +1559,8 @@ void TilesetEditor::RefreshTileRect(int tile)
 	const int s = GetVisibleRowsBegin();
 	wxRect rect((tile % m_columns) * m_cellwidth, (tile / m_columns - s) * m_cellheight,
 	            m_cellwidth + 1, m_cellheight + 1);
-	// Cover the hover border pen.
-	rect.Inflate(1, 1);
+	// Include the cursor pen when crossing a tile boundary.
+	rect.Inflate(m_enabledrawing ? 3 : 1);
 	RefreshRect(rect);
 }
 
@@ -1681,13 +1665,13 @@ void TilesetEditor::SetFixedColumns(int columns)
 	if (UpdateRowCount())
 	{
 		ForceRedraw();
-		Refresh();
 	}
 }
 
 void TilesetEditor::DrawGrid(wxDC& dest, const wxRect& damage)
 {
-	if (!m_enableborders && !m_enabletilenumbers)
+	const bool borders = m_enableborders && m_pixelsize > 3;
+	if (!borders && !m_enabletilenumbers)
 	{
 		return;
 	}
@@ -1696,15 +1680,6 @@ void TilesetEditor::DrawGrid(wxDC& dest, const wxRect& damage)
 	dest.SetTextForeground(wxColour(255, 255, 255));
 	dest.SetTextBackground(wxColour(150, 150, 150));
 	dest.SetBackgroundMode(wxSOLID);
-
-	if (m_pixelsize > 3)
-	{
-		m_border_pen->SetStyle(wxPENSTYLE_SOLID);
-	}
-	else
-	{
-		m_border_pen->SetStyle(wxPENSTYLE_TRANSPARENT);
-	}
 
 	int s = GetVisibleRowsBegin();
 	int e = std::min(static_cast<int>(GetVisibleRowsEnd()) + 1, m_rows);
@@ -1722,7 +1697,7 @@ void TilesetEditor::DrawGrid(wxDC& dest, const wxRect& damage)
 			{
 				break;
 			}
-			if (m_enableborders)
+			if (borders)
 			{
 				dest.DrawRectangle({ x * m_cellwidth, y * m_cellheight, m_cellwidth + 1, m_cellheight + 1 });
 			}
@@ -1908,14 +1883,16 @@ void TilesetEditor::ForceRedraw()
 {
 	m_redraw_all = true;
 	wxVarVScrollHelper::RefreshAll();
-	Refresh();
 }
 
 void TilesetEditor::SetPixelSize(int n)
 {
-	m_pixelsize = std::max(1, n);
+	n = std::max(1, n);
+	if (m_pixelsize == n) return;
+	m_pixelsize = n;
+	// Only a layout change invalidates the native-resolution bitmap.
 	UpdateRowCount();
-	ForceRedraw();
+	wxVarVScrollHelper::RefreshAll();
 }
 
 int TilesetEditor::GetPixelSize() const
@@ -1982,7 +1959,7 @@ void TilesetEditor::SetAlphaEnabled(bool enabled)
 	if (m_enablealpha != enabled)
 	{
 		m_enablealpha = enabled;
-		ForceRedraw();
+		Refresh(false);
 	}
 }
 
@@ -2246,7 +2223,6 @@ void TilesetEditor::SelectTile(int tile)
 			m_redraw_list.insert(m_selectedtile);
 			m_tileset->SwapTile(m_pendingswap, tile);
 			m_pendingswap = -1;
-			Refresh();
 		}
 	}
 	if (tile != m_selectedtile)
@@ -2283,7 +2259,7 @@ void TilesetEditor::InsertTileAfter(const Landstalker::Tile& tile)
 	{
 		PushUndo(m_tileset->GetBits(false));
 		m_tileset->InsertTilesBefore(tile.GetIndex() + 1);
-		for (std::size_t i = tile.GetIndex(); i < m_tileset->GetTileCount(); ++i)
+		for (std::size_t i = tile.GetIndex() + 1; i < m_tileset->GetTileCount(); ++i)
 		{
 			m_redraw_list.insert(i);
 		}
@@ -2298,7 +2274,7 @@ void TilesetEditor::InsertTilesAtEnd(int count)
 	PushUndo(m_tileset->GetBits(false));
 	m_tileset->InsertTilesBefore(m_tileset->GetTileCount(), count);
 	UpdateRowCount();
-	Refresh();
+	ForceRedraw();
 	FireEvent(EVT_TILESET_CHANGE, "");
 }
 
@@ -2345,8 +2321,7 @@ void TilesetEditor::PasteTile(const Landstalker::Tile& tile)
 			throw std::runtime_error("Tile size or colours do not fit the destination tileset.");
 		PushUndo(m_tileset->GetBits(false));
 		m_tileset->SetTile(tile, m_clipboard);
-		m_redraw_list.insert(tile.GetIndex());
-		Refresh();
+		RedrawTiles(tile.GetIndex());
 		FireEvent(EVT_TILESET_CHANGE, std::to_string(tile.GetTileValue()));
 	}
 }
