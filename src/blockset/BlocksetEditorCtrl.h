@@ -4,7 +4,7 @@
 #include <wx/wx.h>
 #include <wx/vscroll.h>
 #include <deque>
-#include <map>
+#include <optional>
 #include <set>
 #include <memory>
 #include <string>
@@ -22,11 +22,6 @@ class EditorFrame;
 class BlocksetEditorCtrl : public wxVScrolledWindow
 {
 public:
-	struct Position
-	{
-		int x;
-		int y;
-	};
 
 	// BOX_SELECT drags out a rectangle of tile slots (spanning blocks) that can be moved
 	// (Shift+drag to duplicate, Ctrl+drag to stamp continuously), cleared, copied/pasted
@@ -66,6 +61,8 @@ public:
 
 	bool Open(const std::string& name);
 	bool OpenRoom(uint16_t num);
+	bool ReplaceBlocks(Landstalker::Blockset blocks);
+	bool CanPasteBox() const;
 	void RedrawTiles(int index = -1);
 	void RedrawBlock(int index = -1);
 
@@ -87,15 +84,6 @@ public:
 	void ToggleHFlip(int block, int tile);
 	void ToggleVFlip(int block, int tile);
 	void TogglePriority(int block, int tile);
-	void ToggleSelectedHFlip();
-	void ToggleSelectedVFlip();
-	void ToggleSelectedPriority();
-	void SetSelectedHFlip(bool hflip);
-	void SetSelectedVFlip(bool vflip);
-	void SetSelectedPriority(bool priority);
-	bool GetSelectedHFlip() const;
-	bool GetSelectedVFlip() const;
-	bool GetSelectedPriority() const;
 
 	bool GetTileNumbersEnabled() const;
 	void SetTileNumbersEnabled(bool enabled);
@@ -131,10 +119,7 @@ public:
 	uint16_t GetTileSelection() const;
 	uint16_t GetTileHover() const;
 	Landstalker::MapBlock GetSelectedBlock() const;
-	Landstalker::Tile GetSelectedTile() const;
 	void SetSelectedBlock(const Landstalker::MapBlock& block);
-	void SetSelectedTile(const Landstalker::Tile& tile);
-	Landstalker::MapBlock GetHoveredBlock() const;
 	Landstalker::Tile GetHoveredTile() const;
 	void SetHoveredTile(const Landstalker::Tile& tile);
 	Landstalker::MapBlock GetBlock(int index) const;
@@ -171,18 +156,19 @@ private:
 	struct SlotClipboard
 	{
 		wxRect rect;
-		std::vector<Landstalker::Tile> tiles;
+		std::vector<std::optional<Landstalker::Tile>> tiles;
 	};
 	wxPoint RawSlotFromPoint(const wxPoint& point) const;
+	bool BoxFits(const wxRect& rect, const std::vector<std::optional<Landstalker::Tile>>& tiles) const;
 	bool IsSlotValid(int sx, int sy) const;
-	Landstalker::Tile GetSlotTile(int sx, int sy) const;
+	std::optional<Landstalker::Tile> GetSlotTile(int sx, int sy) const;
 	bool SetSlotTile(int sx, int sy, const Landstalker::Tile& tile);
 	void BeginBoxAction(int sx, int sy);
 	void UpdateBoxDrag(int sx, int sy);
 	void FinishBoxDrag();
 	void CancelBoxDrag();
 	bool CancelActiveBoxOp();
-	void ClearBoxSelection(bool confirm_floating);
+	void ClearBoxSelection();
 	void ConfirmBoxFloating();
 	void DiscardBoxFloating();
 	void LiftBoxSelection(bool erase_source);
@@ -194,7 +180,7 @@ private:
 	void CutBoxSelection();
 	void PasteBoxCells();
 	void SelectAllBoxCells();
-	std::vector<Landstalker::Tile> ReadBoxRect(const wxRect& rect) const;
+	std::vector<std::optional<Landstalker::Tile>> ReadBoxRect(const wxRect& rect) const;
 	void RefreshBoxRect(const wxRect& rect);
 	// Shape tools (LINE/RECTANGLE_*/CIRCLE_* modes) and FILL, in tile-slot coordinates.
 	void BeginShapeDrag(int sx, int sy);
@@ -203,7 +189,7 @@ private:
 	void CancelShapeDrag();
 	std::vector<wxPoint> MakeShapeSlots() const;
 	void RefreshShapeRect();
-	void DrawShapePreview(wxDC& dc);
+	void DrawShapePreview(wxDC& dc, const wxRect& damage);
 	void FloodFillAt(int sx, int sy);
 	// Continuous pencil strokes (PENCIL mode): slots paint while the button is held, with
 	// coalesced mouse samples joined by line segments, as in the pixel editors.
@@ -216,36 +202,35 @@ private:
 	void PushUndoState(Landstalker::Blockset&& state);
 	void OnMouseUp(wxMouseEvent& evt);
 	void OnCaptureLost(wxMouseCaptureLostEvent& evt);
-	void RefreshStatusbar();
 	virtual wxCoord OnGetRowHeight(size_t row) const override;
 
 	bool UpdateRowCount();
 	void RenderTilesBitmap();
-	bool DrawBlockPriority(wxDC& dc, int x, int y, const Landstalker::MapBlock& block);
+	void DrawBlockPriority(wxDC& dc, int x, int y, const Landstalker::MapBlock& block);
 	void DrawOverlays(wxDC& dc, int s, int e, int c0, int c1);
 	void DrawSelectionBorders(wxDC& dc);
-	void RefreshBlock(int block);
+	void RefreshBlock(int block, bool border = true);
 	void PushUndo();
-	void RestoreHistoryState(Landstalker::Blockset&& state);
+	void RestoreHistoryState(Landstalker::Blockset state);
+	void CancelPendingEdits();
+	void UpdateTilesBitmap();
+	void DrawRegion(wxDC& dc, wxRect damage);
+	wxBitmap BrushBitmap();
 	void ClearHistory();
 	void InitialiseBrushesAndPens();
-	Landstalker::Palette& GetSelectedPalette();
 	int ConvertXYToBlockIdx(const wxPoint& point) const;
 	int ConvertXYToTileIdx(const wxPoint& point) const;
 
-	void OnDraw(wxDC& dc);
+	void OnDraw(wxDC& dc, const wxRegion& region);
 	void OnPaint(wxPaintEvent& evt);
 	void OnSize(wxSizeEvent& evt);
 	void OnMouseMove(wxMouseEvent& evt);
 	void OnMouseLeave(wxMouseEvent& evt);
 	void OnMouseDown(wxMouseEvent& evt);
 
-	void FireUpdateStatusEvent(const std::string& data, int pane = 0);
 	void FireEvent(const wxEventType& e, const std::string& data);
-	void FireTilesetEvent(const wxEventType& e, const std::string& data);
 	void FireBlockEvent(const wxEventType& e, const std::string& data);
 
-	std::shared_ptr<Landstalker::BlocksetEntry> m_blockset_entry;
 	std::shared_ptr<Landstalker::Blockset> m_blocks;
 	std::shared_ptr<Landstalker::Tileset> m_tileset;
 	std::shared_ptr<Landstalker::Palette> m_pal;
@@ -262,17 +247,13 @@ private:
 	int m_selectedtile;
 	int m_hoveredtile;
 
-	const int block_width;
-	const int block_height;
 	int m_cellwidth;
 	int m_cellheight;
 	int m_tilewidth;
 	int m_tileheight;
 	int m_ctrlwidth;
-	int m_ctrlheight;
 
 	bool m_enableblocknumbers;
-	bool m_enabletilenumbers;
 	bool m_enableborders;
 	bool m_enabletileborders;
 	bool m_enableselection;
@@ -281,16 +262,14 @@ private:
 
 	Landstalker::Tile m_drawtile;
 
-	// Box-selection state. Slots over missing blocks in a partial last row carry this
-	// sentinel in lifted data and are never stamped.
-	static constexpr uint16_t SEL_INVALID_TILE = 0xFFFF;
+	// Empty optionals represent slots beyond the partial final row.
 	wxRect m_sel_rect;                 // empty = no selection
 	SelDrag m_sel_drag = SelDrag::None;
 	wxPoint m_sel_anchor = { 0, 0 };   // marquee anchor, or grab offset within the rect
 	bool m_sel_floating = false;
 	bool m_sel_from_paste = false;     // paste floats persist after release until confirmed
 	bool m_sel_op_changed = false;     // whether the current drag has altered the blockset
-	std::vector<Landstalker::Tile> m_float_tiles;
+	std::vector<std::optional<Landstalker::Tile>> m_float_tiles;
 	std::unique_ptr<wxBitmap> m_float_bmp;
 	// Pre-drag state: pushed on commit, restored on cancel; null when no drag op is live.
 	std::unique_ptr<Landstalker::Blockset> m_sel_snapshot;
@@ -303,7 +282,6 @@ private:
 
 	// Pencil-stroke state: the whole stroke is one undo entry, pushed on release.
 	bool m_stroke_active = false;
-	bool m_stroke_changed = false;
 	wxPoint m_stroke_last = { 0, 0 };
 	std::unique_ptr<Landstalker::Blockset> m_stroke_snapshot;
 
@@ -311,15 +289,14 @@ private:
 	std::unique_ptr<wxPen> m_priority_pen;
 	std::unique_ptr<wxPen> m_border_pen;
 	std::unique_ptr<wxPen> m_tile_border_pen;
-	std::unique_ptr<wxPen> m_selected_border_pen;
-	std::unique_ptr<wxPen> m_highlighted_border_pen;
-	std::unique_ptr<wxBrush> m_highlighted_brush;
 	std::unique_ptr<wxBitmap> m_stipple;
 	EditorFrame* m_frame;
 
 	// The blockset rendered once at native resolution; painting blits scaled from this.
 	// Allocating a bitmap per tile per paint made opening the editor crawl.
 	std::unique_ptr<wxBitmap> m_tiles_bmp;
+	std::set<int> m_dirty_blocks;
+	wxBitmap m_brush_bmp;
 	bool m_tiles_bmp_dirty = true;
 
 	// Undo history as whole-blockset snapshots - a few kilobytes each.
@@ -333,10 +310,6 @@ private:
 
 wxDECLARE_EVENT(EVT_BLOCK_SELECT, wxCommandEvent);
 wxDECLARE_EVENT(EVT_BLOCK_HOVER, wxCommandEvent);
-wxDECLARE_EVENT(EVT_BLOCK_EDIT_REQUEST, wxCommandEvent);
-wxDECLARE_EVENT(EVT_BLOCK_CHANGE, wxCommandEvent);
-wxDECLARE_EVENT(EVT_BLOCK_TILE_CHANGE, wxCommandEvent);
-wxDECLARE_EVENT(EVT_BLOCK_ACTIVATE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_TILE_SELECT, wxCommandEvent);
 
 #endif // _BLOCKSET_EDITOR_CTRL_H_

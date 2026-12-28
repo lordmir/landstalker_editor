@@ -71,9 +71,8 @@ public:
 	void FlipSelection(bool horizontal);
 
 	bool Save(wxString filename, bool compressed = false);
-	bool Open(wxString filename, int sprite_id);
-	bool Open(std::vector<uint8_t>& pixels, int sprite_id);
 	bool Open(std::shared_ptr<Landstalker::SpriteFrame> frame, std::shared_ptr<Landstalker::Palette> pal, int sprite_id);
+	void ForceRedraw();
 	void RedrawTiles(int index = -1);
 	void UpdateSubSprites();
 	// Replaces the frame's subsprite layout wholesale (e.g. from the optimiser), re-deriving the
@@ -159,7 +158,9 @@ private:
 	void SelectNextSubSprite();
 	void SelectPrevSubSprite();
 
-	void OnDraw(wxDC& dc);
+	void FinishEditing();
+	void OnDraw(wxDC& dc, const wxRegion& region);
+	void DrawRegion(wxDC& dc, wxRect damage);
 	void OnPaint(wxPaintEvent& evt);
 	void OnSize(wxSizeEvent& evt);
 	void OnMouseDown(wxMouseEvent& evt);
@@ -170,15 +171,12 @@ private:
 	void OnMouseLeave(wxMouseEvent& evt);
 	void OnMouseEnter(wxMouseEvent& evt);
 	void OnCaptureLost(wxMouseCaptureLostEvent& evt);
-	void OnTilesetFocus(wxFocusEvent& evt);
 	int  ConvertXYToTile(const wxPoint& point);
 	wxPoint ConvertTileToXY(int tile) const;
 
 	wxPoint SpriteToScreenXY(wxPoint sprite);
-	wxPoint ScreenToSpriteXY(wxPoint screen);
 
 	bool IsTileInSprite(int tile) const;
-	int GetSpriteTileNum(int tile);
 
 	void UpdateTileBuffer();
 	void UpdateSpriteTile(int tile);
@@ -246,6 +244,7 @@ private:
 	};
 	void BeginSelectionAction(int gx, int gy);
 	void UpdateSelectionDrag(int gx, int gy);
+	bool SelectionFits(const std::vector<uint8_t>& pixels) const;
 	void FinishSelectionDrag();
 	void CancelSelectionDrag();
 	void ClearPixelSelection(bool confirm_floating);
@@ -264,14 +263,14 @@ private:
 	void RefreshSelectionRect(const wxRect& rect);
 	void DrawPixelSelection(wxDC& dc);
 
-	bool UpdateRowCount();
+	void UpdateCellSize();
 	void RenderTilesBitmap();
 	void PatchTilesBitmap();
 	void DrawOverlays(wxDC& dc, int sx, int ex, int sy, int ey);
+	void RefreshSubSprite(int selection);
 	void RefreshTileRect(int tile);
 	void DrawSelectionBorders(wxDC& dc);
 	void InitialiseBrushesAndPens();
-	void ForceRedraw();
 	const Landstalker::Palette& GetSelectedPalette();
 	void SetMouseCursor(wxStockCursor cursor);
 
@@ -288,26 +287,20 @@ private:
 	int m_cellwidth;
 	int m_cellheight;
 
-	bool m_enabletilenumbers;
 	bool m_enableborders;
 	bool m_enableselection;
 	bool m_enablehover;
 	bool m_enablealpha;
-	bool m_enablesubsprites;
 	bool m_enablehitbox;
 
-	std::string m_name;
 
 	std::shared_ptr<Landstalker::Palette> m_pal;
 	std::shared_ptr<Landstalker::SpriteFrame> m_sprite;
 	std::shared_ptr<Landstalker::GameData> m_gd;
 	std::shared_ptr<Landstalker::Tileset> m_tiles;
 
-	int m_ctrlwidth;
-	int m_ctrlheight;
 	std::set<int> m_redraw_list;
 	mutable std::vector<uint8_t> m_clipboard;
-	mutable std::vector<uint8_t> m_swapbuffer;
 	int m_pendingswap;
 
 	std::unique_ptr<wxBrush> m_alpha_brush;
@@ -395,7 +388,7 @@ private:
 	UndoState m_sel_snapshot;          // pre-drag state, pushed on commit / restored on cancel
 	bool m_sel_snapshot_valid = false;
 	PixelClipboard m_pixel_clipboard;
-	// Snapshot taken when a stroke starts, pushed to the undo stack on its first painted pixel.
+	// Snapshot on the first changed pixel, committed on release.
 	UndoState m_stroke_snapshot;
 
 	wxDECLARE_EVENT_TABLE();
@@ -403,10 +396,8 @@ private:
 
 wxDECLARE_EVENT(EVT_SPRITE_FRAME_SELECT, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SPRITE_FRAME_HOVER, wxCommandEvent);
-wxDECLARE_EVENT(EVT_SPRITE_FRAME_EDIT_REQUEST, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SPRITE_FRAME_CHANGE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SPRITE_FRAME_TILE_CHANGE, wxCommandEvent);
-wxDECLARE_EVENT(EVT_SPRITE_FRAME_ACTIVATE, wxCommandEvent);
 // Fired when the picker samples a colour: int = colour index | 0x100 if secondary.
 wxDECLARE_EVENT(EVT_SPRITE_FRAME_COLOUR_PICK, wxCommandEvent);
 

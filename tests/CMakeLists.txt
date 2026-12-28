@@ -80,3 +80,11 @@ add_executable(string_editor_tests
 target_include_directories(string_editor_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(string_editor_tests PRIVATE landstalker wx::base wx::core GTest::gtest_main)
 gtest_discover_tests(string_editor_tests)
+
+add_executable(sprite_frame_import_tests
+    test_sprite_frame_import.cpp
+    ${CMAKE_SOURCE_DIR}/src/sprites/SpriteFrameImport.cpp
+)
+target_include_directories(sprite_frame_import_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(sprite_frame_import_tests PRIVATE landstalker yaml-cpp::yaml-cpp GTest::gtest_main)
+gtest_discover_tests(sprite_frame_import_tests)

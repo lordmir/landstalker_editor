@@ -29,8 +29,7 @@ public:
 	void SetAnimation(int anim);
 	int GetAnimationFrame() const;
 	void SetAnimationFrame(int frame);
-	int GetFrame() const;
-	void SetFrame(int frame);
+	void InvalidateFrame();
 
 	int GetPixelSize() const;
 	void SetPixelSize(int size);
@@ -53,12 +52,10 @@ private:
 	void OnSize(wxSizeEvent& evt);
 	void OnTimer(wxTimerEvent& evt);
 
-	bool DrawTileAtPosition(wxDC& dc, int pos);
-	void DrawTile(wxDC& dc, int x, int y, int tile);
+	wxBitmap m_bitmap;
 	wxPoint SpriteToScreenXY(const wxPoint& point);
 	void UpdateSprite();
 
-	int m_entity_id = -1;
 	int m_sprite_id = -1;
 	int m_animation = 0;
 	int m_frame = 0;
@@ -66,11 +63,9 @@ private:
 
 	int m_rows = 1;
 	int m_columns = 1;
-	int m_cellwidth = 8;
-	int m_cellheight = 8;
 
 	int m_speed = 4;
-	bool m_playing = true;
+	bool m_playing = false;
 
 	std::shared_ptr<Landstalker::GameData> m_gd;
 	std::shared_ptr<Landstalker::SpriteFrame> m_sprite;

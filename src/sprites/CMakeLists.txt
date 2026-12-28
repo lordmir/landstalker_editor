@@ -10,5 +10,6 @@ target_sources(${MODULE_NAME} PRIVATE
     "SpriteImportDialog.cpp"
     "SpriteManagerDialog.cpp"
     "SpriteFrameEditorCtrl.cpp"
+    "SpriteFrameImport.cpp"
     "SubspriteControlFrame.cpp"
 )

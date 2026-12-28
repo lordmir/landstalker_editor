@@ -1,3 +1,5 @@
+#include <charconv>
+#include <fstream>
 #include <blockset/BlocksetEditorFrame.h>
 
 #include <rooms/BlocksetManagerDialog.h>
@@ -78,9 +80,9 @@ enum MENU_IDS
 	ID_DRAW_TILE
 };
 
-wxBEGIN_EVENT_TABLE(BlocksetEditorFrame, wxWindow)
+wxBEGIN_EVENT_TABLE(BlocksetEditorFrame, EditorFrame)
 EVT_KEY_DOWN(BlocksetEditorFrame::OnKeyPress)
-EVT_SLIDER(wxID_ANY, BlocksetEditorFrame::OnZoomChange)
+EVT_SLIDER(ID_ZOOM, BlocksetEditorFrame::OnZoomChange)
 EVT_TOOL(wxID_ANY, BlocksetEditorFrame::OnButtonClicked)
 EVT_COMBOBOX(ID_PALETTE_SELECT, BlocksetEditorFrame::OnPaletteSelect)
 EVT_COMMAND(wxID_ANY, EVT_BLOCK_SELECT, BlocksetEditorFrame::OnBlockSelect)
@@ -107,30 +109,34 @@ BlocksetEditorFrame::BlocksetEditorFrame(wxWindow* parent, ImageList* imglst)
 	UpdateUI();
 	FireEvent(EVT_PROPERTIES_UPDATE);
 
-	this->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(BlocksetEditorFrame::OnKeyPress), nullptr, this);
-	m_editor->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(BlocksetEditorFrame::OnKeyPress), nullptr, this);
-	m_tileset->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(BlocksetEditorFrame::OnKeyPress), nullptr, this);
+	m_editor->Bind(wxEVT_KEY_DOWN, &BlocksetEditorFrame::OnKeyPress, this);
+	m_tileset->Bind(wxEVT_KEY_DOWN, &BlocksetEditorFrame::OnKeyPress, this);
 }
 
 BlocksetEditorFrame::~BlocksetEditorFrame()
 {
-	this->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(BlocksetEditorFrame::OnKeyPress), nullptr, this);
-	m_editor->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(BlocksetEditorFrame::OnKeyPress), nullptr, this);
-	m_tileset->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(BlocksetEditorFrame::OnKeyPress), nullptr, this);
+	m_mgr.UnInit();
 }
 
 void BlocksetEditorFrame::Open(const std::string& blockset_name)
 {
+	if (!m_gd || !m_editor->Open(blockset_name)) return;
 	m_blocks = m_gd->GetRoomData()->GetBlockset(blockset_name);
 	m_tiles = m_gd->GetRoomData()->GetTileset(m_blocks->GetTileset());
-	m_editor->Open(blockset_name);
 	m_tileset->Open(m_tiles->GetData());
-	m_tileset->SetActivePalette(m_tiles->GetDefaultPalette());
-	m_palette = m_gd->GetRoomData()->GetRoomPalette(m_tileset->GetActivePalette());
+	m_tileswap = m_blockswap = -1;
+	SetActivePalette(m_editor->GetActivePalette());
+	m_palette_list.Clear();
+	m_palette_vec.clear();
+	InitPaletteList();
+	if (m_palette_select) m_palette_select->Set(m_palette_vec);
+	UpdateUI();
+	FireEvent(EVT_PROPERTIES_UPDATE);
 }
 
 void BlocksetEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	if (m_gd && gd != m_gd) ClearGameData();
 	m_editor->SetGameData(gd);
 	m_tileset->SetGameData(gd);
 	m_gd = gd;
@@ -140,14 +146,27 @@ void BlocksetEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 
 void BlocksetEditorFrame::ClearGameData()
 {
-	m_gd = nullptr;
+	m_editor->ClearGameData();
+	m_tileset->SetGameData(nullptr);
+	m_blocks.reset();
+	m_tiles.reset();
+	m_palette.reset();
+	m_palette_list.Clear();
+	m_palette_vec.clear();
+	m_tileclipboard.reset();
+	m_blockclipboard.reset();
+	m_tileswap = m_blockswap = -1;
+	m_gd.reset();
 }
 
 void BlocksetEditorFrame::SetActivePalette(const std::string& name)
 {
+	if (!m_gd || !m_blocks) return;
+	auto palette = m_gd->GetPalette(name);
+	if (!palette || !palette->GetData() || !palette->GetData()->ColourInRange(15)) return;
 	m_editor->SetActivePalette(name);
 	m_tileset->SetActivePalette(name);
-	m_palette = m_gd->GetRoomData()->GetRoomPalette(name);
+	m_palette = palette;
 }
 
 void BlocksetEditorFrame::SetDrawTile(const Landstalker::Tile& tile)
@@ -173,6 +192,7 @@ void BlocksetEditorFrame::Redraw()
 void BlocksetEditorFrame::RedrawTiles(int index) const
 {
 	m_editor->RedrawTiles(index);
+	m_tileset->RedrawTiles(index);
 }
 
 void BlocksetEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
@@ -244,7 +264,7 @@ void BlocksetEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	toolbar->AddTool(ID_TOGGLE_TILE_PRIORITY, "Toggle Tile Priority", ilist.GetImage("priority"), "Toggle Tile Priority");
 	toolbar->AddSeparator();
 	toolbar->AddLabel(wxID_ANY, "Zoom:");
-	m_zoomslider = new wxSlider(toolbar, ID_ZOOM, m_zoom, 1, 8, wxDefaultPosition, wxSize(80, wxDefaultCoord));
+	m_zoomslider = new wxSlider(toolbar, ID_ZOOM, m_editor->GetPixelSize(), 1, 8, wxDefaultPosition, wxSize(80, wxDefaultCoord));
 	toolbar->AddControl(m_zoomslider, "Zoom");
 	m_palette_select = new wxComboBox(toolbar, ID_PALETTE_SELECT, "", wxDefaultPosition, wxDefaultSize, {}, wxCB_DROPDOWN | wxCB_READONLY);
 	toolbar->SetToolBitmapSize(wxSize(16, 16));
@@ -287,8 +307,19 @@ void BlocksetEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 
 void BlocksetEditorFrame::OnMenuClick(wxMenuEvent& evt)
 {
-	ProcessEvent(evt.GetId());
-	evt.Skip();
+	if (evt.GetId() < ID_FILE_EXPORT_CBS || evt.GetId() > ID_DRAW_TILE)
+	{
+		evt.Skip();
+		return;
+	}
+	try
+	{
+		RunCommand(evt.GetId());
+	}
+	catch (const std::exception& err)
+	{
+		wxMessageBox(wxString::FromUTF8(err.what()), "Blockset editor", wxOK | wxICON_ERROR, this);
+	}
 }
 
 void BlocksetEditorFrame::ClearMenu(wxMenuBar& menu) const
@@ -301,14 +332,18 @@ void BlocksetEditorFrame::ClearMenu(wxMenuBar& menu) const
 
 void BlocksetEditorFrame::ExportBin(const std::string& filename) const
 {
-	Landstalker::ByteVector bytes(65536);
-	auto sz = Landstalker::BlocksetCmp::Encode(*m_blocks->GetData(), bytes.data(), 65536);
-	bytes.resize(sz);
-	Landstalker::WriteBytes(bytes, filename);
+	if (!m_blocks) throw std::runtime_error("No blockset selected.");
+	Landstalker::ByteVector bytes(UINT16_MAX);
+	auto sz = Landstalker::BlocksetCmp::Encode(*m_blocks->GetData(), bytes.data(), bytes.size());
+	std::ofstream fs(filename, std::ios::binary);
+	fs.write(reinterpret_cast<const char*>(bytes.data()), sz);
+	fs.close();
+	if (!fs) throw std::runtime_error("Unable to write CBS file.");
 }
 
 void BlocksetEditorFrame::ExportPng(const std::string& filename) const
 {
+	if (!m_blocks || m_blocks->GetData()->empty() || !m_palette || !m_tiles) throw std::runtime_error("No blockset or palette selected.");
 	int width = std::min<int>(16, m_blocks->GetData()->size());
 	int height = std::max<int>(1, (m_blocks->GetData()->size() + 15) / 16);
 	int blockwidth = Landstalker::MapBlock::GetBlockWidth() * m_tiles->GetData()->GetTileWidth();
@@ -327,12 +362,12 @@ void BlocksetEditorFrame::ExportPng(const std::string& filename) const
 			}
 		}
 	}
-	auto palette = m_gd->GetPalette(m_editor->GetActivePalette());
-	buf.WritePNG(filename, { palette->GetData() }, true);
+	if (!buf.WritePNG(filename, {m_palette->GetData()}, true)) throw std::runtime_error("Unable to write PNG file.");
 }
 
 void BlocksetEditorFrame::ExportCsv(const std::string& filename) const
 {
+	if (!m_blocks) throw std::runtime_error("No blockset selected.");
 	std::ofstream fs(filename, std::ios::out | std::ios::trunc);
 
 	for (std::size_t y = 0; y < m_blocks->GetData()->size(); ++y)
@@ -342,7 +377,7 @@ void BlocksetEditorFrame::ExportCsv(const std::string& filename) const
 			fs << Landstalker::StrPrintf("0x%04X", m_blocks->GetData()->at(y).GetTile(x).GetTileValue());
 			if (x == 3)
 			{
-				fs << std::endl;
+				fs << '\n';
 			}
 			else
 			{
@@ -350,39 +385,68 @@ void BlocksetEditorFrame::ExportCsv(const std::string& filename) const
 			}
 		}
 	}
+	fs.close();
+	if (!fs) throw std::runtime_error("Unable to write CSV file.");
+}
+
+void BlocksetEditorFrame::ApplyImport(Landstalker::Blockset blocks)
+{
+	if (!m_editor->ReplaceBlocks(std::move(blocks)))
+		throw std::runtime_error("Select a blockset and import between 1 and 16383 blocks.");
+	m_tileswap = m_blockswap = -1;
+	UpdateUI();
+	FireEvent(EVT_PROPERTIES_UPDATE);
 }
 
 void BlocksetEditorFrame::ImportBin(const std::string& filename)
 {
-	Landstalker::ByteVector bytes = Landstalker::ReadBytes(filename);
-	m_blocks->GetData()->clear();
-	Landstalker::BlocksetCmp::Decode(bytes.data(), bytes.size(), *m_blocks->GetData());
-	m_editor->RedrawTiles();
+	std::ifstream fs(filename, std::ios::binary | std::ios::ate);
+	const std::streamoff size = fs.tellg();
+	if (size < 2 || size > UINT16_MAX) throw std::runtime_error("Missing or invalid CBS file.");
+	Landstalker::ByteVector bytes(size);
+	fs.seekg(0);
+	if (!fs.read(reinterpret_cast<char*>(bytes.data()), size)) throw std::runtime_error("Unable to read CBS file.");
+	Landstalker::Blockset blocks;
+	Landstalker::BlocksetCmp::Decode(bytes.data(), bytes.size(), blocks);
+	ApplyImport(std::move(blocks));
 }
 
 void BlocksetEditorFrame::ImportCsv(const std::string& filename)
 {
-	std::ifstream fs(filename, std::ios::in);
-
-	std::vector<Landstalker::MapBlock> blocks;
-	std::vector<Landstalker::Tile> tiles(4);
+	std::ifstream fs(filename);
+	if (!fs) throw std::runtime_error("Unable to open CSV file.");
+	Landstalker::Blockset blocks;
 	std::string row;
-	std::string cell;
-	uint32_t val;
 	while (std::getline(fs, row))
 	{
+		if (blocks.size() >= (UINT16_MAX - 1) / 4) throw std::runtime_error("Too many blocks.");
 		std::istringstream ss(row);
-		for (int x = 0; x < 4; ++x)
+		std::vector<Landstalker::Tile> tiles(4);
+		const auto invalid = [&] { return std::runtime_error("Invalid block on CSV line " + std::to_string(blocks.size() + 1)); };
+		if (std::count(row.begin(), row.end(), ',') != 3) throw invalid();
+		for (auto& tile : tiles)
 		{
-			std::getline(ss, cell, ',');
-			Landstalker::StrToInt(cell, val);
-			tiles[x] = val;
+			std::string cell;
+			if (!std::getline(ss, cell, ',')) throw invalid();
+			auto first = cell.find_first_not_of(" \t\r");
+			if (first == std::string::npos) throw invalid();
+			const auto end = cell.find_last_not_of(" \t\r") + 1;
+			int base = 10;
+			if (cell[first] == '$') { ++first; base = 16; }
+			else if (cell.compare(first, 2, "0x") == 0 || cell.compare(first, 2, "0X") == 0)
+			{
+				first += 2;
+				base = 16;
+			}
+			uint16_t value = 0;
+			auto result = std::from_chars(cell.data() + first, cell.data() + end, value, base);
+			if (result.ec != std::errc() || result.ptr != cell.data() + end || (value & 0x6000)) throw invalid();
+			tile = Landstalker::Tile(value);
 		}
-		blocks.push_back(Landstalker::MapBlock(tiles.cbegin(), tiles.cend()));
+		blocks.emplace_back(tiles.cbegin(), tiles.cend());
 	}
-	*m_blocks->GetData() = blocks;
-	m_editor->RedrawTiles();
-	UpdateUI();
+	if (fs.bad()) throw std::runtime_error("Unable to read CSV file.");
+	ApplyImport(std::move(blocks));
 }
 
 void BlocksetEditorFrame::InitProperties(wxPropertyGridManager& props) const
@@ -393,7 +457,7 @@ void BlocksetEditorFrame::InitProperties(wxPropertyGridManager& props) const
 		props.Append(new wxPropertyCategory("Main", "M"));
 		props.Append(new wxStringProperty("Name", "Name", ""))->Enable(false);
 		props.Append(new wxStringProperty("Tileset", "Tileset", ""))->Enable(false);
-		props.Append(new wxStringProperty("Primary Blockset", "Primary Blockset", ""))->Enable(false);// m_gd->GetRoomData()->GetTileset(m_blocks->GetTileset())))->Enable(false);
+		props.Append(new wxStringProperty("Primary Blockset", "Primary Blockset", ""))->Enable(false);
 		props.Append(new wxEnumProperty("Palette", "Palette", m_palette_list));
 		props.Append(new wxIntProperty("Block Count", "Block Count", 0))->Enable(false);
 		props.Append(new wxStringProperty("Start Address", "Start Address", "0x000000"))->Enable(false);
@@ -412,15 +476,16 @@ void BlocksetEditorFrame::RefreshProperties(wxPropertyGridManager& props) const
 	{
 		InitPaletteList();
 		props.GetGrid()->SetPropertyValue("Name", wxString(m_blocks->GetName()));
-		props.GetGrid()->SetPropertyValue("Tileset", wxString(m_gd->GetRoomData()->GetTileset(m_blocks->GetTileset())->GetName()));
-		props.GetGrid()->SetPropertyValue("Primary Blockset", wxString(m_gd->GetRoomData()->GetBlockset(m_blocks->GetTileset(), m_blocks->GetPrimary(), 0)->GetName()));
+		props.GetGrid()->SetPropertyValue("Tileset", wxString(m_tiles->GetName()));
+		auto primary = m_gd->GetRoomData()->GetBlockset(m_blocks->GetTileset(), m_blocks->GetPrimary(), 0);
+		props.GetGrid()->SetPropertyValue("Primary Blockset", wxString(primary ? primary->GetName() : ""));
 		props.GetGrid()->GetProperty("Palette")->SetChoices(m_palette_list);
-		props.GetGrid()->GetProperty("Palette")->SetValue(m_palette->GetName());
+		props.GetGrid()->GetProperty("Palette")->SetValueFromString(m_palette->GetName());
 		props.GetGrid()->SetPropertyValue("Block Count", static_cast<int>(m_blocks->GetData()->size()));
 		props.GetGrid()->SetPropertyValue("Start Address", wxString(Landstalker::Hex(m_blocks->GetStartAddress())));
 		props.GetGrid()->SetPropertyValue("End Address", wxString(Landstalker::Hex(m_blocks->GetEndAddress())));
 		props.GetGrid()->SetPropertyValue("Filename", wxString(m_blocks->GetFilename().string()));
-		props.GetGrid()->SetPropertyValue("Original Size", wxString::Format("%zu bytes", m_blocks->GetOrigBytes()->size()));
+		props.GetGrid()->SetPropertyValue("Original Size", wxString::Format("%zu bytes", m_blocks->GetOrigBytes() ? m_blocks->GetOrigBytes()->size() : size_t(0)));
 		props.GetGrid()->SetPropertyValue("Uncompressed Size", wxString::Format("%zu bytes", m_blocks->GetData()->size() * 8));
 	}
 }
@@ -450,7 +515,7 @@ void BlocksetEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	if (name == "Palette")
 	{
 		SetActivePalette(property->GetValueAsString().ToStdString());
-		m_palette_select->SetStringSelection(m_editor->GetActivePalette());
+		if (m_palette_select) m_palette_select->SetStringSelection(m_editor->GetActivePalette());
 	}
 
 	FireEvent(EVT_PROPERTIES_UPDATE);
@@ -465,6 +530,7 @@ void BlocksetEditorFrame::InitPaletteList() const
 		m_palette_list.Clear();
 		for (const auto& p : palettes)
 		{
+			if (!p.second || !p.second->GetData() || !p.second->GetData()->ColourInRange(15)) continue;
 			m_palette_vec.push_back(p.first);
 			m_palette_list.Add(p.first);
 		}
@@ -473,16 +539,15 @@ void BlocksetEditorFrame::InitPaletteList() const
 
 void BlocksetEditorFrame::OnZoomChange(wxCommandEvent& evt)
 {
-	m_zoom = m_zoomslider->GetValue();
-	m_editor->SetPixelSize(m_zoomslider->GetValue());
+	if (evt.GetEventObject() != m_zoomslider) return;
+	m_editor->SetPixelSize(evt.GetInt());
 	FireEvent(EVT_STATUSBAR_UPDATE);
-	evt.Skip();
 }
 
 void BlocksetEditorFrame::OnButtonClicked(wxCommandEvent& evt)
 {
-	ProcessEvent(evt.GetId());
-	evt.Skip();
+	if (evt.GetId() < ID_FILE_EXPORT_CBS || evt.GetId() > ID_DRAW_TILE) evt.Skip();
+	else RunCommand(evt.GetId());
 }
 
 void BlocksetEditorFrame::OnPaletteSelect(wxCommandEvent& evt)
@@ -491,7 +556,8 @@ void BlocksetEditorFrame::OnPaletteSelect(wxCommandEvent& evt)
 	{
 		return;
 	}
-	SetActivePalette(m_palette_select->GetValue().ToStdString());
+	if (!m_palette_select || evt.GetEventObject() != m_palette_select) return;
+	SetActivePalette(evt.GetString().ToStdString());
 	m_palette_select->SetStringSelection(m_editor->GetActivePalette());
 
 	FireEvent(EVT_PROPERTIES_UPDATE);
@@ -513,17 +579,19 @@ void BlocksetEditorFrame::OnBlockHover(wxCommandEvent& evt)
 
 void BlocksetEditorFrame::OnTileSelect(wxCommandEvent& evt)
 {
-	int tile_id = std::stoi(evt.GetString().ToStdString());
-	if (tile_id >= 0)
+	long tile_id;
+	if (m_tiles && evt.GetString().ToLong(&tile_id) && tile_id >= 0 && static_cast<size_t>(tile_id) < m_tiles->GetData()->GetTileCount())
 	{
 		// Picking a tile arms drawing, but doesn't yank an already-selected shape tool
 		// back to the pencil.
 		if (!BlocksetEditorCtrl::IsDrawMode(m_editor->GetMode()))
 		{
 			m_editor->SetMode(BlocksetEditorCtrl::Mode::PENCIL);
+			m_tileswap = m_blockswap = -1;
 		}
-		m_editor->SetDrawTile(tile_id);
+		if (evt.GetEventType() == EVT_TILESET_SELECT) m_editor->SetDrawTile(tile_id);
 		m_tileset->SelectTile(tile_id);
+		FireEvent(EVT_STATUSBAR_UPDATE);
 	}
 	UpdateUI();
 	evt.Skip();
@@ -531,6 +599,8 @@ void BlocksetEditorFrame::OnTileSelect(wxCommandEvent& evt)
 
 void BlocksetEditorFrame::OnKeyPress(wxKeyEvent& evt)
 {
+	if (!m_blocks) { evt.Skip(); return; }
+	if (evt.GetKeyCode() == WXK_ESCAPE) m_tileswap = m_blockswap = -1;
 	// Box-selection shortcuts (Esc, Delete, Ctrl+C/X/V/A, Ctrl+H/E/P) take precedence
 	// while that mode is active.
 	if (m_editor->HandleKeyDown(evt.GetKeyCode(), evt.GetModifiers()))
@@ -546,11 +616,11 @@ void BlocksetEditorFrame::OnKeyPress(wxKeyEvent& evt)
 	case 'A':
 		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT)
 		{
-			ProcessEvent(ID_BLOCK_LEFT);
+			RunCommand(ID_BLOCK_LEFT);
 		}
 		else
 		{
-			ProcessEvent(ID_TILE_LEFT);
+			RunCommand(ID_TILE_LEFT);
 		}
 		break;
 	case WXK_RIGHT:
@@ -558,11 +628,11 @@ void BlocksetEditorFrame::OnKeyPress(wxKeyEvent& evt)
 	case 'D':
 		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT)
 		{
-			ProcessEvent(ID_BLOCK_RIGHT);
+			RunCommand(ID_BLOCK_RIGHT);
 		}
 		else
 		{
-			ProcessEvent(ID_TILE_RIGHT);
+			RunCommand(ID_TILE_RIGHT);
 		}
 		break;
 	case WXK_UP:
@@ -570,11 +640,11 @@ void BlocksetEditorFrame::OnKeyPress(wxKeyEvent& evt)
 	case 'W':
 		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT)
 		{
-			ProcessEvent(ID_BLOCK_UP);
+			RunCommand(ID_BLOCK_UP);
 		}
 		else
 		{
-			ProcessEvent(ID_TILE_UP);
+			RunCommand(ID_TILE_UP);
 		}
 		break;
 	case WXK_DOWN:
@@ -582,39 +652,39 @@ void BlocksetEditorFrame::OnKeyPress(wxKeyEvent& evt)
 	case 'S':
 		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT)
 		{
-			ProcessEvent(ID_BLOCK_DOWN);
+			RunCommand(ID_BLOCK_DOWN);
 		}
 		else
 		{
-			ProcessEvent(ID_TILE_DOWN);
+			RunCommand(ID_TILE_DOWN);
 		}
 		break;
 	case WXK_ESCAPE:
-		ProcessEvent(ID_CLEAR_SELECTION);
+		RunCommand(ID_CLEAR_SELECTION);
 		break;
 	case WXK_DELETE:
 		if (evt.GetModifiers() == wxMOD_SHIFT)
 		{
 			if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid())
 			{
-				ProcessEvent(ID_DELETE_BLOCK);
+				RunCommand(ID_DELETE_BLOCK);
 			}
 		}
 		else
 		{
-			ProcessEvent(ID_CLEAR);
+			RunCommand(ID_CLEAR);
 		}
 		break;
 	case WXK_INSERT:
 		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT)
 		{
-			if (evt.GetModifiers() == 0 && m_editor->IsBlockSelectionValid())
+			if (evt.GetModifiers() == 0 && (!m_editor->GetBlockmapSize() || m_editor->IsBlockSelectionValid()))
 			{
-				ProcessEvent(ID_INSERT_BLOCK_BEFORE);
+				RunCommand(ID_INSERT_BLOCK_BEFORE);
 			}
 			else if (evt.GetModifiers() == wxMOD_SHIFT && m_editor->IsBlockSelectionValid())
 			{
-				ProcessEvent(ID_INSERT_BLOCK_AFTER);
+				RunCommand(ID_INSERT_BLOCK_AFTER);
 			}
 		}
 		break;
@@ -622,30 +692,30 @@ void BlocksetEditorFrame::OnKeyPress(wxKeyEvent& evt)
 	case 'P':
 		if (evt.GetModifiers() == wxMOD_CONTROL)
 		{
-			ProcessEvent(ID_SWAP);
+			RunCommand(ID_SWAP);
 		}
 		else
 		{
-			ProcessEvent(ID_TOGGLE_TILE_PRIORITY);
+			RunCommand(ID_TOGGLE_TILE_PRIORITY);
 		}
 		break;
 	case 'v':
 	case 'V':
 		if (evt.GetModifiers() == wxMOD_CONTROL)
 		{
-			ProcessEvent(ID_PASTE);
+			RunCommand(ID_PASTE);
 		}
 		else
 		{
-			ProcessEvent(ID_VFLIP_TILE);
+			RunCommand(ID_VFLIP_TILE);
 		}
 		break;
 	case 'h':
 	case 'H':
-		ProcessEvent(ID_HFLIP_TILE);
+		RunCommand(ID_HFLIP_TILE);
 		break;
 	case WXK_SPACE:
-		ProcessEvent(ID_DRAW_TILE);
+		RunCommand(ID_DRAW_TILE);
 		break;
 	// Cycles the draw tile through all 1024 possible indices, valid or not:
 	// +/-1 plain, +/-10 with Shift, +/-100 with Ctrl.
@@ -663,18 +733,18 @@ void BlocksetEditorFrame::OnKeyPress(wxKeyEvent& evt)
 	case 'C':
 		if (evt.GetModifiers() == wxMOD_CONTROL)
 		{
-			ProcessEvent(ID_COPY);
+			RunCommand(ID_COPY);
 		}
 		else
 		{
-			ProcessEvent(ID_SELECT_TILE);
+			RunCommand(ID_SELECT_TILE);
 		}
 		break;
 	case 'x':
 	case 'X':
 		if (evt.GetModifiers() == wxMOD_CONTROL)
 		{
-			ProcessEvent(ID_CUT);
+			RunCommand(ID_CUT);
 		}
 		break;
 	case '0':
@@ -704,36 +774,41 @@ void BlocksetEditorFrame::OnKeyPress(wxKeyEvent& evt)
 		{
 			tile %= static_cast<int>(pow(10.0, floor(log10(tile))));
 		}
-		m_editor->SetDrawTile(tile);
+		SetDrawTile(tile);
 		m_tileset->SelectTile(tile);
 		break;
 	}
 	case 'b':
 	case 'B':
-		ProcessEvent(ID_BLOCK_SELECT);
+		RunCommand(ID_BLOCK_SELECT);
 		break;
 	case 't':
 	case 'T':
-		ProcessEvent(ID_TILE_SELECT);
+		RunCommand(ID_TILE_SELECT);
 		break;
 	case 'r':
 	case 'R':
-		ProcessEvent(ID_PENCIL);
+		RunCommand(ID_PENCIL);
 		break;
+	default:
+		evt.Skip();
 	}
-	evt.Skip();
 }
 
-void BlocksetEditorFrame::ProcessEvent(int id)
+void BlocksetEditorFrame::RunCommand(int id)
 {
+	if (!m_blocks && id != ID_EDIT_BLOCKSETS) return;
+	if (m_editor->HasCapture() && id != ID_EDIT_UNDO) return;
+	const auto mode = m_editor->GetMode();
+	const auto count = m_editor->GetBlockmapSize();
 	int t = -1;
 	int b = -1;
-	if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::TILE_SELECT)
+	if (mode == BlocksetEditorCtrl::Mode::TILE_SELECT && m_editor->IsTileSelectionValid())
 	{
 		b = m_editor->GetBlockSelection();
 		t = m_editor->GetTileSelection();
 	}
-	else if (BlocksetEditorCtrl::IsDrawMode(m_editor->GetMode()))
+	else if (BlocksetEditorCtrl::IsDrawMode(mode) && m_editor->IsTileHoverValid())
 	{
 		b = m_editor->GetBlockHover();
 		t = m_editor->GetTileHover();
@@ -751,13 +826,9 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 		break;
 	case ID_EDIT_UNDO:
 		m_editor->Undo();
-		UpdateUI();
-		FireEvent(EVT_PROPERTIES_UPDATE);
 		break;
 	case ID_EDIT_REDO:
 		m_editor->Redo();
-		UpdateUI();
-		FireEvent(EVT_PROPERTIES_UPDATE);
 		break;
 	case ID_FILE_EXPORT_CBS:
 		OnExportBin();
@@ -777,24 +848,25 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 	case ID_TOGGLE_GRIDLINES:
 	case ID_VIEW_TOGGLE_GRIDLINES:
 		m_editor->SetBordersEnabled(!m_editor->GetBordersEnabled());
-		m_editor->ForceRedraw();
 		break;
 	case ID_TOGGLE_TILE_NUMBERS:
 	case ID_VIEW_TOGGLE_TILE_NOS:
 		m_editor->SetTileNumbersEnabled(!m_editor->GetTileNumbersEnabled());
-		m_editor->ForceRedraw();
 		break;
 	case ID_TOGGLE_ALPHA:
 	case ID_VIEW_TOGGLE_ALPHA:
 		m_editor->SetAlphaEnabled(!m_editor->GetAlphaEnabled());
-		m_editor->ForceRedraw();
 		break;
 	case ID_EDIT_BLOCKSETS:
 		ShowBlocksetManagerDialog();
 		break;
 	case ID_CUT:
 	case ID_EDIT_CUT:
-		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid())
+		if (mode == BlocksetEditorCtrl::Mode::BOX_SELECT)
+		{
+			m_editor->HandleKeyDown('X', wxMOD_CONTROL);
+		}
+		else if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid())
 		{
 			m_blockclipboard = m_editor->GetSelectedBlock();
 			m_editor->SetSelectedBlock(Landstalker::MapBlock());
@@ -807,7 +879,11 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 		break;
 	case ID_COPY:
 	case ID_EDIT_COPY:
-		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid())
+		if (mode == BlocksetEditorCtrl::Mode::BOX_SELECT)
+		{
+			m_editor->HandleKeyDown('C', wxMOD_CONTROL);
+		}
+		else if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid())
 		{
 			m_blockclipboard = m_editor->GetSelectedBlock();
 		}
@@ -818,7 +894,11 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 		break;
 	case ID_PASTE:
 	case ID_EDIT_PASTE:
-		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid() && m_blockclipboard.has_value())
+		if (mode == BlocksetEditorCtrl::Mode::BOX_SELECT)
+		{
+			m_editor->HandleKeyDown('V', wxMOD_CONTROL);
+		}
+		else if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid() && m_blockclipboard.has_value())
 		{
 			m_editor->SetSelectedBlock(*m_blockclipboard);
 		}
@@ -831,7 +911,7 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 	case ID_EDIT_SWAP:
 		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid())
 		{
-			if (m_blockswap == -1)
+			if (m_tileswap != -1 || !m_editor->IsBlockIndexValid(m_blockswap))
 			{
 				m_blockswap = m_editor->GetBlockSelection();
 				m_tileswap = -1;
@@ -850,7 +930,7 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 		}
 		else if (t != -1 && b != -1)
 		{
-			if (m_tileswap == -1 || m_blockswap == -1)
+			if (m_tileswap == -1 || !m_editor->IsBlockIndexValid(m_blockswap))
 			{
 				m_blockswap = b;
 				m_tileswap = t;
@@ -870,7 +950,11 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 		break;
 	case ID_CLEAR:
 	case ID_EDIT_CLEAR:
-		if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid())
+		if (mode == BlocksetEditorCtrl::Mode::BOX_SELECT)
+		{
+			m_editor->HandleKeyDown(WXK_DELETE, 0);
+		}
+		else if (m_editor->GetMode() == BlocksetEditorCtrl::Mode::BLOCK_SELECT && m_editor->IsBlockSelectionValid())
 		{
 			m_editor->SetSelectedBlock(Landstalker::MapBlock());
 		}
@@ -880,26 +964,24 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 		}
 		break;
 	case ID_INSERT_BLOCK_BEFORE:
-		if (m_editor->IsBlockSelectionValid())
+		if (!count)
 		{
-			m_editor->InsertBlock(m_editor->GetBlockSelection());
-			m_editor->SetBlockSelection(m_editor->GetBlockSelection() + 1);
-			UpdateUI();
-			FireEvent(EVT_PROPERTIES_UPDATE);
+			if (m_editor->InsertBlock(0)) m_editor->SetBlockSelection(0);
+		}
+		else if (m_editor->IsBlockSelectionValid())
+		{
+			if (m_editor->InsertBlock(m_editor->GetBlockSelection()))
+				m_editor->SetBlockSelection(m_editor->GetBlockSelection() + 1);
 		}
 		break;
 	case ID_INSERT_BLOCK_AFTER:
 		if (m_editor->IsBlockSelectionValid())
 		{
 			m_editor->InsertBlock(m_editor->GetBlockSelection() + 1);
-			UpdateUI();
-			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
 		break;
 	case ID_DELETE_BLOCK:
 		m_editor->DeleteBlock(m_editor->GetBlockSelection());
-		UpdateUI();
-		FireEvent(EVT_PROPERTIES_UPDATE);
 		break;
 	// With a box selection active these act on the whole rectangle (same as Ctrl+H/E/P);
 	// otherwise they toggle the single selected tile as before.
@@ -942,57 +1024,47 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 	case ID_BLOCK_SELECT:
 	case ID_TOOLS_BLOCK_SELECT:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::BLOCK_SELECT);
-		UpdateUI();
 		break;
 	case ID_TILE_SELECT:
 	case ID_TOOLS_TILE_SELECT:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::TILE_SELECT);
-		UpdateUI();
 		break;
 	case ID_PENCIL:
 	case ID_TOOLS_TILE_DRAW:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::PENCIL);
-		UpdateUI();
 		break;
 	case ID_BOX_SELECT:
 	case ID_TOOLS_BOX_SELECT:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::BOX_SELECT);
-		UpdateUI();
 		break;
 	case ID_LINE:
 	case ID_TOOLS_LINE:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::LINE);
-		UpdateUI();
 		break;
 	case ID_RECT_FILLED:
 	case ID_TOOLS_RECT_FILLED:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::RECTANGLE_FILLED);
-		UpdateUI();
 		break;
 	case ID_RECT_OUTLINE:
 	case ID_TOOLS_RECT_OUTLINE:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::RECTANGLE_OUTLINE);
-		UpdateUI();
 		break;
 	case ID_CIRCLE_FILLED:
 	case ID_TOOLS_CIRCLE_FILLED:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::CIRCLE_FILLED);
-		UpdateUI();
 		break;
 	case ID_CIRCLE_OUTLINE:
 	case ID_TOOLS_CIRCLE_OUTLINE:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::CIRCLE_OUTLINE);
-		UpdateUI();
 		break;
 	case ID_FILL:
 	case ID_TOOLS_FILL:
 		m_editor->SetMode(BlocksetEditorCtrl::Mode::FILL);
-		UpdateUI();
 		break;
 	case ID_BLOCK_UP:
 		if (m_editor->IsBlockSelectionValid())
 		{
-			m_editor->SetBlockSelection(std::clamp<int16_t>(m_editor->GetBlockSelection() - m_editor->GetControlBlockWidth(), 0, m_editor->GetBlockmapSize() - 1));
+			m_editor->SetBlockSelection(std::clamp<int>(m_editor->GetBlockSelection() - m_editor->GetControlBlockWidth(), 0, m_editor->GetBlockmapSize() - 1));
 		}
 		else
 		{
@@ -1002,7 +1074,7 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 	case ID_BLOCK_DOWN:
 		if (m_editor->IsBlockSelectionValid())
 		{
-			m_editor->SetBlockSelection(std::clamp<int16_t>(m_editor->GetBlockSelection() + m_editor->GetControlBlockWidth(), 0, m_editor->GetBlockmapSize() - 1));
+			m_editor->SetBlockSelection(std::clamp<int>(m_editor->GetBlockSelection() + m_editor->GetControlBlockWidth(), 0, m_editor->GetBlockmapSize() - 1));
 		}
 		else
 		{
@@ -1012,7 +1084,7 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 	case ID_BLOCK_LEFT:
 		if (m_editor->IsBlockSelectionValid())
 		{
-			m_editor->SetBlockSelection(std::clamp<int16_t>(m_editor->GetBlockSelection() - 1, 0, m_editor->GetBlockmapSize() - 1));
+			m_editor->SetBlockSelection(std::clamp<int>(m_editor->GetBlockSelection() - 1, 0, m_editor->GetBlockmapSize() - 1));
 		}
 		else
 		{
@@ -1022,7 +1094,7 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 	case ID_BLOCK_RIGHT:
 		if (m_editor->IsBlockSelectionValid())
 		{
-			m_editor->SetBlockSelection(std::clamp<int16_t>(m_editor->GetBlockSelection() + 1, 0, m_editor->GetBlockmapSize() - 1));
+			m_editor->SetBlockSelection(std::clamp<int>(m_editor->GetBlockSelection() + 1, 0, m_editor->GetBlockmapSize() - 1));
 		}
 		else
 		{
@@ -1030,117 +1102,26 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 		}
 		break;
 	case ID_TILE_UP:
-		if (m_editor->IsTileHoverValid())
-		{
-			int block = m_editor->GetBlockHover();
-			int tile = m_editor->GetTileHover();
-			if (tile < 2)
-			{
-				tile += 2;
-				block -= m_editor->GetControlBlockWidth();
-			}
-			else
-			{
-				tile -= 2;
-			}
-			if (block < 0)
-			{
-				block = 0;
-				tile = tile % 2;
-			}
-			m_editor->SetTileHover(std::clamp<int16_t>(block, 0, m_editor->GetBlockmapSize() - 1), tile);
-			m_editor->SetTileSelection(std::clamp<int16_t>(block, 0, m_editor->GetBlockmapSize() - 1), tile);
-		}
-		else
-		{
-			m_editor->SetTileHover(0, 0);
-			m_editor->SetTileSelection(0, 0);
-		}
-		break;
 	case ID_TILE_DOWN:
-		if (m_editor->IsTileHoverValid())
-		{
-			int block = m_editor->GetBlockHover();
-			int tile = m_editor->GetTileHover();
-			if (tile > 1)
-			{
-				tile -= 2;
-				block += m_editor->GetControlBlockWidth();
-			}
-			else
-			{
-				tile += 2;
-			}
-			if (block > static_cast<int>(m_editor->GetBlockmapSize()))
-			{
-				block = m_editor->GetBlockmapSize() - 1;
-				tile = tile % 2 + 2;
-			}
-			m_editor->SetTileHover(std::clamp<int16_t>(block, 0, m_editor->GetBlockmapSize() - 1), tile);
-			m_editor->SetTileSelection(std::clamp<int16_t>(block, 0, m_editor->GetBlockmapSize() - 1), tile);
-		}
-		else
-		{
-			m_editor->SetTileHover(0, 0);
-			m_editor->SetTileSelection(0, 0);
-		}
-		break;
 	case ID_TILE_LEFT:
-		if (m_editor->IsTileHoverValid())
-		{
-			int block = m_editor->GetBlockHover();
-			int tile = m_editor->GetTileHover();
-			if (tile % 2)
-			{
-				--tile;
-			}
-			else
-			{
-				++tile;
-				--block;
-			}
-			if (block < 0)
-			{
-				block = 0;
-				tile = tile % 2;
-			}
-			m_editor->SetTileHover(std::clamp<int16_t>(block, 0, m_editor->GetBlockmapSize() - 1), tile);
-			m_editor->SetTileSelection(std::clamp<int16_t>(block, 0, m_editor->GetBlockmapSize() - 1), tile);
-		}
-		else
-		{
-			m_editor->SetTileHover(0, 0);
-			m_editor->SetTileSelection(0, 0);
-		}
-		break;
 	case ID_TILE_RIGHT:
-		if (m_editor->IsTileHoverValid())
+	{
+		const int cols = m_editor->GetControlBlockWidth();
+		if (!count || cols <= 0) break;
+		int x = 0, y = 0;
+		if (b >= 0 && t >= 0)
 		{
-			int block = m_editor->GetBlockHover();
-			int tile = m_editor->GetTileHover();
-			if ((tile % 2) > 0)
-			{
-				tile -= 1;
-				++block;
-			}
-			else
-			{
-				tile += 1;
-			}
-			if (block > static_cast<int>(m_editor->GetBlockmapSize()))
-			{
-				block = m_editor->GetBlockmapSize() - 1;
-				tile = tile % 2 + 2;
-			}
-			m_editor->SetTileHover(std::clamp<int16_t>(block, 0, m_editor->GetBlockmapSize() - 1), tile);
-			m_editor->SetTileSelection(std::clamp<int16_t>(block, 0, m_editor->GetBlockmapSize() - 1), tile);
+			x = 2 * (b % cols) + t % 2 + (id == ID_TILE_RIGHT) - (id == ID_TILE_LEFT);
+			y = 2 * (b / cols) + t / 2 + (id == ID_TILE_DOWN) - (id == ID_TILE_UP);
 		}
-		else
-		{
-			m_editor->SetTileHover(0, 0);
-			m_editor->SetTileSelection(0, 0);
-		}
+		if (x < 0 || x >= 2 * cols || y < 0) break;
+		const int block = (y / 2) * cols + x / 2;
+		if (!m_editor->IsBlockIndexValid(block)) break;
+		const int tile = 2 * (y % 2) + x % 2;
+		m_editor->SetTileHover(block, tile);
+		m_editor->SetTileSelection(block, tile);
 		break;
+	}
 	case ID_SELECT_TILE:
 		if (m_editor->IsTileHoverValid())
 		{
@@ -1148,9 +1129,8 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 			{
 				m_editor->SetMode(BlocksetEditorCtrl::Mode::PENCIL);
 			}
-			m_editor->SetDrawTile(m_editor->GetHoveredTile().GetIndex());
+			m_editor->SetDrawTile(m_editor->GetHoveredTile());
 			m_tileset->SelectTile(m_editor->GetHoveredTile().GetIndex());
-			UpdateUI();
 		}
 		break;
 	case ID_DRAW_TILE:
@@ -1161,21 +1141,22 @@ void BlocksetEditorFrame::ProcessEvent(int id)
 				m_editor->SetMode(BlocksetEditorCtrl::Mode::PENCIL);
 			}
 			m_editor->SetHoveredTile(m_editor->GetDrawTile());
-			UpdateUI();
 		}
 		break;
 	case ID_CLEAR_SELECTION:
 		m_editor->SetBlockSelection(-1);
 		m_editor->SetTileHover(-1, -1);
 		m_editor->SetTileSelection(-1, -1);
-		UpdateUI();
 		break;
 	default:
 		break;
 	}
-	// Keeps undo/redo enablement (among others) in step with whatever the command changed.
+	if (count != m_editor->GetBlockmapSize() || mode != m_editor->GetMode() ||
+	    id == ID_EDIT_UNDO || id == ID_EDIT_REDO || id == ID_CLEAR_SELECTION)
+		m_tileswap = m_blockswap = -1;
+	if (count != m_editor->GetBlockmapSize()) FireEvent(EVT_PROPERTIES_UPDATE);
 	UpdateUI();
-	FireEvent(EVT_PROPERTIES_UPDATE);
+	FireEvent(EVT_STATUSBAR_UPDATE);
 }
 
 void BlocksetEditorFrame::UpdateUI() const
@@ -1211,8 +1192,8 @@ void BlocksetEditorFrame::UpdateUI() const
 		{
 		case BlocksetEditorCtrl::Mode::BLOCK_SELECT:
 			CheckMenuItem(ID_TOOLS_BLOCK_SELECT, true);
-			EnableToolbarItem("Blockset", ID_DELETE_BLOCK, m_editor->IsBlockSelectionValid());
-			EnableToolbarItem("Blockset", ID_INSERT_BLOCK_BEFORE, m_editor->IsBlockSelectionValid());
+			EnableToolbarItem("Blockset", ID_DELETE_BLOCK, m_editor->GetBlockmapSize() > 1 && m_editor->IsBlockSelectionValid());
+			EnableToolbarItem("Blockset", ID_INSERT_BLOCK_BEFORE, m_blocks && (!m_editor->GetBlockmapSize() || m_editor->IsBlockSelectionValid()));
 			EnableToolbarItem("Blockset", ID_INSERT_BLOCK_AFTER, m_editor->IsBlockSelectionValid());
 			EnableToolbarItem("Blockset", ID_VFLIP_TILE, false);
 			EnableToolbarItem("Blockset", ID_HFLIP_TILE, false);
@@ -1282,9 +1263,9 @@ void BlocksetEditorFrame::UpdateUI() const
 			EnableToolbarItem("Blockset", ID_DELETE_BLOCK, false);
 			EnableToolbarItem("Blockset", ID_INSERT_BLOCK_BEFORE, false);
 			EnableToolbarItem("Blockset", ID_INSERT_BLOCK_AFTER, false);
-			EnableToolbarItem("Blockset", ID_VFLIP_TILE, m_editor->IsTileHoverValid());
-			EnableToolbarItem("Blockset", ID_HFLIP_TILE, m_editor->IsTileHoverValid());
-			EnableToolbarItem("Blockset", ID_TOGGLE_TILE_PRIORITY, m_editor->IsTileHoverValid());
+			EnableToolbarItem("Blockset", ID_VFLIP_TILE, m_blocks != nullptr);
+			EnableToolbarItem("Blockset", ID_HFLIP_TILE, m_blocks != nullptr);
+			EnableToolbarItem("Blockset", ID_TOGGLE_TILE_PRIORITY, m_blocks != nullptr);
 			EnableToolbarItem("Blockset", ID_CUT, m_editor->IsTileHoverValid());
 			EnableToolbarItem("Blockset", ID_COPY, m_editor->IsTileHoverValid());
 			EnableToolbarItem("Blockset", ID_PASTE, m_editor->IsTileHoverValid() && m_tileclipboard.has_value());
@@ -1306,23 +1287,23 @@ void BlocksetEditorFrame::UpdateUI() const
 			EnableToolbarItem("Blockset", ID_HFLIP_TILE, m_editor->HasBoxSelection());
 			EnableToolbarItem("Blockset", ID_TOGGLE_TILE_PRIORITY, m_editor->HasBoxSelection());
 			// Cut/copy/paste run through the box selection's own keyboard handling.
-			EnableToolbarItem("Blockset", ID_CUT, false);
-			EnableToolbarItem("Blockset", ID_COPY, false);
-			EnableToolbarItem("Blockset", ID_PASTE, false);
+			EnableToolbarItem("Blockset", ID_CUT, m_editor->HasBoxSelection());
+			EnableToolbarItem("Blockset", ID_COPY, m_editor->HasBoxSelection());
+			EnableToolbarItem("Blockset", ID_PASTE, m_editor->CanPasteBox());
 			EnableToolbarItem("Blockset", ID_SWAP, false);
-			EnableToolbarItem("Blockset", ID_CLEAR, false);
-			EnableMenuItem(ID_EDIT_CUT, false);
-			EnableMenuItem(ID_EDIT_COPY, false);
-			EnableMenuItem(ID_EDIT_PASTE, false);
+			EnableToolbarItem("Blockset", ID_CLEAR, m_editor->HasBoxSelection());
+			EnableMenuItem(ID_EDIT_CUT, m_editor->HasBoxSelection());
+			EnableMenuItem(ID_EDIT_COPY, m_editor->HasBoxSelection());
+			EnableMenuItem(ID_EDIT_PASTE, m_editor->CanPasteBox());
 			EnableMenuItem(ID_EDIT_SWAP, false);
-			EnableMenuItem(ID_EDIT_CLEAR, false);
+			EnableMenuItem(ID_EDIT_CLEAR, m_editor->HasBoxSelection());
 			break;
 		}
-		if (m_editor != nullptr && m_palette_select != nullptr)
+		if (m_palette_select && m_palette_select->GetStringSelection() != m_editor->GetActivePalette())
 		{
 			m_palette_select->SetStringSelection(m_editor->GetActivePalette());
 		}
-		if (m_zoomslider != nullptr)
+		if (m_zoomslider && m_zoomslider->GetValue() != m_editor->GetPixelSize())
 		{
 			m_zoomslider->SetValue(m_editor->GetPixelSize());
 		}
@@ -1374,34 +1355,43 @@ void BlocksetEditorFrame::UpdateStatusBar(wxStatusBar& status, wxCommandEvent& /
 		ss << "TILE SELECT";
 		break;
 	case BlocksetEditorCtrl::Mode::PENCIL:
-		ss << "DRAW - Tile " << m_editor->GetDrawTile().GetTileValue();
+		ss << "DRAW";
 		break;
 	case BlocksetEditorCtrl::Mode::BOX_SELECT:
 		ss << "BOX SELECT";
 		break;
 	case BlocksetEditorCtrl::Mode::LINE:
-		ss << "DRAW LINE - Tile " << m_editor->GetDrawTile().GetTileValue();
+		ss << "DRAW LINE";
 		break;
 	case BlocksetEditorCtrl::Mode::RECTANGLE_FILLED:
-		ss << "DRAW FILLED RECTANGLE - Tile " << m_editor->GetDrawTile().GetTileValue();
+		ss << "DRAW FILLED RECTANGLE";
 		break;
 	case BlocksetEditorCtrl::Mode::RECTANGLE_OUTLINE:
-		ss << "DRAW RECTANGLE - Tile " << m_editor->GetDrawTile().GetTileValue();
+		ss << "DRAW RECTANGLE";
 		break;
 	case BlocksetEditorCtrl::Mode::CIRCLE_FILLED:
-		ss << "DRAW FILLED CIRCLE - Tile " << m_editor->GetDrawTile().GetTileValue();
+		ss << "DRAW FILLED CIRCLE";
 		break;
 	case BlocksetEditorCtrl::Mode::CIRCLE_OUTLINE:
-		ss << "DRAW CIRCLE - Tile " << m_editor->GetDrawTile().GetTileValue();
+		ss << "DRAW CIRCLE";
 		break;
 	case BlocksetEditorCtrl::Mode::FILL:
-		ss << "FILL - Tile " << m_editor->GetDrawTile().GetTileValue();
+		ss << "FILL";
 		break;
 	default:
 		break;
 	}
+	if (BlocksetEditorCtrl::IsDrawMode(m_editor->GetMode()))
+	{
+		const auto tile = m_editor->GetDrawTile();
+		using Attribute = Landstalker::TileAttributes::Attribute;
+		ss << " - Tile " << tile.GetIndex();
+		if (tile.Attributes().getAttribute(Attribute::ATTR_HFLIP)) ss << " H";
+		if (tile.Attributes().getAttribute(Attribute::ATTR_VFLIP)) ss << " V";
+		if (tile.Attributes().getAttribute(Attribute::ATTR_PRIORITY)) ss << " P";
+	}
 	status.SetStatusText(ss.str(), 1);
-	status.SetStatusText(wxString::Format("Zoom: %d", m_zoom), 2);
+	status.SetStatusText(wxString::Format("Zoom: %d", m_editor->GetPixelSize()), 2);
 }
 
 void BlocksetEditorFrame::ShowBlocksetManagerDialog()
@@ -1469,7 +1459,7 @@ void BlocksetEditorFrame::OnExportBin()
 {
 	const wxString default_file = m_blocks->GetName() + ".cbs";
 	wxFileDialog fd(this, _("Export Blockset As Binary"), "", default_file, "Compressed Blockset file (*.cbs)|*.cbs|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		ExportBin(fd.GetPath().ToStdString());
 	}
@@ -1478,8 +1468,8 @@ void BlocksetEditorFrame::OnExportBin()
 void BlocksetEditorFrame::OnExportPng()
 {
 	const wxString default_file = m_blocks->GetName() + ".png";
-	wxFileDialog fd(this, _("Export Map As PNG"), "", default_file, "PNG Image (*.png)|*.png|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-	if (fd.ShowModal() != wxID_CANCEL)
+	wxFileDialog fd(this, _("Export Blockset As PNG"), "", default_file, "PNG Image (*.png)|*.png|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+	if (fd.ShowModal() == wxID_OK)
 	{
 		ExportPng(fd.GetPath().ToStdString());
 	}
@@ -1489,7 +1479,7 @@ void BlocksetEditorFrame::OnExportCsv()
 {
 	const wxString default_file = m_blocks->GetName() + ".csv";
 	wxFileDialog fd(this, _("Export Blockset As CSV"), "", default_file, "Comma-Separated Values file (*.csv)|*.csv|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		ExportCsv(fd.GetPath().ToStdString());
 	}
@@ -1499,33 +1489,20 @@ void BlocksetEditorFrame::OnImportBin()
 {
 	wxFileDialog fd(this, _("Import Blockset From CBS"), "", "", "Compressed Blockset file (*.cbs)|*.cbs|All Files (*.*)|*.*",
 		wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		std::string path = fd.GetPath().ToStdString();
 		ImportBin(path);
 	}
-	UpdateUI();
-	FireEvent(EVT_PROPERTIES_UPDATE);
 }
 
 void BlocksetEditorFrame::OnImportCsv()
 {
 	wxFileDialog fd(this, _("Import Blockset From CSV"), "", "", "Comma-Separated Values file (*.csv)|*.csv|All Files (*.*)|*.*",
 		wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		std::string path = fd.GetPath().ToStdString();
 		ImportCsv(path);
 	}
-	UpdateUI();
-	FireEvent(EVT_PROPERTIES_UPDATE);
-}
-
-void BlocksetEditorFrame::FireUpdateStatusEvent(const std::string& data, int pane)
-{
-	wxCommandEvent evt(EVT_STATUSBAR_UPDATE);
-	evt.SetString(data);
-	evt.SetInt(pane);
-	evt.SetClientData(GetParent());
-	wxPostEvent(GetParent(), evt);
 }

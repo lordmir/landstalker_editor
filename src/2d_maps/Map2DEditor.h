@@ -122,7 +122,7 @@ private:
 	void MarkDirty(int index);
 	void UpdateTilesBitmap();
 	void RenderTilesBitmap();
-	void RefreshMapTile(int tile);
+	void RefreshMapTile(int tile, bool includeBorder = true);
 	void DrawOverlays(wxDC& dc, int sx, int ex, int sy, int ey);
 	void DrawSelectionBorders(wxDC& dc);
 	void PushUndo();

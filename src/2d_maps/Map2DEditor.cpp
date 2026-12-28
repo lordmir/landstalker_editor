@@ -172,7 +172,7 @@ void Map2DEditor::RedrawTiles(int index)
 				Refresh(false);
 				return;
 			}
-			RefreshMapTile(cell);
+			RefreshMapTile(cell, false);
 		}
 	}
 }
@@ -195,7 +195,7 @@ void Map2DEditor::MarkDirty(int index)
 	}
 }
 
-void Map2DEditor::RefreshMapTile(int tile)
+void Map2DEditor::RefreshMapTile(int tile, bool includeBorder)
 {
 	// Repaints a single cell. Hover and edits happen per mouse event, and a full-window
 	// Refresh for each is what made the cursor lag.
@@ -210,10 +210,11 @@ void Map2DEditor::RefreshMapTile(int tile)
 	{
 		return;
 	}
-	wxRect rect((tile % w - GetVisibleColumnsBegin()) * cellwidth,
-	            (tile / w - GetVisibleRowsBegin()) * cellheight,
-	            cellwidth + 1, cellheight + 1);
-	rect.Inflate(1, 1);
+	wxRect rect((tile % w - static_cast<int>(GetVisibleColumnsBegin())) * cellwidth,
+	            (tile / w - static_cast<int>(GetVisibleRowsBegin())) * cellheight,
+	            cellwidth, cellheight);
+	// Only hover and selection pens can extend beyond the cell artwork.
+	if (includeBorder) rect.Inflate(2);
 	if (rect.Intersects(GetClientRect())) RefreshRect(rect, false);
 }
 
@@ -441,7 +442,7 @@ void Map2DEditor::SetTileAtPosition(const TilePosition& tp, const Tile& tile)
 	}
 	PushUndo();
 	SetCell(tile, tp.x, tp.y);
-	RefreshMapTile(ToIndex(tp));
+	RefreshMapTile(ToIndex(tp), false);
 	FireEvent(EVT_MAP_CHANGE, std::to_string(ToIndex(tp)));
 }
 
@@ -509,9 +510,37 @@ void Map2DEditor::RestoreHistoryState(Landstalker::Tilemap2D state)
 {
 	// Take ownership before resetting the selection. CancelBoxDrag passes the
 	// snapshot owned by that very selection.
+	if (HasBoxSelection()) RefreshBoxRect(m_sel_rect);
 	ResetBoxSelectionState();
+	const bool resized = state.GetWidth() != m_map->GetWidth() || state.GetHeight() != m_map->GetHeight();
+	if (!resized && state.GetBase() == m_map->GetBase() && !m_tiles_bmp_dirty)
+	{
+		// History stores whole maps. Compare their cells before replacing the data
+		// so a small undo doesn't require rendering the entire bitmap.
+		for (int y = 0; y < GetTilemapHeight() && !m_tiles_bmp_dirty; ++y)
+		{
+			for (int x = 0; x < GetTilemapWidth(); ++x)
+			{
+				if (state.GetTile(x, y) == m_map->GetTile(x, y)) continue;
+				const int cell = x + y * GetTilemapWidth();
+				MarkDirty(cell);
+				if (m_tiles_bmp_dirty) break;
+				RefreshMapTile(cell, false);
+			}
+		}
+	}
+	else
+	{
+		m_tiles_bmp_dirty = true;
+	}
 	*m_map = std::move(state);
 	if (m_map_entry) m_map_entry->SetBase(m_map->GetBase());
+	if (!resized)
+	{
+		if (m_tiles_bmp_dirty) ForceRedraw();
+		FireEvent(EVT_MAP_CHANGE, "");
+		return;
+	}
 	// A restored state can have different dimensions, invalidating selection and layout.
 	SetRowColumnCount(m_map->GetHeight(), m_map->GetWidth());
 	const int count = static_cast<int>(m_map->GetWidth() * m_map->GetHeight());
@@ -579,16 +608,23 @@ void Map2DEditor::UpdateTilesBitmap()
 	const int tw = m_tileset->GetTileWidth(), th = m_tileset->GetTileHeight();
 	ImageBufferWx buf;
 	const auto palette = GetSelectedPalette();
+	wxImage image;
+	Tile previous;
 	for (int index : m_dirty_cells)
 	{
 		const auto pos = ToPosition(index);
 		if (!IsPositionValid(pos)) continue;
 		const auto tile = m_map->GetTile(pos.x, pos.y);
-		// Clear the scratch tile even for missing artwork, matching a full render.
-		buf.Resize(tw, th);
-		if (tile.GetIndex() < m_tileset->GetTileCount())
-			buf.InsertTile(0, 0, 0, tile, *m_tileset, false);
-		TilePaint::CopyPixels(pixels, buf.MakeImage({palette}, true), pos.x * tw, pos.y * th);
+		// Fills and repeated instances of a source tile can share one conversion.
+		if (!image.IsOk() || previous != tile)
+		{
+			buf.Resize(tw, th);
+			if (tile.GetIndex() < m_tileset->GetTileCount())
+				buf.InsertTile(0, 0, 0, tile, *m_tileset, false);
+			image = buf.MakeImage({palette}, true);
+			previous = tile;
+		}
+		TilePaint::CopyPixels(pixels, image, pos.x * tw, pos.y * th);
 	}
 	m_dirty_cells.clear();
 }
@@ -1498,8 +1534,9 @@ void Map2DEditor::DrawBoxSelection(wxDC& dc, const wxRect& cells)
 	const int th = static_cast<int>(m_tileset->GetTileHeight());
 	const int cw = tw * m_pixelsize;
 	const int ch = th * m_pixelsize;
-	if (m_sel_floating && !m_float_bmp) RenderBoxFloatBitmap();
-	if (m_sel_floating && m_float_bmp && m_float_bmp->IsOk() && cells.Intersects(m_sel_rect))
+	const bool drawFloat = m_sel_floating && cells.Intersects(m_sel_rect);
+	if (drawFloat && !m_float_bmp) RenderBoxFloatBitmap();
+	if (drawFloat && m_float_bmp && m_float_bmp->IsOk())
 	{
 		// Transparent pixels replace the destination just as they do when stamped.
 		dc.SetPen(*wxTRANSPARENT_PEN);
@@ -1713,7 +1750,7 @@ void Map2DEditor::BeginStroke(int cx, int cy)
 	{
 		m_stroke_snapshot = std::make_unique<Tilemap2D>(*m_map);
 		SetCell(m_drawtile, cx, cy);
-		RefreshMapTile(cx + cy * GetTilemapWidth());
+		RefreshMapTile(cx + cy * GetTilemapWidth(), false);
 	}
 }
 
@@ -1733,7 +1770,7 @@ void Map2DEditor::StrokeTo(int cx, int cy)
 		{
 			if (!m_stroke_snapshot) m_stroke_snapshot = std::make_unique<Tilemap2D>(*m_map);
 			SetCell(m_drawtile, px, py);
-			RefreshMapTile(px + py * GetTilemapWidth());
+			RefreshMapTile(px + py * GetTilemapWidth(), false);
 		}
 	});
 	m_stroke_last = next;
@@ -1774,8 +1811,7 @@ void Map2DEditor::CancelStroke()
 	if (m_stroke_snapshot)
 	{
 		// Puts the map back exactly as it was before the stroke started.
-		*m_map = std::move(*m_stroke_snapshot);
-		ForceRedraw();
+		RestoreHistoryState(std::move(*m_stroke_snapshot));
 	}
 	m_stroke_snapshot.reset();
 }
@@ -1794,8 +1830,8 @@ void Map2DEditor::OnDraw(wxDC& dc, const wxRegion& region)
 		return;
 	}
 	if (m_tiles_bmp_dirty || !m_tiles_bmp || !m_tiles_bmp->IsOk() ||
-	    m_tiles_bmp->GetWidth() != OnGetColumnWidth(0) / m_pixelsize * GetTilemapWidth() ||
-	    m_tiles_bmp->GetHeight() != OnGetRowHeight(0) / m_pixelsize * GetTilemapHeight())
+	    m_tiles_bmp->GetWidth() != static_cast<int>(m_tileset->GetTileWidth()) * GetTilemapWidth() ||
+	    m_tiles_bmp->GetHeight() != static_cast<int>(m_tileset->GetTileHeight()) * GetTilemapHeight())
 	{
 		RenderTilesBitmap();
 	}

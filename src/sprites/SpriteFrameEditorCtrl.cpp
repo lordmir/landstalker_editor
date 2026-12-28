@@ -1,3 +1,4 @@
+#include <main/TilePaint.h>
 #include <sprites/SpriteFrameEditorCtrl.h>
 
 #include <algorithm>
@@ -23,15 +24,12 @@ EVT_MOTION(SpriteFrameEditorCtrl::OnMouseMove)
 EVT_LEAVE_WINDOW(SpriteFrameEditorCtrl::OnMouseLeave)
 EVT_ENTER_WINDOW(SpriteFrameEditorCtrl::OnMouseEnter)
 EVT_MOUSE_CAPTURE_LOST(SpriteFrameEditorCtrl::OnCaptureLost)
-EVT_SET_FOCUS(SpriteFrameEditorCtrl::OnTilesetFocus)
 wxEND_EVENT_TABLE()
 
 wxDEFINE_EVENT(EVT_SPRITE_FRAME_SELECT, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SPRITE_FRAME_HOVER, wxCommandEvent);
-wxDEFINE_EVENT(EVT_SPRITE_FRAME_EDIT_REQUEST, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SPRITE_FRAME_CHANGE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SPRITE_FRAME_TILE_CHANGE, wxCommandEvent);
-wxDEFINE_EVENT(EVT_SPRITE_FRAME_ACTIVATE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SPRITE_FRAME_COLOUR_PICK, wxCommandEvent);
 
 static const uint8_t UNKNOWN_TILE[32] = {
@@ -39,7 +37,7 @@ static const uint8_t UNKNOWN_TILE[32] = {
 	0x11, 0x1F, 0xF1, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F, 0xF1, 0x11, 0x11, 0x11, 0x11, 0x11 };
 
 SpriteFrameEditorCtrl::SpriteFrameEditorCtrl(wxWindow* parent)
-	: wxHVScrolledWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDEFAULT_FRAME_STYLE | wxWANTS_CHARS),
+	: wxHVScrolledWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHSCROLL | wxVSCROLL | wxWANTS_CHARS),
 	m_pixelsize(8),
 	m_selectedtile(-1),
 	m_hoveredtile(-1),
@@ -47,18 +45,14 @@ SpriteFrameEditorCtrl::SpriteFrameEditorCtrl(wxWindow* parent)
 	m_rows(MAX_HEIGHT),
 	m_cellwidth(8),
 	m_cellheight(8),
-	m_enabletilenumbers(false),
 	m_enableborders(true),
 	m_enableselection(true),
 	m_enablehover(true),
 	m_enablealpha(true),
-	m_enablesubsprites(true),
 	m_enablehitbox(true),
 	m_pal(nullptr),
 	m_sprite(nullptr),
 	m_gd(nullptr),
-	m_ctrlwidth(1),
-	m_ctrlheight(1),
 	m_pendingswap(-1)
 {
 	m_tiles = std::make_shared<Landstalker::Tileset>();
@@ -72,39 +66,34 @@ SpriteFrameEditorCtrl::SpriteFrameEditorCtrl(wxWindow* parent)
 
 SpriteFrameEditorCtrl::~SpriteFrameEditorCtrl()
 {
+	FinishEditing();
+}
+
+void SpriteFrameEditorCtrl::FinishEditing()
+{
+	if (m_sel_drag != SelDrag::None) CancelSelectionDrag();
+	EndSubSpriteDrag();
+	CancelShape();
+	EndStroke();
+	m_drawing = m_secondary_active = false;
+	m_last_drawn = m_hoveredpixel = { -1, -1 };
+	m_selected_subsprite = m_hovered_subsprite = -1;
+	m_selectedtile = m_hoveredtile = m_pendingswap = -1;
+	m_redraw_list.clear();
+	m_pending_sync.clear();
 }
 
 bool SpriteFrameEditorCtrl::Save(wxString filename, bool compressed)
 {
-	return m_sprite->Save(filename.ToStdString(), compressed);
-}
-
-bool SpriteFrameEditorCtrl::Open(wxString filename, int sprite_id)
-{
-	m_sprite_id = sprite_id;
-	bool result = m_sprite->Open(filename.ToStdString());
-	if (result)
-	{
-		ClearHistory();
-		UpdateTileBuffer();
-		ForceRedraw();
-	}
-	return result;
-}
-
-bool SpriteFrameEditorCtrl::Open(std::vector<uint8_t>& pixels, int sprite_id)
-{
-	m_sprite_id = sprite_id;
-	m_sprite->SetBits(pixels);
-	ClearHistory();
-	UpdateTileBuffer();
-	ForceRedraw();
-	return true;
+	return m_sprite && m_sprite->Save(filename.ToStdString(), compressed);
 }
 
 bool SpriteFrameEditorCtrl::Open(std::shared_ptr<Landstalker::SpriteFrame> frame, std::shared_ptr<Landstalker::Palette> pal, int sprite_id)
 {
+	if (!frame || !frame->GetTileset() || !pal || !pal->ColourInRange(15)) return false;
+	FinishEditing();
 	m_sprite = frame;
+	UpdateCellSize();
 	m_pal = pal;
 	m_sprite_id = sprite_id;
 	ClearHistory();
@@ -115,6 +104,7 @@ bool SpriteFrameEditorCtrl::Open(std::shared_ptr<Landstalker::SpriteFrame> frame
 
 void SpriteFrameEditorCtrl::RedrawTiles(int index)
 {
+	if (!m_sprite) return;
 	// A stale subsprite selection (e.g. after deletions) invalidates the layout, so clear
 	// it and fall back to a full redraw.
 	if ((m_selected_subsprite != -1) &&
@@ -123,12 +113,12 @@ void SpriteFrameEditorCtrl::RedrawTiles(int index)
 		m_selected_subsprite = -1;
 		index = -1;
 	}
-	if ((index < 0) || (index >= static_cast<int>(m_sprite->GetTileCount())))
+	if (index < 0)
 	{
 		UpdateAllSpriteTiles();
 		ForceRedraw();
 	}
-	else
+	else if (index < MAX_SIZE)
 	{
 		// The tile's pixels changed: queue a per-tile patch of the cached bitmap. A full
 		// re-render here ran once per painted pixel and made drawing crawl.
@@ -140,11 +130,7 @@ void SpriteFrameEditorCtrl::RedrawTiles(int index)
 
 void SpriteFrameEditorCtrl::UpdateSubSprites()
 {
-	UpdateAllSpriteTiles();
-	if (m_selected_subsprite > static_cast<int>(m_sprite->GetSubSpriteCount()))
-	{
-		SelectSubSprite(-1);
-	}
+	m_pendingswap = -1;
 	RedrawTiles();
 }
 
@@ -159,9 +145,8 @@ void SpriteFrameEditorCtrl::ApplyOptimisedSubsprites(
 	// the new layout and re-derive the sprite's tiles from the canvas.
 	PushUndo();
 	m_sprite->SetSubSprites(subsprites);
-	UpdateAllSpriteTiles();
 	SelectSubSprite(-1);
-	RedrawTiles();
+	UpdateSubSprites();
 	FireEvent(EVT_SUBSPRITE_UPDATE);
 }
 
@@ -172,31 +157,26 @@ void SpriteFrameEditorCtrl::SetGameData(std::shared_ptr<Landstalker::GameData> g
 
 void SpriteFrameEditorCtrl::ClearGameData()
 {
-	m_gd = nullptr;
+	FinishEditing();
+	ClearHistory();
+	m_clipboard.clear();
+	m_pixel_clipboard = {};
+	m_sprite.reset();
+	m_pal.reset();
+	m_tiles_bmp.reset();
+	m_sprite_id = -1;
+	m_gd.reset();
+	Refresh(false);
 }
 
 wxCoord SpriteFrameEditorCtrl::OnGetRowHeight(size_t /*row*/) const
 {
-	if (m_sprite)
-	{
-		return wxCoord(m_pixelsize * m_sprite->GetTileHeight());
-	}
-	else
-	{
-		return 0;
-	}
+	return m_pixelsize * static_cast<int>(m_tiles->GetTileHeight());
 }
 
 wxCoord SpriteFrameEditorCtrl::OnGetColumnWidth(size_t /*column*/) const
 {
-	if (m_sprite)
-	{
-		return wxCoord(m_pixelsize * m_sprite->GetTileWidth());
-	}
-	else
-	{
-		return 0;
-	}
+	return m_pixelsize * static_cast<int>(m_tiles->GetTileWidth());
 }
 
 void SpriteFrameEditorCtrl::ClearSelections()
@@ -234,7 +214,7 @@ void SpriteFrameEditorCtrl::MoveSelectionDown()
 	do
 	{
 		++y;
-	} while (y <= MAX_HEIGHT && !IsTileInSprite(x + y * MAX_WIDTH));
+	} while (y < MAX_HEIGHT && !IsTileInSprite(x + y * MAX_WIDTH));
 	if (y < MAX_HEIGHT)
 	{
 		SelectTile(x + y * MAX_WIDTH);
@@ -293,6 +273,7 @@ void SpriteFrameEditorCtrl::MoveSubSpriteUp()
 		{
 			PushUndo();
 			orig_s = new_s;
+			UpdateSubSprites();
 			FireEvent(EVT_SUBSPRITE_UPDATE);
 		}
 	}
@@ -314,6 +295,7 @@ void SpriteFrameEditorCtrl::MoveSubSpriteDown()
 		{
 			PushUndo();
 			orig_s = new_s;
+			UpdateSubSprites();
 			FireEvent(EVT_SUBSPRITE_UPDATE);
 		}
 	}
@@ -335,6 +317,7 @@ void SpriteFrameEditorCtrl::MoveSubSpriteLeft()
 		{
 			PushUndo();
 			orig_s = new_s;
+			UpdateSubSprites();
 			FireEvent(EVT_SUBSPRITE_UPDATE);
 		}
 	}
@@ -356,6 +339,7 @@ void SpriteFrameEditorCtrl::MoveSubSpriteRight()
 		{
 			PushUndo();
 			orig_s = new_s;
+			UpdateSubSprites();
 			FireEvent(EVT_SUBSPRITE_UPDATE);
 		}
 	}
@@ -378,6 +362,7 @@ void SpriteFrameEditorCtrl::ExpandSubSpriteWidth()
 	{
 		PushUndo();
 		orig_s = new_s;
+		UpdateSubSprites();
 		FireEvent(EVT_SUBSPRITE_UPDATE);
 	}
 }
@@ -399,6 +384,7 @@ void SpriteFrameEditorCtrl::ContractSubSpriteWidth()
 	{
 		PushUndo();
 		orig_s = new_s;
+		UpdateSubSprites();
 		FireEvent(EVT_SUBSPRITE_UPDATE);
 	}
 }
@@ -420,6 +406,7 @@ void SpriteFrameEditorCtrl::ExpandSubSpriteHeight()
 	{
 		PushUndo();
 		orig_s = new_s;
+		UpdateSubSprites();
 		FireEvent(EVT_SUBSPRITE_UPDATE);
 	}
 }
@@ -441,6 +428,7 @@ void SpriteFrameEditorCtrl::ContractSubSpriteHeight()
 	{
 		PushUndo();
 		orig_s = new_s;
+		UpdateSubSprites();
 		FireEvent(EVT_SUBSPRITE_UPDATE);
 	}
 }
@@ -507,6 +495,7 @@ void SpriteFrameEditorCtrl::SelectPrevSubSprite()
 
 void SpriteFrameEditorCtrl::ClearCell()
 {
+	if (!IsSelectionValid()) return;
 	const auto blank = Landstalker::ByteVector(m_tiles->GetTileWidth() * m_tiles->GetTileHeight());
 	if (m_tiles->GetTile(GetSelectedTile()) == blank)
 	{
@@ -526,11 +515,13 @@ void SpriteFrameEditorCtrl::CutCell()
 
 void SpriteFrameEditorCtrl::CopyCell()
 {
+	if (!IsSelectionValid()) return;
 	m_clipboard = m_tiles->GetTile(GetSelectedTile());
 }
 
 void SpriteFrameEditorCtrl::PasteCell()
 {
+	if (!IsSelectionValid()) return;
 	if (m_clipboard.size() == m_tiles->GetTileWidth() * m_tiles->GetTileHeight())
 	{
 		if (m_tiles->GetTile(GetSelectedTile()) == m_clipboard)
@@ -546,19 +537,21 @@ void SpriteFrameEditorCtrl::PasteCell()
 
 void SpriteFrameEditorCtrl::SwapCell()
 {
-	if (m_pendingswap == -1)
+	if (!IsSelectionValid()) return;
+	if (!IsTileInSprite(m_pendingswap))
 	{
 		m_pendingswap = m_selectedtile;
 	}
 	else
 	{
-		if (m_pendingswap != m_selectedtile)
+		if (m_pendingswap != m_selectedtile && m_tiles->GetTilePixels(m_pendingswap) != m_tiles->GetTilePixels(m_selectedtile))
 		{
 			PushUndo();
-			m_swapbuffer = m_tiles->GetTilePixels(m_pendingswap);
+			const auto swapbuffer = m_tiles->GetTilePixels(m_pendingswap);
 			m_tiles->SetTile(m_pendingswap, m_tiles->GetTilePixels(m_selectedtile));
-			m_tiles->SetTile(m_selectedtile, m_swapbuffer);
-			FireEvent(EVT_SPRITE_FRAME_CHANGE, std::to_string(m_pendingswap));
+			m_tiles->SetTile(m_selectedtile, swapbuffer);
+			RedrawTiles(m_pendingswap);
+			RedrawTiles(m_selectedtile);
 			FireEvent(EVT_SPRITE_FRAME_CHANGE, std::to_string(GetSelectedTile().GetIndex()));
 		}
 		m_pendingswap = -1;
@@ -567,17 +560,19 @@ void SpriteFrameEditorCtrl::SwapCell()
 
 bool SpriteFrameEditorCtrl::CanUndo() const
 {
-	return !m_undo_stack.empty();
+	return m_stroke_dirty || m_sel_floating || m_shape_active || !m_undo_stack.empty();
 }
 
 bool SpriteFrameEditorCtrl::CanRedo() const
 {
-	return !m_redo_stack.empty();
+	return !HasCapture() && !m_drawing && !m_sel_floating && !m_redo_stack.empty();
 }
 
 void SpriteFrameEditorCtrl::Undo()
 {
-	if (!m_sprite || !m_tiles || m_undo_stack.empty())
+	if (m_sel_drag != SelDrag::None) { CancelSelectionDrag(); m_drawing = false; return; }
+	if ((m_sel_floating || m_shape_active || m_stroke_dirty) && CancelActiveDrawOp()) return;
+	if (!m_sprite || !m_tiles || HasCapture() || m_undo_stack.empty())
 	{
 		return;
 	}
@@ -589,7 +584,7 @@ void SpriteFrameEditorCtrl::Undo()
 
 void SpriteFrameEditorCtrl::Redo()
 {
-	if (!m_sprite || !m_tiles || m_redo_stack.empty())
+	if (!m_sprite || !m_tiles || !CanRedo())
 	{
 		return;
 	}
@@ -643,12 +638,28 @@ SpriteFrameEditorCtrl::UndoState SpriteFrameEditorCtrl::MakeUndoState() const
 void SpriteFrameEditorCtrl::RestoreUndoState(const UndoState& state)
 {
 	// Any selection or pending float refers to canvas content that is about to change.
+	RefreshSelectionRect(m_sel_rect);
 	m_sel_rect = wxRect();
 	m_sel_floating = false;
 	m_sel_from_paste = false;
 	m_float_bmp.reset();
 	m_float_data.clear();
 	m_pending_sync.clear();
+	m_pendingswap = -1;
+	if (state.subsprites == m_sprite->GetSubSprites())
+	{
+		// Same layout, so unchanged tiles keep their position and shading.
+		Landstalker::Tileset restored(state.tiles, false);
+		for (int i = 0; i < MAX_SIZE; ++i)
+		{
+			auto& current = m_tiles->GetTilePixels(i);
+			auto& previous = restored.GetTilePixels(i);
+			if (current == previous) continue;
+			current.swap(previous);
+			RedrawTiles(i);
+		}
+		return;
+	}
 	m_tiles->SetBits(state.tiles, false);
 	m_sprite->SetSubSprites(state.subsprites);
 	// The sprite's own tileset is always derived from the canvas and the subsprite layout.
@@ -658,7 +669,6 @@ void SpriteFrameEditorCtrl::RestoreUndoState(const UndoState& state)
 	{
 		m_selected_subsprite = -1;
 	}
-	m_pendingswap = -1;
 	ForceRedraw();
 }
 
@@ -680,8 +690,10 @@ void SpriteFrameEditorCtrl::SetMode(Mode mode)
 	m_drawing = false;
 	m_hoveredpixel = { -1, -1 };
 	m_mode = mode;
+	m_pendingswap = -1;
+	m_hovered_subsprite = -1;
 	SetMouseCursor(wxStockCursor::wxCURSOR_ARROW);
-	Refresh();
+	Refresh(false);
 }
 
 SpriteFrameEditorCtrl::Mode SpriteFrameEditorCtrl::GetMode() const
@@ -693,6 +705,9 @@ void SpriteFrameEditorCtrl::SetDrawTool(Tool tool)
 {
 	if (m_tool != tool)
 	{
+		EndStroke();
+		m_drawing = false;
+		if (IsPixelHoverValid()) RefreshGlobalPixel(m_hoveredpixel);
 		CancelShape();
 		if (m_sel_drag != SelDrag::None)
 		{
@@ -711,9 +726,10 @@ SpriteFrameEditorCtrl::Tool SpriteFrameEditorCtrl::GetDrawTool() const
 
 void SpriteFrameEditorCtrl::SetPrimaryColour(uint8_t colour)
 {
-	if (colour < 16)
+	if (colour < 16 && m_primary_colour != colour)
 	{
 		m_primary_colour = colour;
+		if (IsPixelHoverValid()) RefreshGlobalPixel(m_hoveredpixel);
 	}
 }
 
@@ -724,9 +740,10 @@ uint8_t SpriteFrameEditorCtrl::GetPrimaryColour() const
 
 void SpriteFrameEditorCtrl::SetSecondaryColour(uint8_t colour)
 {
-	if (colour < 16)
+	if (colour < 16 && m_secondary_colour != colour)
 	{
 		m_secondary_colour = colour;
+		if (IsPixelHoverValid()) RefreshGlobalPixel(m_hoveredpixel);
 	}
 }
 
@@ -753,6 +770,7 @@ int SpriteFrameEditorCtrl::GetColourAtPixel(const wxPoint& pixel) const
 	}
 	const int tw = static_cast<int>(m_tiles->GetTileWidth());
 	const int th = static_cast<int>(m_tiles->GetTileHeight());
+	if (pixel.x >= MAX_WIDTH * tw || pixel.y >= MAX_HEIGHT * th) return -1;
 	const int tile = (pixel.x / tw) + (pixel.y / th) * MAX_WIDTH;
 	if ((tile >= static_cast<int>(m_tiles->GetTileCount())) || !IsTileInSprite(tile))
 	{
@@ -905,6 +923,7 @@ void SpriteFrameEditorCtrl::DoSubSpriteDrag(const wxPoint& logical)
 		m_drag_undo_pushed = true;
 	}
 	s = new_s;
+	UpdateSubSprites();
 	FireEvent(EVT_SUBSPRITE_UPDATE);
 }
 
@@ -1002,6 +1021,7 @@ void SpriteFrameEditorCtrl::DoSubSpriteResize(const wxPoint& logical)
 		m_drag_undo_pushed = true;
 	}
 	s = new_s;
+	UpdateSubSprites();
 	FireEvent(EVT_SUBSPRITE_UPDATE);
 }
 
@@ -1136,12 +1156,6 @@ void SpriteFrameEditorCtrl::MouseDrawMove(const wxPoint& logical)
 	}
 	if (m_drawing && (m_tool == Tool::Pencil))
 	{
-		if (!m_stroke_dirty)
-		{
-			// Provisional snapshot: pushed to the undo stack only once this stroke
-			// actually changes a pixel.
-			m_stroke_snapshot = MakeUndoState();
-		}
 		const uint8_t colour = m_secondary_active ? m_secondary_colour : m_primary_colour;
 		bool changed = false;
 		wxRect damage;
@@ -1160,11 +1174,6 @@ void SpriteFrameEditorCtrl::MouseDrawMove(const wxPoint& logical)
 		m_last_drawn = wxPoint(gx, gy);
 		if (changed)
 		{
-			if (!m_stroke_dirty)
-			{
-				PushUndoState(std::move(m_stroke_snapshot));
-			}
-			m_stroke_dirty = true;
 			// Once per motion sample, not per pixel: keeps the sprite tileset fresh for
 			// the animation preview even mid-stroke.
 			FlushSpriteTileSync();
@@ -1194,6 +1203,12 @@ bool SpriteFrameEditorCtrl::PaintGlobalPixel(int gx, int gy, uint8_t colour, wxR
 	if ((idx >= pixels.size()) || (pixels[idx] == colour))
 	{
 		return false;
+	}
+	if (m_drawing && m_tool == Tool::Pencil && !m_stroke_dirty)
+	{
+		// Only snapshot on the first actual change. A cancelled stroke keeps redo history.
+		m_stroke_snapshot = MakeUndoState();
+		m_stroke_dirty = true;
 	}
 	pixels[idx] = colour;
 	// The canvas is the master copy; the sprite's own tileset is brought back in step once
@@ -1424,15 +1439,8 @@ void SpriteFrameEditorCtrl::CancelStroke()
 		return;
 	}
 	m_stroke_dirty = false;
-	m_pending_sync.clear();
-	if (!m_undo_stack.empty())
-	{
-		// The stroke pushed its pre-state when its first pixel landed; pop that back
-		// without disturbing the redo stack.
-		auto state = std::move(m_undo_stack.back());
-		m_undo_stack.pop_back();
-		RestoreUndoState(state);
-	}
+	RestoreUndoState(m_stroke_snapshot);
+	m_stroke_snapshot = {};
 }
 
 bool SpriteFrameEditorCtrl::CancelActiveDrawOp()
@@ -1452,6 +1460,7 @@ bool SpriteFrameEditorCtrl::CancelActiveDrawOp()
 	if (m_sel_drag != SelDrag::None)
 	{
 		CancelSelectionDrag();
+		m_drawing = false;
 		return true;
 	}
 	if (m_sel_floating)
@@ -1577,8 +1586,26 @@ void SpriteFrameEditorCtrl::UpdateSelectionDrag(int gx, int gy)
 	}
 }
 
+bool SpriteFrameEditorCtrl::SelectionFits(const std::vector<uint8_t>& pixels) const
+{
+	// A selection can straddle several pieces. Moving it across a gap must
+	// never erase source pixels that have no destination in the sprite.
+	const int tw = m_tiles->GetTileWidth(), th = m_tiles->GetTileHeight();
+	for (int y = 0; y < m_sel_rect.height; ++y)
+		for (int x = 0; x < m_sel_rect.width; ++x)
+			if (pixels[x + y * m_sel_rect.width] != SEL_TRANSPARENT &&
+			    !IsTileInSprite((m_sel_rect.x + x) / tw + (m_sel_rect.y + y) / th * MAX_WIDTH))
+				return false;
+	return true;
+}
+
 void SpriteFrameEditorCtrl::FinishSelectionDrag()
 {
+	if (m_sel_drag == SelDrag::Move && !m_sel_from_paste && !SelectionFits(m_float_data))
+	{
+		CancelSelectionDrag();
+		return;
+	}
 	if (HasCapture())
 	{
 		ReleaseMouse();
@@ -1615,6 +1642,7 @@ void SpriteFrameEditorCtrl::FinishSelectionDrag()
 	m_sel_drag = SelDrag::None;
 	m_sel_snapshot_valid = false;
 	m_sel_op_changed = false;
+	FireEvent(EVT_SPRITE_FRAME_SELECT, std::to_string(m_selectedtile));
 }
 
 void SpriteFrameEditorCtrl::CancelSelectionDrag()
@@ -1657,6 +1685,7 @@ void SpriteFrameEditorCtrl::CancelSelectionDrag()
 	m_sel_drag = SelDrag::None;
 	m_sel_snapshot_valid = false;
 	m_sel_op_changed = false;
+	FireEvent(EVT_SPRITE_FRAME_SELECT, std::to_string(m_selectedtile));
 }
 
 void SpriteFrameEditorCtrl::ClearPixelSelection(bool confirm_floating)
@@ -1849,8 +1878,9 @@ void SpriteFrameEditorCtrl::FlipSelection(bool horizontal)
 		RefreshSelectionRect(m_sel_rect);
 		return;
 	}
-	auto snapshot = MakeUndoState();
 	const auto flipped = flip(ReadRect(m_sel_rect));
+	if (!SelectionFits(flipped)) return;
+	auto snapshot = MakeUndoState();
 	bool changed = false;
 	wxRect damage;
 	for (int y = 0; y < h; ++y)
@@ -2000,7 +2030,8 @@ void SpriteFrameEditorCtrl::DrawPixelSelection(wxDC& dc)
 	{
 		return;
 	}
-	if (m_sel_floating && (m_float_bmp != nullptr))
+	if (m_sel_floating && !m_float_bmp) RenderFloatBitmap();
+	if (m_sel_floating && m_float_bmp && m_float_bmp->IsOk())
 	{
 		wxMemoryDC mem(*m_float_bmp);
 		dc.StretchBlit(m_sel_rect.x * m_pixelsize, m_sel_rect.y * m_pixelsize,
@@ -2018,13 +2049,13 @@ void SpriteFrameEditorCtrl::DrawPixelSelection(wxDC& dc)
 	                 m_sel_rect.width * m_pixelsize + 1, m_sel_rect.height * m_pixelsize + 1);
 }
 
-void SpriteFrameEditorCtrl::OnDraw(wxDC& dc)
+void SpriteFrameEditorCtrl::OnDraw(wxDC& dc, const wxRegion& region)
 {
 	// Same pipeline as the tileset/blockset/map editors: tiles render at native resolution
 	// into m_tiles_bmp when data changes (patched per tile for pixel edits), and each paint
 	// is one scaled blit of the damaged cells plus overlays, clipped to the damaged area.
 	dc.SetBackground(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_APPWORKSPACE)));
-	if (!m_gd || (m_sprite == nullptr) || (m_tiles == nullptr))
+	if (!m_gd || !m_pal || !m_sprite || !m_tiles)
 	{
 		dc.Clear();
 		return;
@@ -2038,12 +2069,17 @@ void SpriteFrameEditorCtrl::OnDraw(wxDC& dc)
 		PatchTilesBitmap();
 	}
 	m_redraw_list.clear();
-	if (m_tiles_bmp == nullptr)
+	if (!m_tiles_bmp || !m_tiles_bmp->IsOk())
 	{
 		dc.Clear();
 		return;
 	}
 
+	for (wxRegionIterator it(region); it; ++it) DrawRegion(dc, it.GetRect());
+}
+
+void SpriteFrameEditorCtrl::DrawRegion(wxDC& dc, wxRect damage)
+{
 	const int tw = static_cast<int>(m_tiles->GetTileWidth());
 	const int th = static_cast<int>(m_tiles->GetTileHeight());
 	if ((m_cellwidth <= 0) || (m_cellheight <= 0))
@@ -2052,9 +2088,8 @@ void SpriteFrameEditorCtrl::OnDraw(wxDC& dc)
 		return;
 	}
 
-	wxRect damage = GetUpdateRegion().GetBox();
 	damage.Offset(GetVisibleColumnsBegin() * m_cellwidth, GetVisibleRowsBegin() * m_cellheight);
-	dc.SetClippingRegion(damage);
+	wxDCClipper clip(dc, damage);
 	dc.Clear();
 
 	const int sx = std::max(static_cast<int>(GetVisibleColumnsBegin()), damage.GetLeft() / m_cellwidth);
@@ -2106,8 +2141,10 @@ void SpriteFrameEditorCtrl::OnDraw(wxDC& dc)
 	DrawSubSpriteHandles(dc);
 	DrawPixelCursor(dc);
 	DrawShapePreview(dc);
-	DrawPixelSelection(dc);
-	if (m_enablehitbox)
+	if (HasPixelSelection() && damage.Intersects(wxRect(m_sel_rect.x * m_pixelsize, m_sel_rect.y * m_pixelsize,
+	    m_sel_rect.width * m_pixelsize + 1, m_sel_rect.height * m_pixelsize + 1)))
+		DrawPixelSelection(dc);
+	if (m_enablehitbox && m_sprite_id >= 0 && m_gd->GetSpriteData()->IsSprite(m_sprite_id))
 	{
 		auto hitbox = m_gd->GetSpriteData()->GetSpriteHitbox(m_sprite_id);
 		dc.SetPen(wxPen(*wxYELLOW, 1));
@@ -2137,41 +2174,12 @@ void SpriteFrameEditorCtrl::OnDraw(wxDC& dc)
 
 void SpriteFrameEditorCtrl::DrawOverlays(wxDC& dc, int sx, int ex, int sy, int ey)
 {
-	dc.SetTextForeground(wxColour(255, 255, 255));
-	dc.SetTextBackground(wxColour(150, 150, 150));
-	dc.SetBackgroundMode(wxSOLID);
-
-	if (m_pixelsize > 3)
-	{
-		m_border_pen->SetStyle(wxPENSTYLE_SOLID);
-	}
-	else
-	{
-		m_border_pen->SetStyle(wxPENSTYLE_TRANSPARENT);
-	}
-
-	for (int y = sy; y < ey; ++y)
-	{
-		for (int x = sx; x < ex; ++x)
-		{
-			if (m_enableborders)
-			{
-				dc.SetPen(*m_border_pen);
-				dc.SetBrush(*wxTRANSPARENT_BRUSH);
-				dc.DrawRectangle({ x * m_cellwidth, y * m_cellheight, m_cellwidth + 1, m_cellheight + 1 });
-			}
-			if (m_enabletilenumbers)
-			{
-				const int pos = x + y * MAX_WIDTH;
-				auto label = (wxString::Format("%03d", pos));
-				auto extent = dc.GetTextExtent(label);
-				if ((extent.GetWidth() < m_cellwidth - 2) && (extent.GetHeight() < m_cellheight - 2))
-				{
-					dc.DrawText(label, { x * m_cellwidth + 2, y * m_cellheight + 2 });
-				}
-			}
-		}
-	}
+	if (!m_enableborders || m_pixelsize <= 3) return;
+	dc.SetPen(*m_border_pen);
+	for (int x = sx; x <= ex; ++x)
+		dc.DrawLine(x * m_cellwidth, sy * m_cellheight, x * m_cellwidth, ey * m_cellheight + 1);
+	for (int y = sy; y <= ey; ++y)
+		dc.DrawLine(sx * m_cellwidth, y * m_cellheight, ex * m_cellwidth + 1, y * m_cellheight);
 }
 
 void SpriteFrameEditorCtrl::PatchTilesBitmap()
@@ -2229,27 +2237,28 @@ void SpriteFrameEditorCtrl::PatchTilesBitmap()
 
 void SpriteFrameEditorCtrl::OnPaint(wxPaintEvent& /*evt*/)
 {
-	wxBufferedPaintDC dc(this);
-	this->PrepareDC(dc);
-	this->OnDraw(dc);
+	const auto region = TilePaint::UpdateRegion(*this);
+	wxAutoBufferedPaintDC dc(this);
+	PrepareDC(dc);
+	OnDraw(dc, region);
 }
 
 void SpriteFrameEditorCtrl::OnSize(wxSizeEvent& evt)
 {
-	this->GetClientSize(&m_ctrlwidth, &m_ctrlheight);
-	if (UpdateRowCount())
-	{
-		ForceRedraw();
-	}
+	UpdateCellSize();
 	wxVarHScrollHelper::HandleOnSize(evt);
 	wxVarVScrollHelper::HandleOnSize(evt);
-	ScrollToRow(std::max<int>(0U, (m_rows - GetVisibleRowsEnd() + GetVisibleRowsBegin()) / 2 - 4));
-	ScrollToColumn(1 + std::max<int>(0U, (m_columns - GetVisibleColumnsEnd() + GetVisibleColumnsBegin()) / 2 - 2));
+	const int visibleRows = static_cast<int>(GetVisibleRowsEnd() - GetVisibleRowsBegin());
+	const int visibleColumns = static_cast<int>(GetVisibleColumnsEnd() - GetVisibleColumnsBegin());
+	ScrollToRow(std::max(0, (m_rows - visibleRows) / 2 - 4));
+	ScrollToColumn(std::max(0, (m_columns - visibleColumns) / 2 - 1));
 	Refresh(false);
 }
 
 void SpriteFrameEditorCtrl::OnMouseDown(wxMouseEvent& evt)
 {
+	if (!m_sprite || HasCapture()) return;
+	SetFocus();
 	if ((m_mode == Mode::DRAW) && (m_sprite != nullptr))
 	{
 		m_drawing = true;
@@ -2336,6 +2345,9 @@ void SpriteFrameEditorCtrl::OnMouseUp(wxMouseEvent& evt)
 	}
 	if (m_mode == Mode::DRAW)
 	{
+		if (m_drawing && !evt.RightIsDown() && !evt.LeftIsDown() &&
+		    (m_tool == Tool::Pencil || m_shape_active || m_sel_drag != SelDrag::None))
+			MouseDrawMove(MouseToLogical(evt.GetPosition()));
 		if (evt.LeftUp() && (m_sel_drag != SelDrag::None))
 		{
 			if (evt.RightIsDown())
@@ -2369,6 +2381,7 @@ void SpriteFrameEditorCtrl::OnMouseUp(wxMouseEvent& evt)
 		}
 		if (evt.RightUp())
 		{
+			if (m_secondary_active && IsPixelHoverValid()) RefreshGlobalPixel(m_hoveredpixel);
 			m_secondary_active = false;
 			if (!evt.LeftIsDown())
 			{
@@ -2394,6 +2407,7 @@ void SpriteFrameEditorCtrl::EndStroke()
 	if (m_stroke_dirty)
 	{
 		m_stroke_dirty = false;
+		PushUndoState(std::move(m_stroke_snapshot));
 		FlushSpriteTileSync();
 		FireEvent(EVT_SPRITE_FRAME_CHANGE, std::to_string(m_selectedtile));
 	}
@@ -2401,14 +2415,12 @@ void SpriteFrameEditorCtrl::EndStroke()
 
 void SpriteFrameEditorCtrl::OnCaptureLost(wxMouseCaptureLostEvent& /*evt*/)
 {
-	// Capture already gone - just drop the drag state.
-	m_dragging_subsprite = false;
-	m_resizing_subsprite = false;
-	m_drag_subsprite = -1;
-	m_drag_edges = 0;
-	m_sel_drag = SelDrag::None;
-	m_sel_snapshot_valid = false;
-	m_sel_op_changed = false;
+	if (m_sel_drag != SelDrag::None) CancelSelectionDrag();
+	EndSubSpriteDrag();
+	CancelShape();
+	EndStroke();
+	m_drawing = m_secondary_active = false;
+	m_last_drawn = { -1, -1 };
 }
 
 void SpriteFrameEditorCtrl::EndSubSpriteDrag()
@@ -2425,6 +2437,8 @@ void SpriteFrameEditorCtrl::EndSubSpriteDrag()
 
 void SpriteFrameEditorCtrl::OnRightDown(wxMouseEvent& evt)
 {
+	if (HasCapture()) return;
+	SetFocus();
 	if ((m_mode == Mode::DRAW) && (m_sprite != nullptr))
 	{
 		m_drawing = true;
@@ -2455,7 +2469,7 @@ void SpriteFrameEditorCtrl::OnRightDown(wxMouseEvent& evt)
 	add->Enable((tile >= 0) && (ss <= 0) &&
 		(m_sprite->GetSubSpriteCount() < Landstalker::SpriteFrame::MAX_SUBSPRITES));
 	auto* del = menu.Append(wxID_ANY, "Delete Subsprite\tDel");
-	del->Enable(ss > 0);
+	del->Enable(ss > 0 && m_sprite->GetSubSpriteCount() > 1);
 	menu.Bind(wxEVT_MENU, [this, tx, ty](wxCommandEvent&) { AddSubSpriteAt(tx, ty); }, add->GetId());
 	menu.Bind(wxEVT_MENU, [this, ss](wxCommandEvent&) { FireEvent(EVT_SUBSPRITE_DELETE, ss); }, del->GetId());
 	PopupMenu(&menu);
@@ -2481,6 +2495,7 @@ void SpriteFrameEditorCtrl::AddSubSpriteAt(int tx, int ty)
 	auto& s = m_sprite->AddSubSpriteBefore(0);
 	s = new_s;
 	m_selected_subsprite = 1;
+	UpdateSubSprites();
 	FireEvent(EVT_SUBSPRITE_UPDATE);
 	FireEvent(EVT_SUBSPRITE_SELECT, 1);
 }
@@ -2523,8 +2538,9 @@ void SpriteFrameEditorCtrl::OnMouseMove(wxMouseEvent& evt)
 			const int hovered_subsprite = (tile >= 0) ? GetSubspriteAt(tile) : -1;
 			if (hovered_subsprite != m_hovered_subsprite)
 			{
+				RefreshSubSprite(m_hovered_subsprite);
 				m_hovered_subsprite = hovered_subsprite;
-				Refresh();
+				RefreshSubSprite(m_hovered_subsprite);
 			}
 			UpdateSubSpriteCursor(logical);
 		}
@@ -2547,8 +2563,9 @@ void SpriteFrameEditorCtrl::OnMouseMove(wxMouseEvent& evt)
 	{
 		// Only the subsprite border highlight changes, and that is repainted as an overlay -
 		// no need to re-render any tiles.
+		RefreshSubSprite(m_hovered_subsprite);
 		m_hovered_subsprite = hovered_subsprite;
-		Refresh();
+		RefreshSubSprite(m_hovered_subsprite);
 	}
 	if (hovered_subsprite > 0 && (evt.GetModifiers() & wxMOD_CONTROL) > 0)
 	{
@@ -2601,8 +2618,9 @@ void SpriteFrameEditorCtrl::OnMouseLeave(wxMouseEvent& evt)
 	}
 	if (m_hovered_subsprite != -1)
 	{
+		RefreshSubSprite(m_hovered_subsprite);
 		m_hovered_subsprite = -1;
-		Refresh();
+		RefreshSubSprite(m_hovered_subsprite);
 	}
 	evt.Skip();
 }
@@ -2634,18 +2652,19 @@ void SpriteFrameEditorCtrl::OnMouseEnter(wxMouseEvent& evt)
 	evt.Skip();
 }
 
-void SpriteFrameEditorCtrl::OnTilesetFocus(wxFocusEvent& evt)
-{
-	FireEvent(EVT_SPRITE_FRAME_ACTIVATE, "");
-	evt.Skip();
-}
-
 bool SpriteFrameEditorCtrl::HandleKeyDown(int key, int modifiers)
 {
+	if (!m_sprite) return false;
+	if (HasCapture() && key != WXK_ESCAPE) return true;
 	const bool pixel_select = (m_mode == Mode::DRAW) && (m_tool == Tool::PixelSelect);
 	switch (key)
 	{
+	case WXK_RETURN:
+		if (!pixel_select || !m_sel_floating) return false;
+		ClearPixelSelection(true);
+		break;
 	case WXK_ESCAPE:
+		m_pendingswap = -1;
 		// In draw mode Esc cancels whatever is in flight (shape, stroke, drag, pending
 		// paste), then clears the pixel selection; otherwise the subsprite selection.
 		if ((m_mode == Mode::DRAW) && CancelActiveDrawOp())
@@ -2783,7 +2802,7 @@ bool SpriteFrameEditorCtrl::HandleKeyDown(int key, int modifiers)
 			{
 				FillSelection(m_secondary_colour);
 			}
-			else
+			else if (m_mode == Mode::SELECT)
 			{
 				ClearCell();
 			}
@@ -2824,7 +2843,7 @@ bool SpriteFrameEditorCtrl::HandleKeyDown(int key, int modifiers)
 			{
 				CutSelection();
 			}
-			else
+			else if (m_mode == Mode::SELECT)
 			{
 				CutCell();
 			}
@@ -2838,7 +2857,7 @@ bool SpriteFrameEditorCtrl::HandleKeyDown(int key, int modifiers)
 			{
 				CopySelection();
 			}
-			else
+			else if (m_mode == Mode::SELECT)
 			{
 				CopyCell();
 			}
@@ -2852,7 +2871,7 @@ bool SpriteFrameEditorCtrl::HandleKeyDown(int key, int modifiers)
 			{
 				PastePixels();
 			}
-			else
+			else if (m_mode == Mode::SELECT)
 			{
 				PasteCell();
 			}
@@ -2881,7 +2900,7 @@ bool SpriteFrameEditorCtrl::HandleKeyDown(int key, int modifiers)
 		break;
 	case 'p':
 	case 'P':
-		if (modifiers == wxMOD_CONTROL)
+		if (modifiers == wxMOD_CONTROL && m_mode == Mode::SELECT)
 		{
 			SwapCell();
 		}
@@ -2915,19 +2934,11 @@ bool SpriteFrameEditorCtrl::HandleKeyDown(int key, int modifiers)
 
 int SpriteFrameEditorCtrl::ConvertXYToTile(const wxPoint& point)
 {
-	wxPoint c = point;
-	c.x += GetVisibleColumnsBegin() * m_tiles->GetTileWidth() * m_pixelsize;
-	c.y += GetVisibleRowsBegin() * m_tiles->GetTileHeight() * m_pixelsize;
-	auto p = ScreenToSpriteXY(c);
-	p.x += ORIGIN_X * m_tiles->GetTileWidth();
-	p.y += ORIGIN_Y * m_tiles->GetTileHeight();
-	p.x /= static_cast<int>(m_tiles->GetTileWidth());
-	p.y /= static_cast<int>(m_tiles->GetTileHeight());
-	if(p.x >= 0 && p.x < MAX_WIDTH && p.y >= 0 && p.y < MAX_HEIGHT)
-	{
-		return p.y * MAX_WIDTH + p.x;
-	}
-	return -1;
+	const auto pixel = MouseToLogical(point);
+	if (pixel.x < 0 || pixel.y < 0 || m_cellwidth <= 0 || m_cellheight <= 0) return -1;
+	const int x = pixel.x / m_cellwidth;
+	const int y = pixel.y / m_cellheight;
+	return x < MAX_WIDTH && y < MAX_HEIGHT ? y * MAX_WIDTH + x : -1;
 }
 
 wxPoint SpriteFrameEditorCtrl::ConvertTileToXY(int tile) const
@@ -2945,53 +2956,9 @@ wxPoint SpriteFrameEditorCtrl::SpriteToScreenXY(wxPoint sprite)
 	return wxPoint((sprite.x + 0x80) * m_pixelsize, (sprite.y + 0x80) * m_pixelsize);
 }
 
-wxPoint SpriteFrameEditorCtrl::ScreenToSpriteXY(wxPoint screen)
-{
-	return wxPoint(screen.x / m_pixelsize - 0x80, screen.y / m_pixelsize - 0x80 );
-}
-
 bool SpriteFrameEditorCtrl::IsTileInSprite(int tile) const
 {
-	int x = tile % MAX_WIDTH - ORIGIN_X;
-	int y = tile / MAX_WIDTH - ORIGIN_Y;
-	for (const auto& s : m_sprite->GetSubSprites())
-	{
-		int sxb = s.x / static_cast<int>(m_tiles->GetTileWidth());
-		int syb = s.y / static_cast<int>(m_tiles->GetTileHeight());
-		int sxe = sxb + static_cast<int>(s.w);
-		int sye = syb + static_cast<int>(s.h);
-		if (x >= sxb && x < sxe && y >= syb && y < sye)
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
-int SpriteFrameEditorCtrl::GetSpriteTileNum(int tile)
-{
-	int tx = tile % MAX_WIDTH - ORIGIN_X;
-	int ty = tile / MAX_WIDTH - ORIGIN_Y;
-	int tc = 0;
-	for (const auto& s : m_sprite->GetSubSprites())
-	{
-		int sxb = s.x / static_cast<int>(m_tiles->GetTileWidth());
-		int syb = s.y / static_cast<int>(m_tiles->GetTileHeight());
-		int sxe = sxb + static_cast<int>(s.w);
-		int sye = syb + static_cast<int>(s.h);
-		for (int x = sxb; x < sxe; ++x)
-		{
-			for (int y = syb; y < sye; ++y)
-			{
-				if (tx == x && ty == y)
-				{
-					return tc;
-				}
-				++tc;
-			}
-		}
-	}
-	return -1;
+	return GetSubspriteAt(tile) > 0;
 }
 
 void SpriteFrameEditorCtrl::UpdateTileBuffer()
@@ -3008,7 +2975,9 @@ void SpriteFrameEditorCtrl::UpdateTileBuffer()
 		{
 			for (int y = syb; y < sye; ++y)
 			{
-				m_tiles->SetTile(y * MAX_WIDTH + x, m_sprite->GetTileset()->GetTile(cur_tile++));
+				if (x >= 0 && x < MAX_WIDTH && y >= 0 && y < MAX_HEIGHT && cur_tile < static_cast<int>(m_sprite->GetTileCount()))
+					m_tiles->SetTile(y * MAX_WIDTH + x, m_sprite->GetTileset()->GetTile(cur_tile));
+				++cur_tile;
 			}
 		}
 	}
@@ -3028,7 +2997,7 @@ void SpriteFrameEditorCtrl::UpdateSpriteTile(int tile)
 			for (int y = syb; y < sye; ++y)
 			{
 				int tpos = y * MAX_WIDTH + x;
-				if (tile == tpos)
+				if (x >= 0 && x < MAX_WIDTH && y >= 0 && y < MAX_HEIGHT && tile == tpos)
 				{
 					m_sprite->GetTileset()->SetTile(cur_tile, m_tiles->GetTile(tpos));
 					return;
@@ -3056,24 +3025,18 @@ void SpriteFrameEditorCtrl::UpdateAllSpriteTiles()
 			for (int y = syb; y < sye; ++y)
 			{
 				int tpos = y * MAX_WIDTH + x;
-				m_sprite->GetTileset()->SetTile(cur_tile++, m_tiles->GetTile(tpos));
+				if (x >= 0 && x < MAX_WIDTH && y >= 0 && y < MAX_HEIGHT)
+					m_sprite->GetTileset()->SetTile(cur_tile, m_tiles->GetTile(tpos));
+				++cur_tile;
 			}
 		}
 	}
 }
 
-bool SpriteFrameEditorCtrl::UpdateRowCount()
+void SpriteFrameEditorCtrl::UpdateCellSize()
 {
-	if (m_sprite == nullptr)
-	{
-		return false;
-	}
-	const int cw = m_pixelsize * static_cast<int>(m_sprite->GetTileWidth());
-	const int ch = m_pixelsize * static_cast<int>(m_sprite->GetTileHeight());
-	const bool changed = (cw != m_cellwidth) || (ch != m_cellheight);
-	m_cellwidth = cw;
-	m_cellheight = ch;
-	return changed;
+	m_cellwidth = OnGetColumnWidth(0);
+	m_cellheight = OnGetRowHeight(0);
 }
 
 void SpriteFrameEditorCtrl::RenderTilesBitmap()
@@ -3111,6 +3074,18 @@ void SpriteFrameEditorCtrl::RenderTilesBitmap()
 	m_tiles_bmp_dirty = false;
 }
 
+void SpriteFrameEditorCtrl::RefreshSubSprite(int selection)
+{
+	if (!m_sprite || selection <= 0 || selection > static_cast<int>(m_sprite->GetSubSpriteCount())) return;
+	const auto& sub = m_sprite->GetSubSprite(selection - 1);
+	auto origin = SpriteToScreenXY({sub.x, sub.y});
+	origin.x -= static_cast<int>(GetVisibleColumnsBegin()) * m_cellwidth;
+	origin.y -= static_cast<int>(GetVisibleRowsBegin()) * m_cellheight;
+	wxRect rect(origin, wxSize(sub.w * m_cellwidth, sub.h * m_cellheight));
+	rect.Inflate(12);
+	if (rect.Intersects(GetClientRect())) RefreshRect(rect, false);
+}
+
 void SpriteFrameEditorCtrl::RefreshTileRect(int tile)
 {
 	// Repaints a single cell. Hover changes happen on every mouse move, and a full-window
@@ -3123,7 +3098,7 @@ void SpriteFrameEditorCtrl::RefreshTileRect(int tile)
 	            ((tile / MAX_WIDTH) - GetVisibleRowsBegin()) * m_cellheight,
 	            m_cellwidth + 1, m_cellheight + 1);
 	rect.Inflate(1, 1);
-	RefreshRect(rect);
+	if (rect.Intersects(GetClientRect())) RefreshRect(rect, false);
 }
 
 void SpriteFrameEditorCtrl::DrawSelectionBorders(wxDC& dc)
@@ -3190,9 +3165,9 @@ void SpriteFrameEditorCtrl::InitialiseBrushesAndPens()
 void SpriteFrameEditorCtrl::ForceRedraw()
 {
 	m_tiles_bmp_dirty = true;
-	wxVarHScrollHelper::RefreshAll();
-	wxVarVScrollHelper::RefreshAll();
-	Refresh();
+	m_float_bmp.reset();
+	m_redraw_list.clear();
+	Refresh(false);
 }
 
 const Landstalker::Palette& SpriteFrameEditorCtrl::GetSelectedPalette()
@@ -3211,9 +3186,12 @@ void SpriteFrameEditorCtrl::SetMouseCursor(wxStockCursor cursor)
 
 void SpriteFrameEditorCtrl::SetPixelSize(int n)
 {
+	n = std::clamp(n, 1, 8);
+	if (m_pixelsize == n) return;
 	m_pixelsize = n;
-	UpdateRowCount();
-	ForceRedraw();
+	UpdateCellSize();
+	wxVarHScrollHelper::RefreshAll();
+	wxVarVScrollHelper::RefreshAll();
 }
 
 int SpriteFrameEditorCtrl::GetPixelSize() const
@@ -3223,31 +3201,28 @@ int SpriteFrameEditorCtrl::GetPixelSize() const
 
 int SpriteFrameEditorCtrl::GetTilemapSize() const
 {
-	return m_sprite->GetTileCount();
+	return m_sprite ? m_sprite->GetTileCount() : 0;
 }
 
 bool SpriteFrameEditorCtrl::GetCompressed() const
 {
-	return m_sprite->GetCompressed();
+	return m_sprite && m_sprite->GetCompressed();
 }
 
 void SpriteFrameEditorCtrl::SetActivePalette(const std::shared_ptr<Landstalker::Palette> pal)
 {
+	if (!pal || !pal->ColourInRange(15)) return;
 	m_pal = pal;
 	ForceRedraw();
 }
 
 void SpriteFrameEditorCtrl::SelectSubSprite(int sel)
 {
-	if (sel > 0 && sel <= static_cast<int>(m_sprite->GetSubSpriteCount()))
-	{
-		m_selected_subsprite = sel;
-	}
-	else
-	{
-		m_selected_subsprite = -1;
-	}
-	Refresh();
+	if (!m_sprite || sel <= 0 || sel > static_cast<int>(m_sprite->GetSubSpriteCount())) sel = -1;
+	if (sel == m_selected_subsprite) return;
+	RefreshSubSprite(m_selected_subsprite);
+	m_selected_subsprite = sel;
+	RefreshSubSprite(sel);
 }
 
 int SpriteFrameEditorCtrl::GetSelectedSubSprite() const
@@ -3262,8 +3237,7 @@ int SpriteFrameEditorCtrl::GetHoveredSubSprite() const
 
 void SpriteFrameEditorCtrl::ClearSubSpriteSelection()
 {
-	m_selected_subsprite = -1;
-	Refresh();
+	SelectSubSprite(-1);
 }
 
 std::shared_ptr<Landstalker::Tileset> SpriteFrameEditorCtrl::GetTileset()
@@ -3317,7 +3291,7 @@ void SpriteFrameEditorCtrl::SetAlphaEnabled(bool enabled)
 	if (m_enablealpha != enabled)
 	{
 		m_enablealpha = enabled;
-		ForceRedraw();
+		Refresh(false);
 	}
 }
 
@@ -3331,7 +3305,7 @@ void SpriteFrameEditorCtrl::SetBordersEnabled(bool enabled)
 	if (m_enableborders != enabled)
 	{
 		m_enableborders = enabled;
-		ForceRedraw();
+		Refresh(false);
 	}
 }
 
@@ -3345,7 +3319,7 @@ void SpriteFrameEditorCtrl::SetHitboxEnabled(bool enabled)
 	if (m_enablehitbox != enabled)
 	{
 		m_enablehitbox = enabled;
-		ForceRedraw();
+		Refresh(false);
 	}
 }
 
@@ -3408,30 +3382,22 @@ int SpriteFrameEditorCtrl::GetFirstTile() const
 
 int SpriteFrameEditorCtrl::GetSubspriteAt(int tile) const
 {
+	if (!m_sprite || tile < 0 || tile >= MAX_SIZE) return -1;
+	const int x = tile % MAX_WIDTH - ORIGIN_X;
+	const int y = tile / MAX_WIDTH - ORIGIN_Y;
 	for (int i = 0; i < static_cast<int>(m_sprite->GetSubSpriteCount()); ++i)
 	{
 		const auto& s = m_sprite->GetSubSprite(i);
-		int sxb = s.x / static_cast<int>(m_tiles->GetTileWidth()) + ORIGIN_X;
-		int syb = s.y / static_cast<int>(m_tiles->GetTileHeight()) + ORIGIN_Y;
-		int sxe = sxb + static_cast<int>(s.w);
-		int sye = syb + static_cast<int>(s.h);
-		for (int x = sxb; x < sxe; ++x)
-		{
-			for (int y = syb; y < sye; ++y)
-			{
-				int tpos = y * MAX_WIDTH + x;
-				if (tile == tpos)
-				{
-					return i + 1;
-				}
-			}
-		}
+		const int dx = x - s.x / static_cast<int>(m_tiles->GetTileWidth());
+		const int dy = y - s.y / static_cast<int>(m_tiles->GetTileHeight());
+		if (dx >= 0 && dy >= 0 && dx < static_cast<int>(s.w) && dy < static_cast<int>(s.h)) return i + 1;
 	}
 	return -1;
 }
 
 void SpriteFrameEditorCtrl::SelectTile(int tile)
 {
+	if (!m_sprite || tile < 0 || tile >= MAX_SIZE) tile = -1;
 	if (tile != m_selectedtile)
 	{
 		const int old = m_selectedtile;

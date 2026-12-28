@@ -94,7 +94,11 @@ std::wstring AnimationFrameControlFrame::MakeLabel(int index) const
 	return m_frames.at(index).ToStdWstring();
 }
 
-bool AnimationFrameControlFrame::HandleKeyPress(unsigned int /*key*/, unsigned int /*modifiers*/)
+bool AnimationFrameControlFrame::HandleKeyPress(unsigned int key, unsigned int modifiers)
 {
+	if (modifiers != wxMOD_NONE) return false;
+	if (key == WXK_DELETE) Delete();
+	else if (key == WXK_INSERT) Add();
+	else return false;
 	return true;
 }

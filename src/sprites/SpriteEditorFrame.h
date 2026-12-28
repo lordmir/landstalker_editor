@@ -27,12 +27,12 @@ class SpriteEditorFrame : public EditorFrame
 {
 public:
 	SpriteEditorFrame(wxWindow* parent, ImageList* imglst);
-	~SpriteEditorFrame();
+	~SpriteEditorFrame() override;
 
 	bool Open(uint8_t spr, int frame = -1, int anim = -1, int ent = -1);
 	bool OpenFrame(uint8_t spr, int frame = -1, int anim = -1, int ent = -1, bool fullUpdate = true);
-	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
-	virtual void ClearGameData();
+	void SetGameData(std::shared_ptr<Landstalker::GameData> gd) override;
+	void ClearGameData() override;
 
 	void SetActivePalette(const std::string& name);
 	void SetActivePalette(const std::vector<std::string>& names);
@@ -48,8 +48,8 @@ public:
 	bool SaveAs(wxString filename, bool compressed = false);
 	const std::string& GetFilename() const;
 
-	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
-	virtual void ClearMenu(wxMenuBar& menu) const override;
+	void InitMenu(wxMenuBar& menu, ImageList& ilist) const override;
+	void ClearMenu(wxMenuBar& menu) const override;
 
 	void ExportFrm(const std::string& filename) const;
 	void ExportTiles(const std::string& filename) const;
@@ -61,12 +61,12 @@ public:
 	void ImportTiles(const std::string& filename);
 	void ImportVdpSpritemap(const std::string& filename);
 private:
-	virtual void InitProperties(wxPropertyGridManager& props) const;
+	void InitProperties(wxPropertyGridManager& props) const override;
 	void RefreshLists() const;
-	virtual void UpdateProperties(wxPropertyGridManager& props) const;
+	void UpdateProperties(wxPropertyGridManager& props) const override;
 	void RefreshProperties(wxPropertyGridManager& props) const;
-	virtual void OnPropertyChange(wxPropertyGridEvent& evt);
-	void UpdateUI() const;
+	void OnPropertyChange(wxPropertyGridEvent& evt) override;
+	void UpdateUI() const override;
 	// Refreshes only the undo/redo enable state, and only when it changed - cheap enough to
 	// call once per painted pixel during a stroke, unlike the full UpdateUI.
 	void UpdateUndoRedoUI() const;
@@ -74,8 +74,9 @@ private:
 	void SelectDrawTool(SpriteFrameEditorCtrl::Tool tool);
 
 	void OnKeyDown(wxKeyEvent& evt);
-	virtual void OnMenuClick(wxMenuEvent& evt);
-	void ProcessEvent(int id);
+	void OnMenuClick(wxMenuEvent& evt) override;
+	void RunCommand(int id);
+	void ApplyImport(const Landstalker::SpriteFrame& frame);
 	void ShowSpriteManagerDialog();
 
 	std::string ShowFrameDialog(const std::string& prompt, const std::string& title);
@@ -106,7 +107,6 @@ private:
 	void OnTileHovered(wxCommandEvent& evt);
 	void OnTileSelected(wxCommandEvent& evt);
 	void OnTileChanged(wxCommandEvent& evt);
-	void OnTileEditRequested(wxCommandEvent& evt);
 	void OnButtonClicked(wxCommandEvent& evt);
 	void OnPaletteColourSelect(wxCommandEvent& evt);
 	void OnPaletteColourHover(wxCommandEvent& evt);
@@ -128,7 +128,7 @@ private:
 
 	void RefreshStatusBar(wxStatusBar& status) const;
 	void InitStatusBar(wxStatusBar& status) const override;
-	virtual void UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const;
+	void UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const override;
 	void FireRenameNavItemEvent(const std::wstring& old_name, const std::wstring& new_name);
 
 	SpriteFrameEditorCtrl* m_spriteeditor = nullptr;
@@ -139,7 +139,6 @@ private:
 	AnimationControlFrame* m_animctrl = nullptr;
 	AnimationFrameControlFrame* m_animframectrl = nullptr;
 	mutable wxAuiManager m_mgr;
-	std::string m_title;
 
 	mutable wxPGChoices m_hi_palettes;
 	mutable wxPGChoices m_lo_palettes;
@@ -155,17 +154,13 @@ private:
 
 	mutable wxSlider* m_zoomslider = nullptr;
 	mutable wxSlider* m_speedslider = nullptr;
-	wxToolBar* m_toolbar = nullptr;
 	mutable bool m_reset_props = false;
 	std::string m_filename;
 	int m_frame = -1;
 	int m_anim = -1;
-	int m_zoom = 1;
-	int m_speed = 2;
 	mutable bool m_last_can_undo = false;
 	mutable bool m_last_can_redo = false;
 
-	std::string m_name;
 
 	// Low/high palette names the sprite-sheet import dialog chose. A dialog-imported sprite has no
 	// entity to derive a palette from, so while this sprite (m_forced_palette_sprite) is open every

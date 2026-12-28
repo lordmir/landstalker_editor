@@ -76,6 +76,7 @@ void FrameControlFrame::MoveDown()
 
 void FrameControlFrame::OpenElement()
 {
+	Select();
 }
 
 std::wstring FrameControlFrame::MakeLabel(int index) const
@@ -87,7 +88,11 @@ std::wstring FrameControlFrame::MakeLabel(int index) const
 	return m_frames[index].ToStdWstring();
 }
 
-bool FrameControlFrame::HandleKeyPress(unsigned int /*key*/, unsigned int /*modifiers*/)
+bool FrameControlFrame::HandleKeyPress(unsigned int key, unsigned int modifiers)
 {
+	if (modifiers != wxMOD_NONE) return false;
+	if (key == WXK_DELETE) Delete();
+	else if (key == WXK_INSERT) Add();
+	else return false;
 	return true;
 }

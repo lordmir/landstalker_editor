@@ -1,4 +1,5 @@
 #include <sprites/SpriteEditorFrame.h>
+#include <sprites/SpriteFrameImport.h>
 #include <sprites/SpriteImportDialog.h>
 #include <main/MainFrame.h>
 
@@ -71,8 +72,9 @@ enum MENU_IDS
 	ID_PIXEL_SELECT
 };
 
-wxBEGIN_EVENT_TABLE(SpriteEditorFrame, wxWindow)
-EVT_CHAR(SpriteEditorFrame::OnKeyDown)
+wxBEGIN_EVENT_TABLE(SpriteEditorFrame, EditorFrame)
+EVT_KEY_DOWN(SpriteEditorFrame::OnKeyDown)
+EVT_TOOL(wxID_ANY, SpriteEditorFrame::OnButtonClicked)
 EVT_SLIDER(ID_ZOOM, SpriteEditorFrame::OnZoomChange)
 EVT_SLIDER(ID_PLAY_SPEED, SpriteEditorFrame::OnSpeedChange)
 EVT_COMMAND(wxID_ANY, EVT_SPRITE_FRAME_SELECT, SpriteEditorFrame::OnTileSelected)
@@ -81,7 +83,6 @@ EVT_COMMAND(wxID_ANY, EVT_PALETTE_COLOUR_HOVER, SpriteEditorFrame::OnPaletteColo
 EVT_COMMAND(wxID_ANY, EVT_SPRITE_FRAME_HOVER, SpriteEditorFrame::OnTileHovered)
 EVT_COMMAND(wxID_ANY, EVT_SPRITE_FRAME_CHANGE, SpriteEditorFrame::OnTileChanged)
 EVT_COMMAND(wxID_ANY, EVT_SPRITE_FRAME_COLOUR_PICK, SpriteEditorFrame::OnColourPicked)
-EVT_COMMAND(wxID_ANY, EVT_SPRITE_FRAME_EDIT_REQUEST, SpriteEditorFrame::OnTileEditRequested)
 EVT_COMMAND(wxID_ANY, EVT_FRAME_SELECT, SpriteEditorFrame::OnFrameSelect)
 EVT_COMMAND(wxID_ANY, EVT_FRAME_ADD, SpriteEditorFrame::OnFrameAdd)
 EVT_COMMAND(wxID_ANY, EVT_FRAME_DELETE, SpriteEditorFrame::OnFrameDelete)
@@ -138,43 +139,13 @@ SpriteEditorFrame::SpriteEditorFrame(wxWindow* parent, ImageList* imglst)
 	m_mgr.Update();
 	UpdateUI();
 
-	this->Connect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_spriteeditor->Connect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_preview->Connect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_paledit->Connect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_framectrl->Connect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_subspritectrl->Connect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_animctrl->Connect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_animframectrl->Connect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	this->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_spriteeditor->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_preview->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_paledit->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_framectrl->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_subspritectrl->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_animctrl->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_animframectrl->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
+	m_spriteeditor->Bind(wxEVT_KEY_DOWN, &SpriteEditorFrame::OnKeyDown, this);
+	m_preview->Bind(wxEVT_KEY_DOWN, &SpriteEditorFrame::OnKeyDown, this);
 }
 
 SpriteEditorFrame::~SpriteEditorFrame()
 {
-
-	this->Disconnect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_spriteeditor->Disconnect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_preview->Disconnect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_paledit->Disconnect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_framectrl->Disconnect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_subspritectrl->Disconnect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_animctrl->Disconnect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_animframectrl->Disconnect(wxEVT_CHAR, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	this->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_spriteeditor->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_preview->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_paledit->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_framectrl->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_subspritectrl->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_animctrl->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
-	m_animframectrl->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SpriteEditorFrame::OnKeyDown), nullptr, this);
+	m_mgr.UnInit();
 }
 
 bool SpriteEditorFrame::Open(uint8_t spr, int frame, int anim, int ent)
@@ -193,13 +164,19 @@ bool SpriteEditorFrame::Open(uint8_t spr, int frame, int anim, int ent)
 	}
 	else
 	{
-		m_preview->Open(preview_entities[0], m_anim, m_palette);
+		const auto entity = ent >= 0 ? static_cast<uint8_t>(ent) : preview_entities.front();
+		if (frame < 0 && anim < 0) m_preview->Open(entity, m_palette);
+		else m_preview->Open(entity, m_anim, m_palette);
 	}
+	const auto sequence = m_gd->GetSpriteData()->GetSpriteAnimationFrames(spr, m_anim);
+	const auto selected = std::find(sequence.begin(), sequence.end(), m_sprite->GetName());
+	if (selected != sequence.end()) m_preview->SetAnimationFrame(static_cast<int>(selected - sequence.begin()));
 	m_framectrl->SetSelected(m_frame + 1);
 	m_animctrl->SetSelected(m_anim + 1);
-	m_animframectrl->SetSelected(1);
+	m_animframectrl->SetSelected(selected == sequence.end() ? -1 : m_preview->GetAnimationFrame() + 1);
 	m_subspritectrl->SetSelected(0);
 	m_spriteeditor->SelectSubSprite(-1);
+	UpdateUI();
 	return true;
 }
 
@@ -213,47 +190,40 @@ bool SpriteEditorFrame::OpenFrame(uint8_t spr, int frame, int anim, int ent, boo
 	// entity-driven defaults below are unavailable: fall back to the sprite's own first
 	// animation and a default palette rather than dereferencing an empty entity list.
 	const auto sprite_data = m_gd->GetSpriteData();
+	if (!sprite_data || !sprite_data->IsSprite(spr) || ent < -1 || ent > 255 ||
+	    (ent >= 0 && (!sprite_data->IsEntity(ent) || sprite_data->GetSpriteFromEntity(ent) != spr))) return false;
+	const int frame_count = sprite_data->GetSpriteFrameCount(spr);
+	const int animation_count = sprite_data->GetSpriteAnimationCount(spr);
+	if (frame < -1 || frame >= frame_count || anim < -1 || anim >= animation_count ||
+	    !frame_count || !animation_count) return false;
+	std::shared_ptr<Landstalker::SpriteFrameEntry> entry;
 	const auto entities = sprite_data->GetEntitiesFromSprite(spr);
 	const bool has_entity = ent != -1 || !entities.empty();
 	const uint8_t entity = ent != -1 ? static_cast<uint8_t>(ent)
 		: (entities.empty() ? 0 : entities[0]);
-	m_frame = frame;
-	m_anim = anim;
-	if (frame == -1 && anim == -1)
+	if (anim < 0) anim = has_entity ? sprite_data->GetDefaultEntityAnimationId(entity) : 0;
+	if (anim < 0 || anim >= animation_count) return false;
+	const auto frames = sprite_data->GetSpriteFrames(spr);
+	if (frame >= 0)
 	{
-		if (has_entity)
-		{
-			m_sprite = sprite_data->GetDefaultEntityFrame(entity);
-			m_frame = sprite_data->GetDefaultAbsFrameId(entity);
-			m_anim = sprite_data->GetDefaultEntityAnimationId(entity);
-		}
-		else
-		{
-			m_anim = 0;
-			m_frame = 0;
-			m_sprite = sprite_data->GetSpriteFrame(spr, 0, 0);
-		}
-	}
-	else if (anim == -1)
-	{
-		m_sprite = sprite_data->GetSpriteFrame(spr, frame);
-		m_anim = has_entity ? sprite_data->GetDefaultEntityAnimationId(entity) : 0;
-	}
-	else if (frame == -1)
-	{
-		m_sprite = sprite_data->GetSpriteFrame(spr, anim, 0);
+		if (!sprite_data->SpriteFrameExists(frames[frame])) return false;
+		entry = sprite_data->GetSpriteFrame(frames[frame]);
 	}
 	else
 	{
-		m_sprite = sprite_data->GetSpriteFrame(spr, frame);
-		m_anim = anim;
+		const int pose = has_entity && sprite_data->IsEntityItem(entity) &&
+		                 anim == sprite_data->GetDefaultEntityAnimationId(entity) ?
+		                 sprite_data->GetDefaultEntityFrameId(entity) : 0;
+		entry = sprite_data->GetSpriteFrame(spr, anim, pose);
 	}
-	if (m_sprite == nullptr)
+	if (!entry || !entry->GetData() || entry->GetSprite() != spr)
 	{
 		return false;
 	}
+	if (frame < 0) frame = sprite_data->GetSpriteFrameId(spr, entry->GetName());
+	if (frame < 0) return false;
 	// GetEntityPalette needs an entity; a lone sprite gets the first sprite palette instead.
-	m_palette = has_entity ? sprite_data->GetEntityPalette(entity) : sprite_data->GetSpritePalette(0);
+	auto palette = has_entity ? sprite_data->GetEntityPalette(entity) : sprite_data->GetSpritePalette(0);
 	// A sprite imported through the dialog carries the low/high palettes the user picked; keep the
 	// preview on those for every frame of it rather than reverting to the default sprite palette.
 	if (m_forced_palette_sprite == static_cast<int>(spr) && !m_forced_palette_names.empty())
@@ -268,10 +238,15 @@ bool SpriteEditorFrame::OpenFrame(uint8_t spr, int frame, int anim, int ent, boo
 		}
 		if (!pals.empty())
 		{
-			m_palette = std::make_shared<Landstalker::Palette>(pals);
+			palette = std::make_shared<Landstalker::Palette>(pals);
 		}
 	}
-	m_spriteeditor->Open(m_sprite->GetData(), m_palette, m_sprite->GetSprite());
+	if (!m_spriteeditor->Open(entry->GetData(), palette, spr)) return false;
+	m_frame = frame;
+	m_anim = anim;
+	m_sprite = entry;
+	m_palette = palette;
+	m_filename.clear();
 	m_paledit->SelectPalette(m_palette);
 	m_spriteeditor->SetPrimaryColour(m_paledit->GetPrimaryColour());
 	m_spriteeditor->SetSecondaryColour(m_paledit->GetSecondaryColour());
@@ -295,6 +270,7 @@ bool SpriteEditorFrame::OpenFrame(uint8_t spr, int frame, int anim, int ent, boo
 
 void SpriteEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	if (m_gd && m_gd != gd) ClearGameData();
 	m_gd = gd;
 	m_paledit->SetGameData(gd);
 	m_animctrl->SetGameData(gd);
@@ -306,6 +282,15 @@ void SpriteEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 
 void SpriteEditorFrame::ClearGameData()
 {
+	m_spriteeditor->ClearGameData();
+	m_subspritectrl->ResetSubsprites();
+	m_animctrl->ResetSprite();
+	m_framectrl->ResetSprite();
+	m_animframectrl->ResetAnimation();
+	m_palette.reset();
+	m_forced_palette_names.clear();
+	m_forced_palette_sprite = -1;
+	m_filename.clear();
 	m_gd = nullptr;
 	m_paledit->SetGameData(nullptr);
 	m_animctrl->ClearGameData();
@@ -315,6 +300,7 @@ void SpriteEditorFrame::ClearGameData()
 	m_anim = 0;
 	m_frame = 0;
 	m_sprite = nullptr;
+	UpdateUI();
 }
 
 void SpriteEditorFrame::SetActivePalette(const std::string& name)
@@ -322,7 +308,7 @@ void SpriteEditorFrame::SetActivePalette(const std::string& name)
 	if (m_gd != nullptr)
 	{
 		auto pal = m_gd->GetPalette(name);
-		if (pal != nullptr)
+		if (pal && pal->GetData() && pal->GetData()->ColourInRange(15))
 		{
 			m_palette = std::make_shared<Landstalker::Palette>(*pal->GetData());
 			m_spriteeditor->SetActivePalette(m_palette);
@@ -337,11 +323,13 @@ void SpriteEditorFrame::SetActivePalette(const std::vector<std::string>& names)
 	if (m_gd != nullptr)
 	{
 		std::vector<std::shared_ptr<Landstalker::Palette>> pals;
-		std::transform(names.cbegin(), names.cend(), std::back_inserter<std::vector<std::shared_ptr<Landstalker::Palette>>>(pals),
-			[this](const auto& name)
-			{
-				return m_gd->GetPalette(name)->GetData();
-			});
+		if (names.empty()) return;
+		for (const auto& name : names)
+		{
+			const auto entry = m_gd->GetPalette(name);
+			if (!entry || !entry->GetData()) return;
+			pals.push_back(entry->GetData());
+		}
 		m_palette = std::make_shared<Landstalker::Palette>(pals);
 		m_spriteeditor->SetActivePalette(m_palette);
 		m_preview->SetActivePalette(m_palette);
@@ -351,14 +339,15 @@ void SpriteEditorFrame::SetActivePalette(const std::vector<std::string>& names)
 
 void SpriteEditorFrame::Redraw() const
 {
-	m_spriteeditor->UpdateSubSprites();
-	m_paledit->Refresh(true);
+	m_spriteeditor->ForceRedraw();
+	m_preview->InvalidateFrame();
+	m_paledit->Refresh(false);
 }
 
 void SpriteEditorFrame::RedrawTiles(int index) const
 {
 	m_spriteeditor->RedrawTiles(index);
-	m_preview->Refresh(true);
+	m_preview->InvalidateFrame();
 }
 
 void SpriteEditorFrame::Update()
@@ -369,7 +358,7 @@ void SpriteEditorFrame::Update()
 		m_framectrl->SetSprite(m_sprite->GetSprite());
 		m_animctrl->SetSprite(m_sprite->GetSprite());
 		m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-		Redraw();
+		m_paledit->Refresh(false);
 	}
 	UpdateUI();
 	FireEvent(EVT_PROPERTIES_UPDATE);
@@ -412,12 +401,14 @@ void SpriteEditorFrame::OnOptimiseSubsprites()
 
 bool SpriteEditorFrame::Save()
 {
-	return m_spriteeditor->Save(m_filename, m_spriteeditor->GetCompressed());
+	return !m_filename.empty() && m_spriteeditor->Save(m_filename, m_spriteeditor->GetCompressed());
 }
 
 bool SpriteEditorFrame::SaveAs(wxString filename, bool compressed)
 {
-	return m_spriteeditor->Save(filename, compressed);
+	if (!m_spriteeditor->Save(filename, compressed)) return false;
+	m_filename = filename.ToStdString();
+	return true;
 }
 
 const std::string& SpriteEditorFrame::GetFilename() const
@@ -465,8 +456,8 @@ void SpriteEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	wxAuiToolBar* toolbar = new wxAuiToolBar(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_DEFAULT_STYLE | wxAUI_TB_HORIZONTAL);
 	// Both sliders read "right = more": zoom grows to the right (no inverse), and the speed slider
 	// is inverted because its underlying value is a frame period (a smaller value animates faster).
-	m_zoomslider = new wxSlider(toolbar, ID_ZOOM, m_zoom, 1, 8, wxDefaultPosition, wxSize(80, wxDefaultCoord), wxSL_HORIZONTAL);
-	m_speedslider = new wxSlider(toolbar, ID_PLAY_SPEED, m_speed, 1, 10, wxDefaultPosition, wxSize(80, wxDefaultCoord), wxSL_HORIZONTAL | wxSL_INVERSE);
+	m_zoomslider = new wxSlider(toolbar, ID_ZOOM, m_spriteeditor->GetPixelSize(), 1, 8, wxDefaultPosition, wxSize(80, wxDefaultCoord), wxSL_HORIZONTAL);
+	m_speedslider = new wxSlider(toolbar, ID_PLAY_SPEED, m_preview->GetAnimSpeed(), 1, 10, wxDefaultPosition, wxSize(80, wxDefaultCoord), wxSL_HORIZONTAL | wxSL_INVERSE);
 	// Same IDs as the Edit menu entries, so they share the handler and enable state.
 	toolbar->AddTool(ID_EDIT_UNDO, "Undo", ilist.GetImage("undo"), "Undo (Ctrl+Z)");
 	toolbar->AddTool(ID_EDIT_REDO, "Redo", ilist.GetImage("redo"), "Redo (Ctrl+Y)");
@@ -588,12 +579,24 @@ void SpriteEditorFrame::ShowSpriteManagerDialog()
 
 void SpriteEditorFrame::OnMenuClick(wxMenuEvent& evt)
 {
-	ProcessEvent(evt.GetId());
-	evt.Skip();
+	if (evt.GetId() < ID_FILE_EXPORT_FRM || evt.GetId() > ID_PIXEL_SELECT)
+	{
+		evt.Skip();
+		return;
+	}
+	try
+	{
+		RunCommand(evt.GetId());
+	}
+	catch (const std::exception& e)
+	{
+		wxMessageBox(wxString::FromUTF8(e.what()), "Sprite editor", wxOK | wxICON_ERROR, this);
+	}
 }
 
-void SpriteEditorFrame::ProcessEvent(int id)
+void SpriteEditorFrame::RunCommand(int id)
 {
+	if (!m_gd || (!m_sprite && id != ID_EDIT_SPRITES && id != ID_FILE_IMPORT_SPRITESHEET_NEW)) return;
 	switch (id)
 	{
 	case ID_FILE_EXPORT_FRM:
@@ -811,8 +814,10 @@ void SpriteEditorFrame::ExportVdpSpritemap(const std::string& filename) const
 	for (std::size_t i = 0; i < m_sprite->GetData()->GetSubSpriteCount(); ++i)
 	{
 		const auto& data = m_sprite->GetData()->GetSubSprite(i);
-		fs << Landstalker::StrPrintf("% 03d,% 03d,%01d,%01d\n", data.x, data.y, data.w, data.h);
+		fs << data.x << ',' << data.y << ',' << data.w << ',' << data.h << '\n';
 	}
+	fs.close();
+	if (!fs) throw std::runtime_error("Unable to write sprite map.");
 }
 
 void SpriteEditorFrame::ExportPng(const std::string& filename) const
@@ -821,7 +826,7 @@ void SpriteEditorFrame::ExportPng(const std::string& filename) const
 	int height = m_sprite->GetData()->GetHeight();
 	ImageBufferWx buf(width, height);
 	buf.InsertSprite(-m_sprite->GetData()->GetLeft(), -m_sprite->GetData()->GetTop(), 0, *m_sprite->GetData());
-	buf.WritePNG(filename, { m_palette }, true);
+	if (!buf.WritePNG(filename, {m_palette}, true)) throw std::runtime_error("Unable to write sprite PNG.");
 }
 
 void SpriteEditorFrame::ExportPropertiesYaml(const std::string& filename)
@@ -918,78 +923,33 @@ void SpriteEditorFrame::ExportAllSpritesheets(const std::string& dir)
 	wxMessageBox(summary, "Export All Sprite Sheets", wxOK | (failed > 0 ? wxICON_WARNING : wxICON_INFORMATION), this);
 }
 
+void SpriteEditorFrame::ApplyImport(const Landstalker::SpriteFrame& frame)
+{
+	if (!m_sprite || !m_palette || m_spriteeditor->HasCapture()) throw std::runtime_error("Select a frame and finish editing before importing.");
+	*m_sprite->GetData() = frame;
+	m_spriteeditor->Open(m_sprite->GetData(), m_palette, m_sprite->GetSprite());
+	m_spriteeditor->SelectTile(m_spriteeditor->GetFirstTile());
+	EnsureMaxTileCount();
+	m_preview->InvalidateFrame();
+	Update();
+}
+
 void SpriteEditorFrame::ImportFrm(const std::string& filename)
 {
-	auto bytes = Landstalker::ReadBytes(filename);
-	m_sprite->GetData()->SetBits(bytes);
-	EnsureMaxTileCount();
-	m_spriteeditor->Open(m_sprite->GetData(), m_palette, m_sprite->GetSprite());
-	m_preview->Open(m_sprite->GetData(), m_palette);
-	m_subspritectrl->SetSubsprites(m_sprite->GetData()->GetSubSprites());
-	m_framectrl->SetSprite(m_sprite->GetSprite());
-	m_animctrl->SetSprite(m_sprite->GetSprite());
-	m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-	Redraw();
-	UpdateUI();
-	FireEvent(EVT_PROPERTIES_UPDATE);
-	FireEvent(EVT_STATUSBAR_UPDATE);
+	ApplyImport(SpriteFrameImport::ReadFrame(Landstalker::ReadBytes(filename)));
 }
 
 void SpriteEditorFrame::ImportTiles(const std::string& filename)
 {
-	auto bytes = Landstalker::ReadBytes(filename);
-	m_sprite->GetData()->GetTileset()->SetBits(bytes, false);
-	EnsureMaxTileCount();
-	m_spriteeditor->Open(m_sprite->GetData(), m_palette, m_sprite->GetSprite());
-	m_preview->Open(m_sprite->GetData(), m_palette);
-	m_subspritectrl->SetSubsprites(m_sprite->GetData()->GetSubSprites());
-	m_framectrl->SetSprite(m_sprite->GetSprite());
-	m_animctrl->SetSprite(m_sprite->GetSprite());
-	m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-	Redraw();
-	UpdateUI();
-	FireEvent(EVT_PROPERTIES_UPDATE);
-	FireEvent(EVT_STATUSBAR_UPDATE);
+	if (!m_sprite) throw std::runtime_error("No sprite frame selected.");
+	ApplyImport(SpriteFrameImport::ReadTiles(*m_sprite->GetData(), Landstalker::ReadBytes(filename)));
 }
 
 void SpriteEditorFrame::ImportVdpSpritemap(const std::string& filename)
 {
-	std::ifstream fs(filename, std::ios::in);
-	bool compressed = false;
-	std::vector<Landstalker::SpriteFrame::SubSprite> subs;
-	std::string row;
-	std::string cell;
-	std::getline(fs, row);
-	if (row.size() > 0)
-	{
-		compressed = row[0] == '1';
-	}
-	while (std::getline(fs, row))
-	{
-		uint32_t x, y, w, h;
-		std::istringstream ss(row);
-		std::getline(ss, cell, ',');
-		Landstalker::StrToInt(cell, x);
-		std::getline(ss, cell, ',');
-		Landstalker::StrToInt(cell, y);
-		std::getline(ss, cell, ',');
-		Landstalker::StrToInt(cell, w);
-		std::getline(ss, cell, ',');
-		Landstalker::StrToInt(cell, h);
-		subs.emplace_back(x, y, w, h);
-	}
-	m_sprite->GetData()->SetCompressed(compressed);
-	m_sprite->GetData()->SetSubSprites(subs);
-	m_spriteeditor->Open(m_sprite->GetData(), m_palette, m_sprite->GetSprite());
-	m_preview->Open(m_sprite->GetData(), m_palette);
-	m_subspritectrl->SetSubsprites(m_sprite->GetData()->GetSubSprites());
-	m_framectrl->SetSprite(m_sprite->GetSprite());
-	m_animctrl->SetSprite(m_sprite->GetSprite());
-	m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-	Redraw();
-	UpdateUI();
-	FireEvent(EVT_PROPERTIES_UPDATE);
-	FireEvent(EVT_STATUSBAR_UPDATE);
+	if (!m_sprite) throw std::runtime_error("No sprite frame selected.");
+	std::ifstream fs(filename);
+	ApplyImport(SpriteFrameImport::ReadMap(*m_sprite->GetData(), fs));
 }
 
 void SpriteEditorFrame::InitProperties(wxPropertyGridManager& props) const
@@ -1187,9 +1147,9 @@ void SpriteEditorFrame::RefreshProperties(wxPropertyGridManager& props) const
 
 void SpriteEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 {
-	auto* ctrl = static_cast<wxPropertyGridManager*>(evt.GetEventObject());
+	auto* ctrl = dynamic_cast<wxPropertyGridManager*>(evt.GetEventObject());
 	wxPGProperty* property = evt.GetProperty();
-	if (property == nullptr || m_gd == nullptr || m_sprite == nullptr)
+	if (!ctrl || !property || !m_gd || !m_sprite)
 	{
 		return;
 	}
@@ -1217,12 +1177,12 @@ void SpriteEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		int value = static_cast<int>(property->GetValuePlain().GetDouble() * 8.0);
 		if (value != hitbox.base)
 		{
-			hitbox.base = std::clamp<uint8_t>(value, 0, 255);
+			hitbox.base = std::clamp(value, 0, 255);
 			sd->SetSpriteHitbox(sprite_index, {hitbox.base, hitbox.height});
 			FireEvent(EVT_PROPERTIES_UPDATE);
 			if (m_spriteeditor->GetHitboxEnabled())
 			{
-				m_spriteeditor->RedrawTiles();
+				m_spriteeditor->Refresh(false);
 			}
 		}
 	}
@@ -1232,18 +1192,18 @@ void SpriteEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		int value = static_cast<int>(property->GetValuePlain().GetDouble() * 16.0);
 		if (value != hitbox.height)
 		{
-			hitbox.height = std::clamp<uint8_t>(value, 0, 255);
+			hitbox.height = std::clamp(value, 0, 255);
 			sd->SetSpriteHitbox(sprite_index, {hitbox.base, hitbox.height});
 			FireEvent(EVT_PROPERTIES_UPDATE);
 			if (m_spriteeditor->GetHitboxEnabled())
 			{
-				m_spriteeditor->RedrawTiles();
+				m_spriteeditor->Refresh(false);
 			}
 		}
 	}
 	else if (name == "Max Tile Count")
 	{
-		sd->SetSpriteMaxTileCount(sprite_index, static_cast<uint16_t>(property->GetValuePlain().GetLong()));
+		sd->SetSpriteMaxTileCount(sprite_index, static_cast<uint16_t>(std::clamp<long>(property->GetValuePlain().GetLong(), 0, UINT16_MAX)));
 		// The reservation can never drop below what the current frame needs.
 		EnsureMaxTileCount();
 		FireEvent(EVT_PROPERTIES_UPDATE);
@@ -1255,19 +1215,19 @@ void SpriteEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		int hi_pal = ctrl->GetGrid()->GetPropertyByName("High Palette")->GetValue().GetLong();
 		int misc_pal1 = ctrl->GetGrid()->GetPropertyByName("Projectile/Misc Palette 1")->GetValue().GetLong();
 		int misc_pal2 = ctrl->GetGrid()->GetPropertyByName("Projectile/Misc Palette 2")->GetValue().GetLong();
-		if (lo_pal != 0)
+		if (lo_pal > 0 && lo_pal < static_cast<int>(m_lo_palettes.GetCount()))
 		{
 			palettes.push_back(m_lo_palettes.Item(lo_pal).GetText().ToStdString());
 		}
-		if (hi_pal != 0)
+		if (hi_pal > 0 && hi_pal < static_cast<int>(m_hi_palettes.GetCount()))
 		{
 			palettes.push_back(m_hi_palettes.Item(hi_pal).GetText().ToStdString());
 		}
-		if (misc_pal1 != 0)
+		if (misc_pal1 > 0 && misc_pal1 < static_cast<int>(m_misc_palettes.GetCount()))
 		{
 			palettes.push_back(m_misc_palettes.Item(misc_pal1).GetText().ToStdString());
 		}
-		if (misc_pal2 != 0)
+		if (misc_pal2 > 0 && misc_pal2 < static_cast<int>(m_misc_palettes.GetCount()))
 		{
 			palettes.push_back(m_misc_palettes.Item(misc_pal2).GetText().ToStdString());
 		}
@@ -1307,7 +1267,7 @@ void SpriteEditorFrame::UpdateUI() const
 {
 	CheckMenuItem(ID_VIEW_TOOLBAR, IsToolbarVisible("Sprite"));
 	CheckMenuItem(ID_VIEW_TOOLS_TOOLBAR, IsToolbarVisible("Tools"));
-	if (m_spriteeditor != nullptr)
+	if (m_spriteeditor && m_sprite)
 	{
 		const auto mode = m_spriteeditor->GetMode();
 		const auto tool = m_spriteeditor->GetDrawTool();
@@ -1360,7 +1320,7 @@ void SpriteEditorFrame::UpdateUI() const
 		EnableToolbarItem("Sprite", ID_SWAP_TILES, cell_ops);
 		EnableToolbarItem("Sprite", ID_CLEAR_TILE, cell_ops);
 		// The flips act on the pixel selection, which only that tool creates.
-		const bool flips = (m_spriteeditor->GetMode() == SpriteFrameEditorCtrl::Mode::DRAW) &&
+		const bool flips = m_spriteeditor->HasPixelSelection() && (m_spriteeditor->GetMode() == SpriteFrameEditorCtrl::Mode::DRAW) &&
 			(m_spriteeditor->GetDrawTool() == SpriteFrameEditorCtrl::Tool::PixelSelect);
 		EnableToolbarItem("Sprite", ID_HFLIP_SEL, flips);
 		EnableToolbarItem("Sprite", ID_VFLIP_SEL, flips);
@@ -1435,7 +1395,7 @@ void SpriteEditorFrame::RefreshAfterUndoRedo()
 	// A restored state can differ in both artwork and subsprite layout, so every view of the
 	// frame is refreshed: the canvas redraws itself during the restore, the rest is done here.
 	m_subspritectrl->SetSubsprites(m_sprite->GetData()->GetSubSprites());
-	m_preview->Refresh(true);
+	m_preview->InvalidateFrame();
 }
 
 void SpriteEditorFrame::SelectDrawTool(SpriteFrameEditorCtrl::Tool tool)
@@ -1446,20 +1406,30 @@ void SpriteEditorFrame::SelectDrawTool(SpriteFrameEditorCtrl::Tool tool)
 
 void SpriteEditorFrame::OnKeyDown(wxKeyEvent& evt)
 {
-	if (!m_spriteeditor->HandleKeyDown(evt.GetKeyCode(), evt.GetModifiers()))
+	if (!m_sprite || !m_spriteeditor->HandleKeyDown(evt.GetKeyCode(), evt.GetModifiers()))
 	{
 		evt.Skip();
+		return;
 	}
+	UpdateUI();
 }
 
 void SpriteEditorFrame::OnFrameSelect(wxCommandEvent& evt)
 {
-	m_sprite = m_gd->GetSpriteData()->GetSpriteFrame(evt.GetString().ToStdString());
-	OpenFrame(m_sprite->GetSprite(), evt.GetInt() - 1);
+	if (!m_sprite || evt.GetInt() <= 0 || evt.GetInt() == m_frame + 1) return;
+	if (OpenFrame(m_sprite->GetSprite(), evt.GetInt() - 1, m_anim))
+	{
+		const auto frames = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim);
+		const auto it = std::find(frames.begin(), frames.end(), m_sprite->GetName());
+		const int pos = it == frames.end() ? -1 : static_cast<int>(it - frames.begin());
+		m_animframectrl->SetSelected(pos + 1);
+		if (pos >= 0 && !m_preview->IsPlaying()) m_preview->SetAnimationFrame(pos);
+	}
 }
 
 void SpriteEditorFrame::OnFrameAdd(wxCommandEvent& /*evt*/)
 {
+	if (!m_sprite || !m_gd) return;
 	std::string name = "";
 	auto dlg = wxTextEntryDialog(this, "Enter a unique name for the new frame", "New frame");
 	do
@@ -1484,50 +1454,56 @@ void SpriteEditorFrame::OnFrameAdd(wxCommandEvent& /*evt*/)
 	m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
 	int sel = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), name);
 	m_framectrl->SetSelected(sel + 1);
-	OpenFrame(m_sprite->GetSprite(), sel);
+	OpenFrame(m_sprite->GetSprite(), sel, m_anim);
 }
 
 void SpriteEditorFrame::OnFrameDelete(wxCommandEvent& evt)
 {
-	if (evt.GetString().IsEmpty())
+	if (!m_sprite || !m_gd) return;
+	const auto data = m_gd->GetSpriteData();
+	const auto id = m_sprite->GetSprite();
+	const auto frames = data->GetSpriteFrames(id);
+	const int index = evt.GetInt() - 1;
+	if (index < 0 || index >= static_cast<int>(frames.size()) || frames.size() < 2) return;
+	const auto& name = frames[index];
+	for (const auto& anim : data->GetSpriteAnimations(id))
 	{
-		return;
-	}
-	int response = wxMessageBox("Are you sure you want to delete the frame \"" + evt.GetString() + "\"?", "Delete frame", wxYES_NO | wxICON_EXCLAMATION);
-	if (response == wxYES)
-	{
-		m_gd->GetSpriteData()->DeleteSpriteFrame(evt.GetString().ToStdString());
-		std::string next_frame = m_gd->GetSpriteData()->GetSpriteFrames(m_sprite->GetSprite()).at(0);
-		if(evt.GetInt() > 0 && evt.GetInt() <= static_cast<int>(m_gd->GetSpriteData()->GetSpriteFrameCount(m_sprite->GetSprite())))
+		const auto sequence = data->GetSpriteAnimationFrames(anim);
+		if (!sequence.empty() && std::all_of(sequence.begin(), sequence.end(), [&](const auto& f) { return f == name; }))
 		{
-			next_frame = m_gd->GetSpriteData()->GetSpriteFrames(m_sprite->GetSprite()).at(evt.GetInt() - 1);
+			wxMessageBox("Add another frame to " + wxString(anim) + " before deleting this frame.", "Delete frame", wxOK, this);
+			return;
 		}
-		m_sprite = m_gd->GetSpriteData()->GetSpriteFrame(next_frame);
-		m_framectrl->SetSprite(m_sprite->GetSprite());
-		m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-		m_framectrl->SetSelected(m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), next_frame));
-		OpenFrame(m_sprite->GetSprite(), m_framectrl->GetSelected() - 1);
 	}
+	if (wxMessageBox("Delete frame " + wxString(name) + "?", "Delete frame", wxYES_NO | wxICON_EXCLAMATION, this) != wxYES) return;
+	data->DeleteSpriteFrame(name);
+	const int next = std::min(index, static_cast<int>(frames.size()) - 2);
+	OpenFrame(id, next, m_anim);
+	m_framectrl->SetSelected(next + 1);
+	m_preview->SetAnimation(m_anim);
 }
 
 void SpriteEditorFrame::OnSubSpriteSelect(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	m_spriteeditor->SelectSubSprite(evt.GetInt());
 	m_subspritectrl->SetSelected(evt.GetInt());
 }
 
 void SpriteEditorFrame::OnSubSpriteAdd(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	if (m_sprite->GetData()->GetSubSpriteCount() < Landstalker::SpriteFrame::MAX_SUBSPRITES)
 	{
 		int pos = evt.GetInt();
-		if (pos < 1)
+		if (pos < 1 || pos > static_cast<int>(m_sprite->GetData()->GetSubSpriteCount()) + 1)
 		{
 			pos = 1;
 		}
 		m_spriteeditor->PushUndo();
 		m_sprite->GetData()->AddSubSpriteBefore(pos - 1);
 		m_spriteeditor->UpdateSubSprites();
+		m_preview->InvalidateFrame();
 		EnsureMaxTileCount();
 		m_subspritectrl->SetSubsprites(m_sprite->GetData()->GetSubSprites());
 		m_spriteeditor->SelectSubSprite(pos);
@@ -1541,13 +1517,18 @@ void SpriteEditorFrame::OnSubSpriteAdd(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnSubSpriteDelete(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	int pos = evt.GetInt();
-	if (pos > 0 && pos <= static_cast<int>(m_sprite->GetData()->GetSubSpriteCount()))
+	if (m_sprite->GetData()->GetSubSpriteCount() > 1 && pos > 0 && pos <= static_cast<int>(m_sprite->GetData()->GetSubSpriteCount()))
 	{
 		m_spriteeditor->PushUndo();
 		m_sprite->GetData()->DeleteSubSprite(pos - 1);
+		pos = std::min(pos, static_cast<int>(m_sprite->GetData()->GetSubSpriteCount()));
 		m_spriteeditor->UpdateSubSprites();
+		m_preview->InvalidateFrame();
 		m_subspritectrl->SetSubsprites(m_sprite->GetData()->GetSubSprites());
+		m_subspritectrl->SetSelected(pos);
+		m_spriteeditor->SelectSubSprite(pos);
 		m_spriteeditor->SetMode(SpriteFrameEditorCtrl::Mode::SUBSPRITE);
 		UpdateUI();
 	}
@@ -1555,6 +1536,7 @@ void SpriteEditorFrame::OnSubSpriteDelete(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnSubSpriteMoveUp(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	if (m_sprite->GetData()->GetSubSpriteCount() > 0)
 	{
 		std::size_t pos = evt.GetInt();
@@ -1563,8 +1545,10 @@ void SpriteEditorFrame::OnSubSpriteMoveUp(wxCommandEvent& evt)
 			m_spriteeditor->PushUndo();
 			m_sprite->GetData()->SwapSubSprite(pos - 1, pos - 2);
 			m_spriteeditor->UpdateSubSprites();
+			m_preview->InvalidateFrame();
 			m_subspritectrl->SetSubsprites(m_sprite->GetData()->GetSubSprites());
 			m_spriteeditor->SelectSubSprite(pos - 1);
+			UpdateUndoRedoUI();
 			m_subspritectrl->SetSelected(pos - 1);
 		}
 	}
@@ -1572,6 +1556,7 @@ void SpriteEditorFrame::OnSubSpriteMoveUp(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnSubSpriteMoveDown(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	if (m_sprite->GetData()->GetSubSpriteCount() > 0)
 	{
 		std::size_t pos = evt.GetInt();
@@ -1580,8 +1565,10 @@ void SpriteEditorFrame::OnSubSpriteMoveDown(wxCommandEvent& evt)
 			m_spriteeditor->PushUndo();
 			m_sprite->GetData()->SwapSubSprite(pos - 1, pos);
 			m_spriteeditor->UpdateSubSprites();
+			m_preview->InvalidateFrame();
 			m_subspritectrl->SetSubsprites(m_sprite->GetData()->GetSubSprites());
 			m_spriteeditor->SelectSubSprite(pos + 1);
+			UpdateUndoRedoUI();
 			m_subspritectrl->SetSelected(pos + 1);
 		}
 	}
@@ -1589,22 +1576,27 @@ void SpriteEditorFrame::OnSubSpriteMoveDown(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnSubSpriteUpdate(wxCommandEvent& /*evt*/)
 {
-	m_spriteeditor->UpdateSubSprites();
+	if (!m_sprite || !m_gd) return;
+	m_preview->InvalidateFrame();
 	// A canvas resize can grow the frame's tile count past the reservation.
 	EnsureMaxTileCount();
 	m_subspritectrl->SetSubsprites(m_sprite->GetData()->GetSubSprites());
-	// Keyboard subsprite moves arrive here without passing through ProcessEvent/UpdateUI.
+	m_subspritectrl->SetSelected(m_spriteeditor->GetSelectedSubSprite());
+	// Keyboard subsprite moves arrive here without passing through RunCommand/UpdateUI.
 	UpdateUndoRedoUI();
 }
 
 void SpriteEditorFrame::OnAnimationSelect(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	if (evt.GetInt() > 0 && evt.GetInt() <= static_cast<int>(m_gd->GetSpriteData()->GetSpriteAnimationCount(m_sprite->GetSprite())))
 	{
 		m_anim = evt.GetInt() - 1;
 		m_preview->SetAnimation(m_anim);
 		m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-		std::string first_frame_name = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim)[0];
+		const auto sequence = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim);
+		if (sequence.empty()) return;
+		const auto& first_frame_name = sequence.front();
 		m_frame = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), first_frame_name);
 
 		OpenFrame(m_sprite->GetSprite(), m_frame, m_anim, -1, false);
@@ -1615,6 +1607,7 @@ void SpriteEditorFrame::OnAnimationSelect(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnAnimationAdd(wxCommandEvent& /*evt*/)
 {
+	if (!m_sprite || !m_gd) return;
 	std::string name = "";
 	auto dlg = wxTextEntryDialog(this, "Enter a unique name for the new animation", "New animation");
 	do
@@ -1630,7 +1623,9 @@ void SpriteEditorFrame::OnAnimationAdd(wxCommandEvent& /*evt*/)
 	m_anim = m_gd->GetSpriteData()->GetSpriteAnimationCount(m_sprite->GetSprite()) - 1;
 	m_preview->SetAnimation(m_anim);
 	m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-	std::string first_frame_name = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim)[0];
+	const auto sequence = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim);
+	if (sequence.empty()) return;
+	const auto& first_frame_name = sequence.front();
 	m_frame = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), first_frame_name);
 	OpenFrame(m_sprite->GetSprite(), m_frame, m_anim);
 	m_framectrl->SetSelected(m_frame + 1);
@@ -1639,9 +1634,10 @@ void SpriteEditorFrame::OnAnimationAdd(wxCommandEvent& /*evt*/)
 
 void SpriteEditorFrame::OnAnimationDelete(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	// Resolve the animation by its list position, not the displayed label (which carries a role tag).
 	const auto anims = m_gd->GetSpriteData()->GetSpriteAnimations(m_sprite->GetSprite());
-	if (evt.GetInt() > 0 && evt.GetInt() <= static_cast<int>(anims.size()))
+	if (anims.size() > 1 && evt.GetInt() > 0 && evt.GetInt() <= static_cast<int>(anims.size()))
 	{
 		m_gd->GetSpriteData()->DeleteSpriteAnimation(anims[evt.GetInt() - 1]);
 		if (m_anim >= static_cast<int>(m_gd->GetSpriteData()->GetSpriteAnimationCount(m_sprite->GetSprite())))
@@ -1650,7 +1646,9 @@ void SpriteEditorFrame::OnAnimationDelete(wxCommandEvent& evt)
 		}
 		m_preview->SetAnimation(m_anim);
 		m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-		std::string first_frame_name = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim)[0];
+		const auto sequence = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim);
+		if (sequence.empty()) return;
+		const auto& first_frame_name = sequence.front();
 		m_frame = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), first_frame_name);
 		OpenFrame(m_sprite->GetSprite(), m_frame, m_anim);
 		m_framectrl->SetSelected(m_frame + 1);
@@ -1660,6 +1658,7 @@ void SpriteEditorFrame::OnAnimationDelete(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnAnimationMoveUp(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	const auto anims = m_gd->GetSpriteData()->GetSpriteAnimations(m_sprite->GetSprite());
 	if (evt.GetInt() > 1 && evt.GetInt() <= static_cast<int>(anims.size()))
 	{
@@ -1667,7 +1666,9 @@ void SpriteEditorFrame::OnAnimationMoveUp(wxCommandEvent& evt)
 		m_gd->GetSpriteData()->MoveSpriteAnimation(m_sprite->GetSprite(), anims[evt.GetInt() - 1], evt.GetInt() - 2);
 		m_preview->SetAnimation(m_anim);
 		m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-		std::string first_frame_name = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim)[0];
+		const auto sequence = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim);
+		if (sequence.empty()) return;
+		const auto& first_frame_name = sequence.front();
 		m_frame = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), first_frame_name);
 		OpenFrame(m_sprite->GetSprite(), m_frame, m_anim);
 		m_framectrl->SetSelected(m_frame + 1);
@@ -1677,6 +1678,7 @@ void SpriteEditorFrame::OnAnimationMoveUp(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnAnimationMoveDown(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	const auto anims = m_gd->GetSpriteData()->GetSpriteAnimations(m_sprite->GetSprite());
 	if (evt.GetInt() > 0 && evt.GetInt() < static_cast<int>(anims.size()))
 	{
@@ -1684,7 +1686,9 @@ void SpriteEditorFrame::OnAnimationMoveDown(wxCommandEvent& evt)
 		m_gd->GetSpriteData()->MoveSpriteAnimation(m_sprite->GetSprite(), anims[evt.GetInt() - 1], evt.GetInt());
 		m_preview->SetAnimation(m_anim);
 		m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
-		std::string first_frame_name = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim)[0];
+		const auto sequence = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim);
+		if (sequence.empty()) return;
+		const auto& first_frame_name = sequence.front();
 		m_frame = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), first_frame_name);
 		OpenFrame(m_sprite->GetSprite(), m_frame, m_anim);
 		m_framectrl->SetSelected(m_frame + 1);
@@ -1694,6 +1698,7 @@ void SpriteEditorFrame::OnAnimationMoveDown(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnAnimationFrameSelect(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	if (evt.GetInt() > 0 && evt.GetInt() <= static_cast<int>(m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim).size()))
 	{
 		m_preview->Pause();
@@ -1701,7 +1706,7 @@ void SpriteEditorFrame::OnAnimationFrameSelect(wxCommandEvent& evt)
 		// Resolve the frame by its position in the animation, not the role-tagged display label.
 		const auto frames = m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim);
 		m_frame = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), frames[evt.GetInt() - 1]);
-		m_sprite = m_gd->GetSpriteData()->GetSpriteFrame(m_sprite->GetSprite(), m_frame);
+		if (m_frame < 0) return;
 		OpenFrame(m_sprite->GetSprite(), m_frame, m_anim);
 		m_framectrl->SetSelected(m_frame + 1);
 		m_animctrl->SetSelected(m_anim + 1);
@@ -1711,6 +1716,7 @@ void SpriteEditorFrame::OnAnimationFrameSelect(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnAnimationFrameAdd(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	if (evt.GetInt() > 0 && evt.GetInt() <= static_cast<int>(m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim).size()))
 	{
 		auto new_frame = ShowFrameDialog("Select Frame", "New Animation Frame");
@@ -1721,7 +1727,7 @@ void SpriteEditorFrame::OnAnimationFrameAdd(wxCommandEvent& evt)
 			m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
 			m_preview->SetAnimationFrame(evt.GetInt());
 			m_frame = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), new_frame);
-			m_sprite = m_gd->GetSpriteData()->GetSpriteFrame(m_sprite->GetSprite(), m_frame);
+			if (m_frame < 0) return;
 			OpenFrame(m_sprite->GetSprite(), m_frame, m_anim);
 			m_framectrl->SetSelected(m_frame + 1);
 			m_animctrl->SetSelected(m_anim + 1);
@@ -1733,6 +1739,7 @@ void SpriteEditorFrame::OnAnimationFrameAdd(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnAnimationFrameDelete(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	int framesCount = static_cast<int>(m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim).size());
 
 	if (evt.GetInt() > 0 && evt.GetInt() <= framesCount && framesCount > 1)
@@ -1755,22 +1762,19 @@ void SpriteEditorFrame::OnAnimationFrameDelete(wxCommandEvent& evt)
 		m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
 		m_preview->SetAnimationFrame(selectIndex);
 		m_frame = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), m_gd->GetSpriteData()->GetSpriteAnimationFrames(anim)[selectIndex]);
-		m_sprite = m_gd->GetSpriteData()->GetSpriteFrame(m_sprite->GetSprite(), m_frame);
+		if (m_frame < 0) return;
 		OpenFrame(m_sprite->GetSprite(), m_frame, m_anim);
 		m_framectrl->SetSelected(m_frame + 1);
 		m_animctrl->SetSelected(m_anim + 1);
 
-		if(framesCount == deleteIndex )
-		{
-			m_animframectrl->SetSelected(framesCount);
-		}
-		
+		m_animframectrl->SetSelected(selectIndex + 1);
 		UpdateUI();
 	}
 }
 
 void SpriteEditorFrame::OnAnimationFrameMoveUp(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	std::string anim = m_gd->GetSpriteData()->GetSpriteAnimations(m_sprite->GetSprite())[m_anim];
 	if (evt.GetInt() > 1 && evt.GetInt() <= static_cast<int>(m_gd->GetSpriteData()->GetSpriteAnimationFrameCount(anim)))
 	{
@@ -1786,6 +1790,7 @@ void SpriteEditorFrame::OnAnimationFrameMoveUp(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnAnimationFrameMoveDown(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	std::string anim = m_gd->GetSpriteData()->GetSpriteAnimations(m_sprite->GetSprite())[m_anim];
 	if (evt.GetInt() > 0 && evt.GetInt() < static_cast<int>(m_gd->GetSpriteData()->GetSpriteAnimationFrameCount(anim)))
 	{
@@ -1801,6 +1806,7 @@ void SpriteEditorFrame::OnAnimationFrameMoveDown(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnAnimationFrameChange(wxCommandEvent& evt)
 {
+	if (!m_sprite || !m_gd) return;
 	if (evt.GetInt() > 0 && evt.GetInt() <= static_cast<int>(m_gd->GetSpriteData()->GetSpriteAnimationFrames(m_sprite->GetSprite(), m_anim).size()))
 	{
 		std::string anim = m_gd->GetSpriteData()->GetSpriteAnimations(m_sprite->GetSprite())[m_anim];
@@ -1812,7 +1818,7 @@ void SpriteEditorFrame::OnAnimationFrameChange(wxCommandEvent& evt)
 			m_animframectrl->SetAnimation(m_sprite->GetSprite(), m_anim);
 			m_preview->SetAnimationFrame(evt.GetInt() - 1);
 			m_frame = m_gd->GetSpriteData()->GetSpriteFrameId(m_sprite->GetSprite(), new_frame);
-			m_sprite = m_gd->GetSpriteData()->GetSpriteFrame(m_sprite->GetSprite(), m_frame);
+			if (m_frame < 0) return;
 			OpenFrame(m_sprite->GetSprite(), m_frame, m_anim);
 			m_framectrl->SetSelected(m_frame + 1);
 			m_animctrl->SetSelected(m_anim + 1);
@@ -1824,16 +1830,16 @@ void SpriteEditorFrame::OnAnimationFrameChange(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnZoomChange(wxCommandEvent& evt)
 {
-	m_zoom = m_zoomslider->GetValue();
-	m_spriteeditor->SetPixelSize(m_zoomslider->GetValue());
+	if (!m_zoomslider || evt.GetEventObject() != m_zoomslider) return;
+	m_spriteeditor->SetPixelSize(evt.GetInt());
 	FireEvent(EVT_STATUSBAR_UPDATE);
 	evt.Skip();
 }
 
 void SpriteEditorFrame::OnSpeedChange(wxCommandEvent& evt)
 {
-	m_speed = m_speedslider->GetValue();
-	m_preview->SetAnimSpeed(m_speedslider->GetValue());
+	if (!m_speedslider || evt.GetEventObject() != m_speedslider) return;
+	m_preview->SetAnimSpeed(evt.GetInt());
 	evt.Skip();
 }
 
@@ -1845,30 +1851,27 @@ void SpriteEditorFrame::OnTileHovered(wxCommandEvent& evt)
 
 void SpriteEditorFrame::OnTileSelected(wxCommandEvent& evt)
 {
+	UpdateUI();
 	FireEvent(EVT_STATUSBAR_UPDATE);
 	evt.Skip();
 }
 
 void SpriteEditorFrame::OnTileChanged(wxCommandEvent& evt)
 {
-	int tile = std::stoi(evt.GetString().ToStdString());
-	m_spriteeditor->RedrawTiles(tile);
-	m_preview->Refresh(true);
+	// Canvas edits already synchronise their dirty cells before notifying us.
+	if (!m_sprite) return;
+	m_preview->InvalidateFrame();
 	// Fires at most once per stroke/operation; only the (guarded) undo state refresh runs
 	// here, not the full UpdateUI.
 	UpdateUndoRedoUI();
 	evt.Skip();
 }
 
-void SpriteEditorFrame::OnTileEditRequested(wxCommandEvent& evt)
-{
-	evt.Skip();
-}
-
 void SpriteEditorFrame::OnButtonClicked(wxCommandEvent& evt)
 {
-	ProcessEvent(evt.GetId());
-	evt.Skip();
+	if ((evt.GetId() < ID_TOGGLE_GRIDLINES || evt.GetId() > ID_PIXEL_SELECT) &&
+	    evt.GetId() != ID_EDIT_UNDO && evt.GetId() != ID_EDIT_REDO) evt.Skip();
+	else RunCommand(evt.GetId());
 }
 
 void SpriteEditorFrame::OnPaletteColourSelect(wxCommandEvent& evt)
@@ -1905,7 +1908,7 @@ void SpriteEditorFrame::OnExportFrm()
 {
 	const wxString default_file = m_sprite->GetName() + ".frm";
 	wxFileDialog fd(this, _("Export Sprite As Binary"), "", default_file, "Compressed Sprite Frame (*.frm)|*.frm|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		ExportFrm(fd.GetPath().ToStdString());
 	}
@@ -1915,7 +1918,7 @@ void SpriteEditorFrame::OnExportTiles()
 {
 	const wxString default_file = m_sprite->GetName() + ".bin";
 	wxFileDialog fd(this, _("Export Sprite Tiles As Binary"), "", default_file, "Sprite Tiles (*.bin)|*.bin|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		ExportTiles(fd.GetPath().ToStdString());
 	}
@@ -1925,7 +1928,7 @@ void SpriteEditorFrame::OnExportVdpSpritemap()
 {
 	const wxString default_file = m_sprite->GetName() + ".csv";
 	wxFileDialog fd(this, _("Export Sprite VDP Spritemap As CSV"), "", default_file, "Comma-Separated Values file (*.csv)|*.csv|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		ExportVdpSpritemap(fd.GetPath().ToStdString());
 	}
@@ -1935,7 +1938,7 @@ void SpriteEditorFrame::OnExportPng()
 {
 	const wxString default_file = m_sprite->GetName() + ".png";
 	wxFileDialog fd(this, _("Export Sprite As PNG"), "", default_file, "PNG Image (*.png)|*.png|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		ExportPng(fd.GetPath().ToStdString());
 	}
@@ -1945,7 +1948,7 @@ void SpriteEditorFrame::OnExportPropertiesYaml()
 {
 	const wxString default_file = Landstalker::StrPrintf("Sprite%03dProperties.yaml", m_sprite->GetSprite());
 	wxFileDialog fd(this, _("Export Sprite Properties As YAML"), "", default_file, "YAML Files (*.yml, *.yaml)|*.yml;*.yaml|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		ExportPropertiesYaml(fd.GetPath().ToStdString());
 	}
@@ -1954,7 +1957,7 @@ void SpriteEditorFrame::OnExportPropertiesYaml()
 void SpriteEditorFrame::OnExportAllSpritesheets()
 {
 	wxDirDialog dd(this, "Select Sprite Sheet Output Directory");
-	if (dd.ShowModal() != wxID_CANCEL)
+	if (dd.ShowModal() == wxID_OK)
 	{
 		ExportAllSpritesheets(dd.GetPath().ToStdString());
 	}
@@ -1964,39 +1967,33 @@ void SpriteEditorFrame::OnImportFrm()
 {
 	wxFileDialog fd(this, _("Import Sprite From FRM"), "", "", "FRM File (*.frm)|*.frm|All Files (*.*)|*.*",
 		wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		std::string path = fd.GetPath().ToStdString();
 		ImportFrm(path);
 	}
-	m_spriteeditor->SelectTile(m_spriteeditor->GetFirstTile());
-	Update();
 }
 
 void SpriteEditorFrame::OnImportTiles()
 {
 	wxFileDialog fd(this, _("Import Sprite Tiles From BIN"), "", "", "BIN File (*.bin)|*.bin|All Files (*.*)|*.*",
 		wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		std::string path = fd.GetPath().ToStdString();
 		ImportTiles(path);
 	}
-	m_spriteeditor->SelectTile(m_spriteeditor->GetFirstTile());
-	Update();
 }
 
 void SpriteEditorFrame::OnImportVdpSpritemap()
 {
 	wxFileDialog fd(this, _("Import Sprite VDP Spritemap From CSV"), "", "", "Comma-Separated Values file (*.csv)|*.csv|All Files (*.*)|*.*",
 		wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK)
 	{
 		std::string path = fd.GetPath().ToStdString();
 		ImportVdpSpritemap(path);
 	}
-	m_spriteeditor->SelectTile(0);
-	Update();
 }
 
 void SpriteEditorFrame::OnImportSpriteMetadata()
