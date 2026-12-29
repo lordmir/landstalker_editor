@@ -69,7 +69,7 @@ jobs:
         working-directory: ${{github.workspace}}/landstalker_editor
         run: |
           cmake -S . -B build -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Release -DLANDSTALKER_BUILD_TESTING=ON
-          cmake --build build -j32
+          bash .github/scripts/build-linux.sh build
           cmake --install build --prefix ./release
 
       - name: 'Run Tests'
@@ -83,7 +83,7 @@ jobs:
         working-directory: ${{github.workspace}}/landstalker_editor
         run: |
           cmake -S . -B build_debug -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build_debug -j32
+          bash .github/scripts/build-linux.sh build_debug
           cmake --install build_debug --prefix ./debug
 
       - name: Archive artifacts
