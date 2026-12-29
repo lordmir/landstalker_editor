@@ -1,6 +1,7 @@
 #include <audio/AudioTransport.h>
 
 #include <audio/CubePlayback.h>
+#include <audio/CubePreview.h>
 #include <exception>
 #include <utility>
 
@@ -9,8 +10,8 @@
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 
-AudioTransport::AudioTransport(wxWindow* parent, Kind kind, std::function<void()> commit, OnPosition onPosition)
-	: wxPanel(parent), m_kind(kind), m_commit(std::move(commit)), m_onPosition(std::move(onPosition)), m_timer(this)
+AudioTransport::AudioTransport(wxWindow* parent, std::function<void()> commit, OnPosition onPosition)
+	: wxPanel(parent), m_commit(std::move(commit)), m_onPosition(std::move(onPosition)), m_timer(this)
 {
 	auto* row = new wxBoxSizer(wxHORIZONTAL);
 	m_play = new wxButton(this, wxID_ANY, "Play");
@@ -46,8 +47,9 @@ AudioTransport::AudioTransport(wxWindow* parent, Kind kind, std::function<void()
 
 AudioTransport::~AudioTransport() = default;
 
-void AudioTransport::Select(std::shared_ptr<Landstalker::GameData> game, std::size_t index)
+void AudioTransport::Select(std::shared_ptr<Landstalker::GameData> game, Kind kind, std::size_t index)
 {
+	m_kind = kind;
 	m_game = std::move(game);
 	m_index = index;
 	Stop();

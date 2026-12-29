@@ -1,4 +1,5 @@
 #include <audio/SoundEventMidi.h>
+#include <stdexcept>
 
 #include <algorithm>
 #include <optional>
@@ -327,6 +328,9 @@ namespace
 	std::vector<uint8_t> ExportChannels(const std::vector<EventStream>& channels, bool overlay,
 		double tempo_hz, int max_loop_passes)
 	{
+		const auto expected = overlay ? MusicData::SFX_OVERLAY_CHANNEL_COUNT : MusicData::MUSIC_CHANNEL_COUNT;
+		if (channels.size() != expected)
+			throw std::invalid_argument("The channel count does not match the sequence type.");
 		MidiWriter writer(TICKS_PER_QUARTER_NOTE);
 		for (std::size_t ch = 0; ch < channels.size(); ++ch)
 		{

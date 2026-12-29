@@ -50,13 +50,9 @@ private:
 
 	virtual void InitProperties(wxPropertyGridManager& props) const;
 	virtual void UpdateProperties(wxPropertyGridManager& props) const;
-	void RefreshProperties(wxPropertyGridManager& props) const;
-	virtual void OnPropertyChange(wxPropertyGridEvent& evt);
 	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
 	virtual void OnMenuClick(wxMenuEvent& evt);
-	virtual void ClearMenu(wxMenuBar& menu) const;
 
-	mutable bool m_reset_props = false;
 
 	mutable wxAuiManager m_mgr;
 	BehaviourScriptEditorCtrl* m_editor = nullptr;

@@ -10,6 +10,8 @@
 
 class wxWindow;
 
+std::filesystem::path AudioFilePath(const wxString& path);
+
 // The file-dialog + read/write + error-reporting boilerplate shared by every audio editor's
 // "Export ... as YAML" / "Import ... from YAML" menu action. The emit callback streams the
 // document; the apply callback parses it (throwing std::runtime_error / YAML::Exception on bad

@@ -1,6 +1,7 @@
 #include <behaviours/BehaviourScriptEditorCtrl.h>
 
 #include <algorithm>
+#include <wx/wupdlock.h>
 #include <optional>
 #include <variant>
 
@@ -23,12 +24,7 @@ enum
 	ID_CTX_EDIT,
 	ID_CTX_OPEN_CUTSCENE,
 	ID_CTX_OPEN_PLAYBACK,
-	ID_CTX_OPEN_TRIGGER,
-
-	ID_KB_INSERT,
-	ID_KB_DELETE,
-	ID_KB_MOVE_UP,
-	ID_KB_MOVE_DOWN
+	ID_CTX_OPEN_TRIGGER
 };
 
 // If the command starts a cutscene, the cutscene index it plays (the dialogueactions handler slot);
@@ -144,27 +140,35 @@ BehaviourScriptEditorCtrl::BehaviourScriptEditorCtrl(wxWindow* parent)
 		e.Skip();
 	});
 
-	wxAcceleratorEntry accel_entries[4];
-	accel_entries[0].Set(wxACCEL_NORMAL, WXK_INSERT, ID_KB_INSERT);
-	accel_entries[1].Set(wxACCEL_NORMAL, WXK_DELETE, ID_KB_DELETE);
-	accel_entries[2].Set(wxACCEL_CTRL, WXK_UP, ID_KB_MOVE_UP);
-	accel_entries[3].Set(wxACCEL_CTRL, WXK_DOWN, ID_KB_MOVE_DOWN);
-	SetAcceleratorTable(wxAcceleratorTable(4, accel_entries));
-	Bind(wxEVT_MENU, [this](wxCommandEvent&) { InsertRow(); }, ID_KB_INSERT);
-	Bind(wxEVT_MENU, [this](wxCommandEvent&) { DeleteRow(); }, ID_KB_DELETE);
-	Bind(wxEVT_MENU, [this](wxCommandEvent&) { MoveRowUp(); }, ID_KB_MOVE_UP);
-	Bind(wxEVT_MENU, [this](wxCommandEvent&) { MoveRowDown(); }, ID_KB_MOVE_DOWN);
+	// Panel accelerators also fire inside spin controls and editable lookup fields.
+	m_dvc_ctrl->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& e)
+	{
+		if (!EditingRenderer())
+		{
+			const int key = e.GetKeyCode();
+			if (e.GetModifiers() == wxMOD_NONE && key == WXK_INSERT) return InsertRow();
+			if (e.GetModifiers() == wxMOD_NONE && key == WXK_DELETE) return DeleteRow();
+			if (e.GetModifiers() == wxMOD_CONTROL && key == WXK_UP) return MoveRowUp();
+			if (e.GetModifiers() == wxMOD_CONTROL && key == WXK_DOWN) return MoveRowDown();
+		}
+		e.Skip();
+	});
 
 	GetSizer()->Fit(this);
 	RecreateModel();
 }
 
-BehaviourScriptEditorCtrl::~BehaviourScriptEditorCtrl()
+wxDataViewRenderer* BehaviourScriptEditorCtrl::EditingRenderer() const
 {
+	if (m_dvc_ctrl->GetColumnCount() < 2) return nullptr;
+	auto* renderer = m_dvc_ctrl->GetColumn(1)->GetRenderer();
+	return renderer->GetEditorCtrl() ? renderer : nullptr;
 }
 
 void BehaviourScriptEditorCtrl::SetGameData(std::shared_ptr<GameData> gd)
 {
+	if (gd == m_gd) return;
+	m_behaviour_script = -1;
 	m_gd = gd;
 	RecreateModel();
 }
@@ -178,6 +182,7 @@ void BehaviourScriptEditorCtrl::ClearGameData()
 
 void BehaviourScriptEditorCtrl::Open(int id)
 {
+	if (id < -1 || id >= Behaviours::MAX_SCRIPTS) return;
 	m_behaviour_script = id;
 	RecreateModel();
 }
@@ -209,11 +214,13 @@ void BehaviourScriptEditorCtrl::RecreateModel()
 {
 	// Freeze both this panel and the dataview explicitly - see ScriptEditorCtrl::SetGameData()'s
 	// comment for why freezing just the parent isn't enough on every platform.
-	Freeze();
-	m_dvc_ctrl->Freeze();
+	wxWindowUpdateLocker panel_lock(this);
+	wxWindowUpdateLocker view_lock(m_dvc_ctrl);
+	if (auto* renderer = EditingRenderer()) renderer->CancelEditing();
+	if (m_model) m_model->SetChangeHandler({});
+	m_model = nullptr;
 	m_dvc_ctrl->ClearColumns();
 	AssociateDataViewModel(m_dvc_ctrl, nullptr);
-	m_model = nullptr;
 	if (m_gd && m_behaviour_script >= 0)
 	{
 		m_model = new BehaviourScriptDataViewModel(m_gd, m_behaviour_script);
@@ -238,39 +245,16 @@ void BehaviourScriptEditorCtrl::RecreateModel()
 	}
 	UpdateButtonStates();
 	UpdateStatus();
-	m_dvc_ctrl->Thaw();
-	Thaw();
 }
 
 void BehaviourScriptEditorCtrl::AppendRow()
 {
-	if (!m_model)
-	{
-		return;
-	}
-	m_model->AddRow(m_model->GetRowCount());
-	m_dvc_ctrl->SetCurrentItem(ItemFromRow(m_model->GetRowCount() - 1));
-	m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-	UpdateButtonStates();
+	if (m_model) AddRowAt(m_model->GetRowCount(), false);
 }
 
 void BehaviourScriptEditorCtrl::InsertRow()
 {
-	if (!m_model)
-	{
-		return;
-	}
-	if (IsRowSelected())
-	{
-		m_model->AddRow(RowFromItem(m_dvc_ctrl->GetSelection()));
-	}
-	else
-	{
-		m_model->AddRow(0);
-		m_dvc_ctrl->Select(ItemFromRow(0));
-		m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-	}
-	UpdateButtonStates();
+	if (m_model) AddRowAt(IsRowSelected() ? RowFromItem(m_dvc_ctrl->GetSelection()) : 0, false);
 }
 
 void BehaviourScriptEditorCtrl::DeleteRow()
@@ -299,7 +283,7 @@ void BehaviourScriptEditorCtrl::MoveRowDown()
 
 bool BehaviourScriptEditorCtrl::IsRowSelected() const
 {
-	return m_dvc_ctrl->HasSelection();
+	return RowFromItem(m_dvc_ctrl->GetSelection()) >= 0;
 }
 
 bool BehaviourScriptEditorCtrl::IsSelTop() const
@@ -372,16 +356,26 @@ void BehaviourScriptEditorCtrl::OnSelectionChange(wxDataViewEvent& evt)
 
 int BehaviourScriptEditorCtrl::RowFromItem(const wxDataViewItem& item) const
 {
-	if (!item.IsOk())
-	{
-		return -1;
-	}
-	return static_cast<int>(reinterpret_cast<std::intptr_t>(item.GetID()) - 1);
+	if (!m_model || !item.IsOk()) return -1;
+	const auto row = m_model->GetRow(item);
+	return row < m_model->GetRowCount() ? static_cast<int>(row) : -1;
 }
 
-wxDataViewItem BehaviourScriptEditorCtrl::ItemFromRow(int row) const
+void BehaviourScriptEditorCtrl::SelectRow(int row)
 {
-	return wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(row + 1)));
+#ifdef __WXGTK__
+	// wxGTK's EnsureVisible queues a second scroll at idle, even if the row or
+	// model has been removed by then. Moving the native cursor scrolls and selects
+	// synchronously and also keeps keyboard navigation on the new row.
+	auto* path = gtk_tree_path_new_from_indices(row, -1);
+	gtk_tree_view_set_cursor(GTK_TREE_VIEW(m_dvc_ctrl->GtkGetTreeView()), path, nullptr, FALSE);
+	gtk_tree_path_free(path);
+#else
+	const auto item = m_model->GetItem(row);
+	m_dvc_ctrl->SetCurrentItem(item);
+	m_dvc_ctrl->EnsureVisible(item);
+#endif
+	UpdateButtonStates();
 }
 
 void BehaviourScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
@@ -434,7 +428,10 @@ void BehaviourScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
 			wxString::Format("Open Trigger Action $%02X", static_cast<unsigned>(*trigger)));
 	}
 
-	switch (GetPopupMenuSelectionFromUser(menu))
+	const int script = m_behaviour_script;
+	const int action = GetPopupMenuSelectionFromUser(menu);
+	if (!m_model || script != m_behaviour_script || row >= static_cast<int>(m_model->GetRowCount())) return;
+	switch (action)
 	{
 	case ID_CTX_ADD_ABOVE:
 		AddRowAt(row, false);
@@ -483,38 +480,34 @@ void BehaviourScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
 void BehaviourScriptEditorCtrl::AddRowAt(int row, bool below)
 {
 	const int insert_pos = below ? row + 1 : row;
-	m_model->AddRow(insert_pos);
-	m_dvc_ctrl->Select(ItemFromRow(insert_pos));
-	m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-	UpdateButtonStates();
+	if (auto* renderer = EditingRenderer()) renderer->FinishEditing();
+	if (m_model && m_model->AddRow(insert_pos)) SelectRow(insert_pos);
 }
 
 void BehaviourScriptEditorCtrl::DeleteRowAt(int row)
 {
-	m_model->DeleteRow(row);
-	if (m_model->GetRowCount() > 0)
+	if (auto* renderer = EditingRenderer()) renderer->FinishEditing();
+	if (!m_model || !m_model->DeleteRow(row)) return;
+	if (m_model->GetRowCount())
 	{
-		const int new_sel = std::min(row, static_cast<int>(m_model->GetRowCount()) - 1);
-		m_dvc_ctrl->Select(ItemFromRow(new_sel));
-		m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
+		SelectRow(std::min(row, static_cast<int>(m_model->GetRowCount()) - 1));
 	}
-	UpdateButtonStates();
+	else
+	{
+		m_dvc_ctrl->UnselectAll();
+		UpdateButtonStates();
+	}
 }
 
 void BehaviourScriptEditorCtrl::MoveRowAt(int row, int direction)
 {
+	if (auto* renderer = EditingRenderer()) renderer->FinishEditing();
 	const int other = row + direction;
-	if (other < 0 || other >= static_cast<int>(m_model->GetRowCount()))
-	{
-		return;
-	}
-	m_model->SwapRows(std::min(row, other), std::max(row, other));
-	m_dvc_ctrl->Select(ItemFromRow(other));
-	m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-	UpdateButtonStates();
+	if (m_model && row >= 0 && other >= 0 && m_model->SwapRows(row, other)) SelectRow(other);
 }
 
 void BehaviourScriptEditorCtrl::EditRowAt(int row)
 {
-	m_dvc_ctrl->EditItem(ItemFromRow(row), m_dvc_ctrl->GetColumn(1));
+	if (m_model && m_model->GetCommand(row) && !EditingRenderer())
+		m_dvc_ctrl->EditItem(m_model->GetItem(row), m_dvc_ctrl->GetColumn(1));
 }

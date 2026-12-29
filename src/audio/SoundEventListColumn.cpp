@@ -20,8 +20,8 @@ namespace
 	wxButton* MakeToolButton(wxWindow* parent, const wxArtID& art, const wxString& tooltip)
 	{
 		auto* btn = new wxBitmapButton(parent, wxID_ANY,
-			wxArtProvider::GetBitmap(art, wxART_BUTTON, wxSize(16, 16)),
-			wxDefaultPosition, wxSize(TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE));
+			wxArtProvider::GetBitmap(art, wxART_BUTTON, parent->FromDIP(wxSize(16, 16))),
+			wxDefaultPosition, parent->FromDIP(wxSize(TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE)));
 		btn->SetToolTip(tooltip);
 		return btn;
 	}
@@ -40,19 +40,33 @@ public:
 
 	void SetEvents(SoundEventChannelKind kind, EventStream events)
 	{
-		SetItemCount(0);
+		const auto selected = GetFirstSelected();
+		if (selected >= 0) Select(selected, false);
+		if (kind == m_kind && events == m_events) return;
 		m_kind = kind;
 		m_events = std::move(events);
-		SetItemCount(static_cast<long>(m_events.size()));
-		Refresh();
+		if (GetItemCount() != static_cast<long>(m_events.size()))
+			SetItemCount(static_cast<long>(m_events.size()));
+		Refresh(false);
+	}
+
+	const EventStream& Events() const { return m_events; }
+
+	void ApplyEdit(EventStream events, long first, long last)
+	{
+		const auto count = static_cast<long>(events.size());
+		m_events = std::move(events);
+		if (count != GetItemCount()) SetItemCount(count);
+		if (first < count) RefreshItems(first, std::min(last, count - 1));
 	}
 
 	void Highlight(long row)
 	{
-		if (row >= GetItemCount()) row = -1;
+		if (row < 0 || row >= GetItemCount()) row = -1;
 		if (row == m_current) return;
 		const long previous = m_current;
 		m_current = row;
+		if (!IsShownOnScreen()) return;
 		if (previous >= 0 && previous < GetItemCount()) RefreshItem(previous);
 		if (row >= 0)
 		{
@@ -60,9 +74,7 @@ public:
 			// follows jumps in either direction without moving the selection.
 			const long page = std::max(1, GetCountPerPage());
 			const long top = GetTopItem();
-			const long target = std::clamp(row - page / 2, 0L, std::max(0L, GetItemCount() - page));
-			if (target < top) EnsureVisible(target);
-			if (target > top) EnsureVisible(target + page - 1);
+			if (row < top || row >= top + page) EnsureVisible(row);
 			RefreshItem(row);
 		}
 	}
@@ -97,7 +109,7 @@ SoundEventListColumn::SoundEventListColumn(wxWindow* parent, const wxString& lab
 
 	auto* toolbar = new wxBoxSizer(wxHORIZONTAL);
 	m_add_btn = MakeToolButton(box, wxART_PLUS, "Add event...");
-	m_add_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ShowMenuOn(m_add_btn, nullptr); });
+	m_add_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ShowInsertMenu(); });
 	toolbar->Add(m_add_btn, 0, wxRIGHT, 2);
 	m_del_btn = MakeToolButton(box, wxART_MINUS, "Delete selected event");
 	m_del_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { DeleteSelected(); });
@@ -119,9 +131,9 @@ SoundEventListColumn::SoundEventListColumn(wxWindow* parent, const wxString& lab
 	auto* list_wrap = new wxPanel(box);
 	auto* list_wrap_sizer = new wxBoxSizer(wxVERTICAL);
 	m_list = new EventList(list_wrap);
-	m_list->AppendColumn("#", wxLIST_FORMAT_RIGHT, 45);
-	m_list->AppendColumn("Event", wxLIST_FORMAT_LEFT, 100);
-	m_list->SetMinSize(wxSize(45 + 100 + 24, m_list->FromDIP(160)));
+	m_list->AppendColumn("#", wxLIST_FORMAT_RIGHT, m_list->FromDIP(45));
+	m_list->AppendColumn("Event", wxLIST_FORMAT_LEFT, m_list->FromDIP(100));
+	m_list->SetMinSize(m_list->FromDIP(wxSize(45 + 100 + 24, 160)));
 	m_list->Bind(wxEVT_LIST_ITEM_ACTIVATED, &SoundEventListColumn::OnItemActivated, this);
 	m_list->Bind(wxEVT_CONTEXT_MENU, &SoundEventListColumn::OnContextMenu, this);
 	list_wrap_sizer->Add(m_list, 1, wxEXPAND);
@@ -189,80 +201,80 @@ void SoundEventListColumn::SelectRow(long row)
 	m_list->EnsureVisible(row);
 }
 
+void SoundEventListColumn::ApplyEdit(EventStream events, long first, long last, long selection)
+{
+	// A modal editor or popup runs a nested event loop. Never write its old
+	// snapshot over a newly loaded channel.
+	if (m_playing || m_get() != m_list->Events()) return;
+	if (!m_set(events)) return;
+	m_list->ApplyEdit(std::move(events), first, last);
+	SelectRow(selection);
+}
+
 void SoundEventListColumn::InsertDefault(SoundEventInsertKind kind)
 {
 	if (m_playing) return;
-	auto events = m_get();
+	auto events = m_list->Events();
 	const long sel = m_list->GetFirstSelected();
-	const std::size_t pos = (sel >= 0) ? static_cast<std::size_t>(sel) + 1 : events.size();
-	events.insert(events.begin() + pos, MakeDefaultSoundEvent(kind));
-	m_set(events);
-	Refresh();
-	SelectRow(static_cast<long>(pos));
+	const long count = static_cast<long>(events.size());
+	if (sel >= count) return;
+	long pos = sel >= 0 ? sel + 1 : count;
+	auto event = MakeDefaultSoundEvent(kind);
+	// FF ends decoding. New channels contain just an End, so appending after
+	// it would leave every new event unreachable and lost on the next load.
+	const bool terminated = !events.empty() && events.back().is_command && events.back().value == 0xFF;
+	if (event.is_command && event.value == 0xFF)
+	{
+		if (terminated)
+		{
+			events.back() = event;
+			ApplyEdit(std::move(events), count - 1, count - 1, count - 1);
+			return;
+		}
+		pos = count;
+	}
+	else if (terminated && pos == count) --pos;
+	events.insert(events.begin() + pos, event);
+	ApplyEdit(std::move(events), pos, count, pos);
 }
 
 void SoundEventListColumn::DeleteSelected()
 {
 	if (m_playing) return;
 	const long sel = m_list->GetFirstSelected();
-	if (sel < 0)
-	{
-		return;
-	}
-	auto events = m_get();
-	if (static_cast<std::size_t>(sel) >= events.size())
-	{
-		return;
-	}
+	const long count = m_list->GetItemCount();
+	if (sel < 0 || sel >= count) return;
+	auto events = m_list->Events();
 	events.erase(events.begin() + sel);
-	m_set(events);
-	Refresh();
-	if (!events.empty())
-	{
-		SelectRow(std::min<long>(sel, static_cast<long>(events.size()) - 1));
-	}
+	ApplyEdit(std::move(events), sel, count - 2, std::min(sel, count - 2));
 }
 
 void SoundEventListColumn::MoveSelected(int direction)
 {
-	if (m_playing) return;
+	if (m_playing || (direction != -1 && direction != 1)) return;
 	const long sel = m_list->GetFirstSelected();
-	if (sel < 0)
-	{
-		return;
-	}
-	auto events = m_get();
+	const long count = m_list->GetItemCount();
+	if (sel < 0 || sel >= count) return;
 	const long target = sel + direction;
-	if (target < 0 || target >= static_cast<long>(events.size()))
-	{
-		return;
-	}
+	if (target < 0 || target >= count) return;
+	auto events = m_list->Events();
+	const auto& later = events[std::max(sel, target)];
+	if (later.is_command && later.value == 0xFF) return;
 	std::swap(events[sel], events[target]);
-	m_set(events);
-	Refresh();
-	SelectRow(target);
+	ApplyEdit(std::move(events), std::min(sel, target), std::max(sel, target), target);
 }
 
 void SoundEventListColumn::EditSelected()
 {
 	if (m_playing) return;
 	const long sel = m_list->GetFirstSelected();
-	if (sel < 0)
-	{
-		return;
-	}
-	auto events = m_get();
-	if (static_cast<std::size_t>(sel) >= events.size())
-	{
-		return;
-	}
+	if (sel < 0 || sel >= m_list->GetItemCount()) return;
+	auto events = m_list->Events();
 	SoundEventEditDialog dlg(m_list, m_kind, events[sel]);
-	if (dlg.ShowModal() == wxID_OK)
+	if (dlg.ShowModal() == wxID_OK && dlg.GetResult() != events[sel])
 	{
 		events[sel] = dlg.GetResult();
-		m_set(events);
-		Refresh();
-		SelectRow(sel);
+		ApplyEdit(std::move(events), sel, sel, sel);
 	}
 }
 
@@ -292,44 +304,36 @@ void SoundEventListColumn::BuildInsertMenu(wxMenu& menu, std::vector<SoundEventI
 	menu.AppendSubMenu(end_menu, "End / Jump");
 }
 
-void SoundEventListColumn::ShowMenuOn(wxWindow* window, const wxPoint* client_pos)
+void SoundEventListColumn::ShowInsertMenu()
 {
 	if (m_playing) return;
 	wxMenu menu;
 	std::vector<SoundEventInsertKind> kinds;
 	BuildInsertMenu(menu, kinds);
-	menu.Bind(wxEVT_MENU, [this, &kinds](wxCommandEvent& evt)
-	{
-		const std::size_t idx = static_cast<std::size_t>(evt.GetId() - (wxID_HIGHEST + 1));
-		if (idx < kinds.size())
-		{
-			InsertDefault(kinds[idx]);
-		}
-	});
-	if (client_pos)
-	{
-		window->PopupMenu(&menu, *client_pos);
-	}
-	else
-	{
-		window->PopupMenu(&menu);
-	}
+	const int id = m_add_btn->GetPopupMenuSelectionFromUser(menu);
+	const auto index = static_cast<std::size_t>(id - wxID_HIGHEST - 1);
+	if (index < kinds.size()) InsertDefault(kinds[index]);
 }
 
-void SoundEventListColumn::OnItemActivated(wxListEvent&)
+void SoundEventListColumn::OnItemActivated(wxListEvent& evt)
 {
+	if (evt.GetIndex() < 0 || evt.GetIndex() >= m_list->GetItemCount()) return;
+	SelectRow(evt.GetIndex());
 	EditSelected();
 }
 
 void SoundEventListColumn::OnContextMenu(wxContextMenuEvent& evt)
 {
 	if (m_playing) return;
-	wxPoint pos = evt.GetPosition();
-	if (pos == wxDefaultPosition)
+	wxPoint client_pos(10, 10);
+	if (evt.GetPosition() != wxDefaultPosition)
 	{
-		pos = m_list->GetScreenPosition() + wxPoint(10, 10);
+		client_pos = m_list->ScreenToClient(evt.GetPosition());
+		int flags = 0;
+		const long hit = m_list->HitTest(client_pos, flags);
+		if (hit >= 0) SelectRow(hit);
+		else if (m_list->GetFirstSelected() >= 0) m_list->Select(m_list->GetFirstSelected(), false);
 	}
-	const wxPoint client_pos = m_list->ScreenToClient(pos);
 
 	wxMenu menu;
 	const long sel = m_list->GetFirstSelected();
@@ -347,18 +351,15 @@ void SoundEventListColumn::OnContextMenu(wxContextMenuEvent& evt)
 	std::vector<SoundEventInsertKind> kinds;
 	BuildInsertMenu(menu, kinds);
 
-	menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) { EditSelected(); }, wxID_EDIT);
-	menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) { DeleteSelected(); }, wxID_DELETE);
-	menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) { MoveSelected(-1); }, wxID_UP);
-	menu.Bind(wxEVT_MENU, [this](wxCommandEvent&) { MoveSelected(1); }, wxID_DOWN);
-	menu.Bind(wxEVT_MENU, [this, &kinds](wxCommandEvent& e)
+	const int id = m_list->GetPopupMenuSelectionFromUser(menu, client_pos);
+	switch (id)
 	{
-		const std::size_t idx = static_cast<std::size_t>(e.GetId() - (wxID_HIGHEST + 1));
-		if (idx < kinds.size())
-		{
-			InsertDefault(kinds[idx]);
-		}
-	});
-
-	m_list->PopupMenu(&menu, client_pos);
+	case wxID_EDIT: EditSelected(); break;
+	case wxID_DELETE: DeleteSelected(); break;
+	case wxID_UP: MoveSelected(-1); break;
+	case wxID_DOWN: MoveSelected(1); break;
+	default:
+		const auto index = static_cast<std::size_t>(id - wxID_HIGHEST - 1);
+		if (index < kinds.size()) InsertDefault(kinds[index]);
+	}
 }

@@ -38,9 +38,8 @@
 #include <audio/AudioBankMappingFrame.h>
 #include <audio/YmInstrumentEditorFrame.h>
 #include <audio/InstrumentParamsFrame.h>
-#include <audio/MusicEditorFrame.h>
+#include <audio/AudioSequenceEditorFrame.h>
 #include <audio/SampleEditorFrame.h>
-#include <audio/SfxEditorFrame.h>
 #include <landstalker/main/GameData.h>
 #include <landstalker/misc/Labels.h>
 
@@ -156,8 +155,7 @@ private:
         ROOM_ACTIONS,
         ITEM_USE,
         AUDIO_SAMPLES,
-        AUDIO_MUSIC,
-        AUDIO_SFX,
+        AUDIO_SEQUENCE,
         AUDIO_BANK_MAPPING,
         YM_INSTRUMENTS,
         INSTRUMENT_PARAMS,
@@ -275,8 +273,7 @@ private:
     ItemUseEditorFrame* GetItemUseEditorFrame();
     CharsetEditorFrame* GetCharsetEditor();
     SampleEditorFrame* GetSampleEditorFrame();
-    MusicEditorFrame* GetMusicEditorFrame();
-    SfxEditorFrame* GetSfxEditorFrame();
+    AudioSequenceEditorFrame* GetAudioSequenceEditorFrame();
     AudioBankMappingFrame* GetAudioBankMappingFrame();
     YmInstrumentEditorFrame* GetYmInstrumentEditorFrame();
     InstrumentParamsFrame* GetInstrumentParamsFrame();

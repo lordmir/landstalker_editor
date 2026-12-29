@@ -21,7 +21,7 @@ public:
     SoundEventEditDialog(wxWindow* parent, SoundEventChannelKind channel_kind,
         const Landstalker::MusicData::SoundEvent& event);
 
-    // Valid any time; reflects the current (possibly just-edited) field values.
+    // Returns the original event until OK applies the edited fields.
     Landstalker::MusicData::SoundEvent GetResult() const;
 
 private:

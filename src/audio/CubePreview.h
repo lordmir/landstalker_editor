@@ -1,6 +1,8 @@
 #ifndef _CUBE_PREVIEW_H_
 #define _CUBE_PREVIEW_H_
 
+#include <audio/AudioSequenceKind.h>
+
 #include <cstddef>
 #include <memory>
 #include <span>
@@ -11,7 +13,7 @@ namespace Landstalker { class GameData; class MusicData; }
 namespace CubePreview
 {
 constexpr int RATE = 48000;
-enum class Kind { Music, Sfx };
+using Kind = AudioSequenceKind;
 using Driver = std::unique_ptr<CubeDriver, decltype(&Cube_Destroy)>;
 
 // The returned driver owns its data and can be rendered independently of the editor.

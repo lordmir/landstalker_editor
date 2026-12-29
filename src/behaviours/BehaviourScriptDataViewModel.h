@@ -91,6 +91,7 @@ public:
 
 private:
     void NotifyChanged();
+    void RemapTargets(const std::function<int(int)>& map, std::vector<unsigned int>* changed = nullptr);
 
     std::shared_ptr<Landstalker::GameData> m_gd;
     int m_script_id;
@@ -98,6 +99,7 @@ private:
     // Working copy of the script's command list; every mutation writes it straight back via
     // CommitData(), so this never diverges from SpriteData outside a single mutation call.
     std::vector<Landstalker::Behaviours::Command> m_commands;
+    mutable std::vector<wxString> m_row_yaml;
     std::function<void()> m_change_handler;
     std::string m_error;
 };

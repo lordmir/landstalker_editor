@@ -61,8 +61,7 @@ void EntityViewerCtrl::Play()
 	if (!m_gd || !m_sprite || m_sprite_id < 0 || m_playing) return;
 	const auto data = m_gd->GetSpriteData();
 	if (!data->IsSprite(m_sprite_id) || m_animation < 0 || m_animation >= static_cast<int>(data->GetSpriteAnimationCount(m_sprite_id))) return;
-	m_timer.Start(1000 * m_speed / 30);
-	m_playing = true;
+	m_playing = m_timer.Start(1000 * m_speed / 30);
 }
 
 void EntityViewerCtrl::Pause()
@@ -86,14 +85,8 @@ void EntityViewerCtrl::SetAnimSpeed(int speed)
 	m_speed = speed;
 	if (m_timer.IsRunning())
 	{
-		m_timer.Stop();
-		m_timer.Start(1000 * m_speed / 30);
+		m_playing = m_timer.Start(1000 * m_speed / 30);
 	}
-}
-
-int EntityViewerCtrl::GetAnimation() const
-{
-	return m_animation;
 }
 
 void EntityViewerCtrl::SetAnimation(int anim)
@@ -114,12 +107,6 @@ void EntityViewerCtrl::SetAnimationFrame(int frame)
 	if (!m_gd || m_sprite_id < 0 || frame < 0 || frame > 255 || !m_gd->GetSpriteData()->GetSpriteFrame(m_sprite_id, m_animation, frame)) return;
 	m_frame = frame;
 	UpdateSprite();
-}
-
-
-int EntityViewerCtrl::GetPixelSize() const
-{
-	return m_pixelsize;
 }
 
 void EntityViewerCtrl::SetPixelSize(int size)
@@ -145,17 +132,31 @@ void EntityViewerCtrl::OpenSprite(uint8_t sprite, uint8_t animation, std::shared
 	m_animation = animation;
 	m_frame = 0;
 	m_palette = pal;
-	m_sprite.reset();
-	UpdateSprite();
+	UpdateSprite(true);
 	if (m_sprite) Play();
 }
 
 void EntityViewerCtrl::Open(uint8_t entity, std::shared_ptr<Landstalker::Palette> pal)
 {
-	if (!m_gd || !m_gd->GetSpriteData()->IsEntity(entity)) return;
-	const auto data = m_gd->GetSpriteData();
-	Open(entity, data->GetDefaultEntityAnimationId(entity), pal);
-	SetAnimationFrame(data->GetDefaultEntityFrameId(entity));
+	const auto data = m_gd ? m_gd->GetSpriteData() : nullptr;
+	if (!data || !data->IsEntity(entity) || !data->IsSprite(data->GetSpriteFromEntity(entity)))
+	{
+		Open(nullptr, nullptr);
+		return;
+	}
+	const auto animation = data->GetDefaultEntityAnimationId(entity);
+	if (data->IsEntityItem(entity))
+	{
+		// Resolve the item pose directly while keeping manual frame selection available.
+		Pause();
+		m_sprite_id = data->GetSpriteFromEntity(entity);
+		m_animation = animation;
+		m_frame = data->GetDefaultEntityFrameId(entity);
+		m_palette = pal;
+		UpdateSprite(true);
+		return;
+	}
+	Open(entity, animation, pal);
 }
 
 void EntityViewerCtrl::Open(std::shared_ptr<Landstalker::SpriteFrame> frame, std::shared_ptr<Landstalker::Palette> pal)
@@ -215,13 +216,13 @@ void EntityViewerCtrl::OnPaint(wxPaintEvent& /*evt*/)
 
 void EntityViewerCtrl::OnSize(wxSizeEvent& evt)
 {
-	wxVarHScrollHelper::HandleOnSize(evt);
-	wxVarVScrollHelper::HandleOnSize(evt);
-	const int visibleRows = static_cast<int>(GetVisibleRowsEnd() - GetVisibleRowsBegin());
-	const int visibleColumns = static_cast<int>(GetVisibleColumnsEnd() - GetVisibleColumnsBegin());
+	// wxHVScrolledWindow updates both scrollbars after the size handler returns.
+	evt.Skip();
+	const auto size = GetClientSize();
+	const int visibleRows = size.y / OnGetRowHeight(0);
+	const int visibleColumns = size.x / OnGetColumnWidth(0);
 	ScrollToRow(std::max(0, (m_rows - visibleRows) / 2 - 4));
 	ScrollToColumn(std::max(0, (m_columns - visibleColumns) / 2 - 1));
-	Refresh(false);
 }
 
 void EntityViewerCtrl::OnTimer(wxTimerEvent& /*evt*/)
@@ -235,25 +236,37 @@ void EntityViewerCtrl::OnTimer(wxTimerEvent& /*evt*/)
 		return;
 	}
 	const int count = data->GetSpriteAnimationFrameCount(m_sprite_id, m_animation);
-	if (count <= 1 && m_frame == 0) return;
+	if (count == 1 && m_frame == 0) return;
 	m_frame = (m_frame + 1 < count) ? m_frame + 1 : 0;
 	UpdateSprite();
 }
 
-wxPoint EntityViewerCtrl::SpriteToScreenXY(const wxPoint& point)
+wxPoint EntityViewerCtrl::SpriteToScreenXY(const wxPoint& point) const
 {
 	return wxPoint((point.x + 0x80) * m_pixelsize, (point.y + 0x80) * m_pixelsize);
 }
 
-void EntityViewerCtrl::UpdateSprite()
+wxRect EntityViewerCtrl::FrameBounds() const
+{
+	if (!m_sprite) return {};
+	const auto pos = SpriteToScreenXY({m_sprite->GetLeft(), m_sprite->GetTop()});
+	return {wxVarHScrollHelper::CalcScrolledPosition(pos.x), wxVarVScrollHelper::CalcScrolledPosition(pos.y),
+	        m_sprite->GetWidth() * m_pixelsize, m_sprite->GetHeight() * m_pixelsize};
+}
+
+void EntityViewerCtrl::UpdateSprite(bool force)
 {
 	const auto entry = m_gd && m_sprite_id >= 0 ?
 		m_gd->GetSpriteData()->GetSpriteFrame(m_sprite_id, m_animation, m_frame) : nullptr;
 	auto frame = entry ? entry->GetData() : nullptr;
 	if (!frame) Pause();
-	if (!frame || frame != m_sprite)
+	if (force || frame != m_sprite)
 	{
+		// Clear the old pose too when the animation changes size or origin.
+		wxRect dirty = FrameBounds();
 		m_sprite = frame;
-		InvalidateFrame();
+		m_bitmap = wxNullBitmap;
+		dirty.Union(FrameBounds()).Intersect(GetClientRect());
+		if (!dirty.IsEmpty()) RefreshRect(dirty, false);
 	}
 }

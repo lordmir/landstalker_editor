@@ -15,7 +15,7 @@ class wxScrolledWindow;
 class wxStaticText;
 class wxChoice;
 
-// Editor for the three tables that assign a pool entry (see MusicEditorFrame/SfxEditorFrame) to a
+// Editor for the three tables that assign a pool entry (see AudioSequenceEditorFrame) to a
 // playable id: music bank 4 (ids 01h-20h), music bank 3 (ids 21h-40h), and the SFX table (ids
 // 41h-7Ah). Kept separate from the per-track/per-SFX detail editors since this is fundamentally a
 // different task - routing ids to content, not editing content.

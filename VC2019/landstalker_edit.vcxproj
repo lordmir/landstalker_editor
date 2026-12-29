@@ -160,9 +160,8 @@
     <ClCompile Include="..\src\audio\InstrumentParamsFrame.cpp" />
     <ClCompile Include="..\src\audio\InstrumentParamsYaml.cpp" />
     <ClCompile Include="..\src\audio\MidiWriter.cpp" />
-    <ClCompile Include="..\src\audio\MusicEditorFrame.cpp" />
+    <ClCompile Include="..\src\audio\AudioSequenceEditorFrame.cpp" />
     <ClCompile Include="..\src\audio\SampleEditorFrame.cpp" />
-    <ClCompile Include="..\src\audio\SfxEditorFrame.cpp" />
     <ClCompile Include="..\src\audio\SoundEventEditDialog.cpp" />
     <ClCompile Include="..\src\audio\SoundEventFormat.cpp" />
     <ClCompile Include="..\src\audio\SoundEventListColumn.cpp" />
@@ -321,9 +320,9 @@
     <ClInclude Include="..\src\audio\InstrumentParamsFrame.h" />
     <ClInclude Include="..\src\audio\InstrumentParamsYaml.h" />
     <ClInclude Include="..\src\audio\MidiWriter.h" />
-    <ClInclude Include="..\src\audio\MusicEditorFrame.h" />
+    <ClInclude Include="..\src\audio\AudioSequenceEditorFrame.h" />
+    <ClInclude Include="..\src\audio\AudioSequenceKind.h" />
     <ClInclude Include="..\src\audio\SampleEditorFrame.h" />
-    <ClInclude Include="..\src\audio\SfxEditorFrame.h" />
     <ClInclude Include="..\src\audio\SoundEventEditDialog.h" />
     <ClInclude Include="..\src\audio\SoundEventFormat.h" />
     <ClInclude Include="..\src\audio\SoundEventListColumn.h" />

@@ -531,10 +531,7 @@
     <ClCompile Include="..\src\audio\CubePlayback.cpp">
       <Filter>src\Audio</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\audio\MusicEditorFrame.cpp">
-      <Filter>src\Audio</Filter>
-    </ClCompile>
-    <ClCompile Include="..\src\audio\SfxEditorFrame.cpp">
+    <ClCompile Include="..\src\audio\AudioSequenceEditorFrame.cpp">
       <Filter>src\Audio</Filter>
     </ClCompile>
     <ClCompile Include="..\src\audio\AudioBankMappingFrame.cpp">
@@ -996,10 +993,10 @@
     <ClInclude Include="..\src\audio\CubePlayback.h">
       <Filter>include\Audio</Filter>
     </ClInclude>
-    <ClInclude Include="..\src\audio\MusicEditorFrame.h">
+    <ClInclude Include="..\src\audio\AudioSequenceEditorFrame.h">
       <Filter>include\Audio</Filter>
     </ClInclude>
-    <ClInclude Include="..\src\audio\SfxEditorFrame.h">
+    <ClInclude Include="..\src\audio\AudioSequenceKind.h">
       <Filter>include\Audio</Filter>
     </ClInclude>
     <ClInclude Include="..\src\audio\AudioBankMappingFrame.h">

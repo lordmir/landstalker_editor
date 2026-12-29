@@ -15,15 +15,14 @@ class wxListEvent;
 class wxButton;
 class wxContextMenuEvent;
 class wxMenu;
-class wxPoint;
 
 // One channel's event list, as a self-contained UI unit: a titled box containing a small
 // add/delete/move-up/move-down toolbar and a list control (one row per event), plus a right-click
 // context menu with the same actions. Reads/writes the channel's events through a pair of
 // callbacks rather than owning the data itself, so the same component works for both
-// MusicEditorFrame's fixed ten channels and SfxEditorFrame's type-dependent three-or-ten.
+// music and full or overlay sound effects.
 //
-// Used by MusicEditorFrame/SfxEditorFrame, which also field the keyboard shortcuts (digits to
+// Used by AudioSequenceEditorFrame, which also handles the keyboard shortcuts (digits to
 // switch focus, Del/Enter/Shift+arrows, and the letter keys to insert a given event kind) and
 // forward them to whichever column currently has focus via HasListFocus()/InsertDefault() etc.
 class SoundEventListColumn
@@ -31,13 +30,13 @@ class SoundEventListColumn
 public:
     using EventStream = Landstalker::MusicData::EventStream;
     using GetEventsFn = std::function<EventStream()>;
-    using SetEventsFn = std::function<void(const EventStream&)>;
+    using SetEventsFn = std::function<bool(const EventStream&)>;
 
     SoundEventListColumn(wxWindow* parent, const wxString& label, SoundEventChannelKind kind,
         GetEventsFn get_events, SetEventsFn set_events);
 
     wxSizer* GetSizer() const;
-    // The static box itself - needed to Show()/Hide() and relabel the whole column (SfxEditorFrame
+    // The static box itself - needed to Show()/Hide() and relabel the whole column (AudioSequenceEditorFrame
     // shows only as many columns as the current SFX type has channels).
     wxWindow* GetBoxWindow() const;
 
@@ -58,7 +57,8 @@ public:
 
 private:
     void BuildInsertMenu(wxMenu& menu, std::vector<SoundEventInsertKind>& kinds_out) const;
-    void ShowMenuOn(wxWindow* window, const wxPoint* client_pos);
+    void ShowInsertMenu();
+    void ApplyEdit(EventStream events, long first, long last, long selection);
     void SelectRow(long row);
 
     void OnItemActivated(wxListEvent& evt);

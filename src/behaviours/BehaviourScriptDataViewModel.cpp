@@ -41,7 +41,7 @@ std::string BehaviourScriptDataViewModel::GetProblem() const
 {
 	if (!m_error.empty())
 	{
-		return {};
+		return m_error;
 	}
 	return CheckScript(m_gd, m_script_id, m_commands);
 }
@@ -68,7 +68,7 @@ std::string BehaviourScriptDataViewModel::CheckScript(const std::shared_ptr<Land
 	using namespace Landstalker;
 	if (id < 0 || id >= Behaviours::MAX_SCRIPTS)
 	{
-		return {};
+		return "Invalid behaviour script index " + std::to_string(id);
 	}
 	try
 	{
@@ -140,6 +140,7 @@ void BehaviourScriptDataViewModel::NotifyChanged()
 void BehaviourScriptDataViewModel::Initialise()
 {
 	m_commands.clear();
+	m_row_yaml.clear();
 	m_error.clear();
 	if (m_gd && m_script_id >= 0)
 	{
@@ -241,7 +242,12 @@ void BehaviourScriptDataViewModel::GetValueByRow(wxVariant& variant, unsigned in
 		// see BehaviourCommand::Serialise(). FromUTF8, not the locale-dependent wxString(std::
 		// string) ctor: the YAML embeds label names (flag/sound/cutscene comments) that can be
 		// non-ASCII UTF-8, which the locale codec would garble or drop entirely on Windows.
-		variant = wxString::FromUTF8(BehaviourCommand::Serialise(m_commands[row]));
+		if (m_row_yaml.size() != m_commands.size()) m_row_yaml.resize(m_commands.size());
+		if (m_row_yaml[row].empty())
+		{
+			m_row_yaml[row] = wxString::FromUTF8(BehaviourCommand::Serialise(m_commands[row]));
+		}
+		variant = m_row_yaml[row];
 		break;
 	default:
 		break;
@@ -268,6 +274,8 @@ bool BehaviourScriptDataViewModel::SetValueByRow(const wxVariant& variant, unsig
 		{
 			return false;
 		}
+		if (*cmd == m_commands[row]) return true;
+		if (row < m_row_yaml.size()) m_row_yaml[row].clear();
 		m_commands[row] = *cmd;
 		CommitData();
 		return true;
@@ -278,13 +286,41 @@ bool BehaviourScriptDataViewModel::SetValueByRow(const wxVariant& variant, unsig
 	return false;
 }
 
+// Branches use one-based command numbers. Keep them attached to the same instruction
+// when rows move, including branches located before the changed rows.
+void BehaviourScriptDataViewModel::RemapTargets(const std::function<int(int)>& map, std::vector<unsigned int>* changed)
+{
+	m_row_yaml.clear();
+	for (unsigned int row = 0; row < GetRowCount(); ++row)
+	{
+		for (auto& param : m_commands[row].params)
+		{
+			if (std::get<2>(param) != Landstalker::Behaviours::ParamType::LABEL) continue;
+			auto* target = std::get_if<int>(&std::get<1>(param));
+			if (!target) continue;
+			const int updated = map(*target);
+			if (updated == *target) continue;
+			*target = updated;
+			if (changed) changed->push_back(row);
+		}
+	}
+}
+
 bool BehaviourScriptDataViewModel::DeleteRow(unsigned int row)
 {
 	if (row < GetRowCount())
 	{
 		m_commands.erase(m_commands.begin() + row);
+		const int removed = static_cast<int>(row) + 1;
+		const int missing = static_cast<int>(GetRowCount()) + 1;
+		RemapTargets([=](int target)
+		{
+			// Deleting a destination must not silently redirect execution to its successor.
+			if (target == removed) return missing;
+			return target > removed ? target - 1 : target;
+		});
 		CommitData();
-		RowDeleted(row);
+		Reset(GetRowCount());
 		return true;
 	}
 	return false;
@@ -296,8 +332,12 @@ bool BehaviourScriptDataViewModel::AddRow(unsigned int row)
 	{
 		m_commands.insert(m_commands.begin() + row,
 			BehaviourCommand::MakeDefault(Landstalker::Behaviours::CommandType::PAUSE));
+		const int inserted = static_cast<int>(row) + 1;
+		RemapTargets([inserted](int target) { return target >= inserted ? target + 1 : target; });
 		CommitData();
-		RowInserted(row);
+		// Virtual rows are positional. GTK can miss the first insertion into an
+		// empty model, and the index and branch columns can both change elsewhere.
+		Reset(GetRowCount());
 		return true;
 	}
 	return false;
@@ -308,9 +348,17 @@ bool BehaviourScriptDataViewModel::SwapRows(unsigned int r1, unsigned int r2)
 	if (r1 < GetRowCount() && r2 < GetRowCount() && r1 != r2)
 	{
 		std::swap(m_commands[r1], m_commands[r2]);
+		const int a = static_cast<int>(r1) + 1;
+		const int b = static_cast<int>(r2) + 1;
+		std::vector<unsigned int> changed;
+		RemapTargets([=](int target) { return target == a ? b : target == b ? a : target; }, &changed);
 		CommitData();
 		RowChanged(r1);
 		RowChanged(r2);
+		for (const auto row : changed)
+		{
+			if (row != r1 && row != r2) RowChanged(row);
+		}
 		return true;
 	}
 	return false;

@@ -173,9 +173,11 @@ void BehaviourCommandEditorCtrl::BuildParamFields(const Landstalker::Behaviours:
 		}
 		case Behaviours::ParamType::LABEL:
 		{
+			// Preserve a deleted destination until the user explicitly chooses a new one.
+			const int upper = std::max(m_max_label_target, int_value);
 			auto* spin = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-				wxSP_ARROW_KEYS | wxWANTS_CHARS, 1, m_max_label_target);
-			spin->SetValue(std::clamp(int_value, 1, m_max_label_target));
+				wxSP_ARROW_KEYS | wxWANTS_CHARS, 1, upper);
+			spin->SetValue(std::max(int_value, 1));
 			field.ctrl = spin;
 			break;
 		}
@@ -307,6 +309,7 @@ Landstalker::Behaviours::Command BehaviourCommandEditorCtrl::GetValue() const
 void BehaviourCommandEditorCtrl::OnCommandChange(wxCommandEvent& evt)
 {
 	using namespace Landstalker;
+	if (m_command_choice->GetSelection() == wxNOT_FOUND) return;
 	const auto new_type = static_cast<Behaviours::CommandType>(m_command_choice->GetSelection());
 	// Carry over existing parameter values where the new command's parameter list matches by
 	// position and type (e.g. switching MoveTimed -> MoveUpTimed keeps Ticks), defaulting the rest.
@@ -331,7 +334,7 @@ void BehaviourCommandEditorCtrl::SetIndexCellReference(wxDataViewCtrl* dvc, cons
 	m_index_cell_item = item;
 	m_index_cell_col = col;
 	m_index_text = index_text;
-	Refresh();
+	Refresh(false);
 }
 
 void BehaviourCommandEditorCtrl::OnPaint(wxPaintEvent&)
@@ -342,11 +345,12 @@ void BehaviourCommandEditorCtrl::OnPaint(wxPaintEvent&)
 	// overlaps the Index cell (margin computes to ~0), so this degenerates to a plain background
 	// fill with the index text clipped away - correct there too.
 	wxPaintDC dc(this);
-	const wxSize size = GetSize();
+	const wxSize size = GetClientSize();
 
 	int margin = 0;
 	int local_left = 0;
-	if (m_index_cell_dvc)
+	if (m_index_cell_dvc && m_index_cell_dvc->GetColumnCount() >= 2 &&
+	    m_index_cell_dvc->GetColumn(0) == m_index_cell_col && IsShownOnScreen())
 	{
 		const wxRect cell_rect = m_index_cell_dvc->GetItemRect(m_index_cell_item, m_index_cell_col);
 		const wxPoint cell_right_screen = m_index_cell_dvc->ClientToScreen(wxPoint(cell_rect.x + cell_rect.width, cell_rect.y));
@@ -362,7 +366,7 @@ void BehaviourCommandEditorCtrl::OnPaint(wxPaintEvent&)
 		dc.DrawRectangle(margin, 0, size.GetWidth() - margin, size.GetHeight());
 	}
 
-	if (m_index_cell_dvc && !m_index_text.empty())
+	if (margin > 0 && !m_index_text.empty())
 	{
 		const wxSize text_size = dc.GetTextExtent(m_index_text);
 		dc.DrawText(m_index_text, local_left, std::max((size.GetHeight() - text_size.GetHeight()) / 2, 0));

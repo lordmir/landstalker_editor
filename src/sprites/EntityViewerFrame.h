@@ -31,6 +31,7 @@ public:
 	virtual void ClearGameData();
 	void Update();
 private:
+	bool HasEntity() const;
 	virtual void InitProperties(wxPropertyGridManager& props) const;
 	void RefreshLists() const;
 	virtual void UpdateProperties(wxPropertyGridManager& props) const;
@@ -78,7 +79,6 @@ private:
 
 	mutable wxAuiManager m_mgr;
 	EntityViewerCtrl* m_entity_ctrl = nullptr;
-	std::shared_ptr<Landstalker::Palette> m_palette;
 	int m_entity_id = -1;
 
 	wxSplitterWindow* m_split = nullptr;

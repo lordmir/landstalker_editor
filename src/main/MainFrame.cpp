@@ -72,8 +72,7 @@ MainFrame::MainFrame(wxWindow* parent, const std::string& filename)
     m_editors.insert({ EditorType::ITEM_USE, new ItemUseEditorFrame(this->m_mainwin, m_imgs) });
     m_editors.insert({ EditorType::CHARSET, new CharsetEditorFrame(this->m_mainwin, m_imgs) });
     m_editors.insert({ EditorType::AUDIO_SAMPLES, new SampleEditorFrame(this->m_mainwin, m_imgs) });
-    m_editors.insert({ EditorType::AUDIO_MUSIC, new MusicEditorFrame(this->m_mainwin, m_imgs) });
-    m_editors.insert({ EditorType::AUDIO_SFX, new SfxEditorFrame(this->m_mainwin, m_imgs) });
+    m_editors.insert({ EditorType::AUDIO_SEQUENCE, new AudioSequenceEditorFrame(this->m_mainwin, m_imgs) });
     m_editors.insert({ EditorType::AUDIO_BANK_MAPPING, new AudioBankMappingFrame(this->m_mainwin, m_imgs) });
     m_editors.insert({ EditorType::YM_INSTRUMENTS, new YmInstrumentEditorFrame(this->m_mainwin, m_imgs) });
     m_editors.insert({ EditorType::INSTRUMENT_PARAMS, new InstrumentParamsFrame(this->m_mainwin, m_imgs) });
@@ -2114,14 +2113,10 @@ void MainFrame::RefreshEditor()
         ShowEditor(EditorType::AUDIO_SAMPLES);
         break;
     case Mode::MUSIC_TRACK:
-        // Display a single music track pool entry
-        GetMusicEditorFrame()->Open(m_seldata);
-        ShowEditor(EditorType::AUDIO_MUSIC);
-        break;
     case Mode::SFX_ENTRY:
-        // Display a single SFX pool entry
-        GetSfxEditorFrame()->Open(m_seldata);
-        ShowEditor(EditorType::AUDIO_SFX);
+        GetAudioSequenceEditorFrame()->Open(m_mode == Mode::MUSIC_TRACK
+            ? AudioSequenceEditorFrame::Kind::Music : AudioSequenceEditorFrame::Kind::Sfx, m_seldata);
+        ShowEditor(EditorType::AUDIO_SEQUENCE);
         break;
     case Mode::AUDIO_BANK_MAPPING:
         // Display the music bank / SFX table slot mapping
@@ -2395,14 +2390,9 @@ SampleEditorFrame* MainFrame::GetSampleEditorFrame()
     return static_cast<SampleEditorFrame*>(m_editors.at(EditorType::AUDIO_SAMPLES));
 }
 
-MusicEditorFrame* MainFrame::GetMusicEditorFrame()
+AudioSequenceEditorFrame* MainFrame::GetAudioSequenceEditorFrame()
 {
-    return static_cast<MusicEditorFrame*>(m_editors.at(EditorType::AUDIO_MUSIC));
-}
-
-SfxEditorFrame* MainFrame::GetSfxEditorFrame()
-{
-    return static_cast<SfxEditorFrame*>(m_editors.at(EditorType::AUDIO_SFX));
+    return static_cast<AudioSequenceEditorFrame*>(m_editors.at(EditorType::AUDIO_SEQUENCE));
 }
 
 AudioBankMappingFrame* MainFrame::GetAudioBankMappingFrame()

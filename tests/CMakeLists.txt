@@ -1,5 +1,10 @@
 add_executable(editor_script_tree_tests
     test_script_tree.cpp
+    test_behaviour_editor.cpp
+    ${CMAKE_SOURCE_DIR}/src/behaviours/BehaviourScriptDataViewModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/behaviours/BehaviourCommandDataViewRenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/behaviours/BehaviourCommandEditor.cpp
+    ${CMAKE_SOURCE_DIR}/src/misc/LookupChoiceControl.cpp
     ${CMAKE_SOURCE_DIR}/src/script/ScriptDataViewModel.cpp
     ${CMAKE_SOURCE_DIR}/src/script/ScriptDataViewRenderer.cpp
     ${CMAKE_SOURCE_DIR}/src/script/ScriptEntryEditors.cpp

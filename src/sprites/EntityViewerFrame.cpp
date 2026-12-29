@@ -1,6 +1,8 @@
 #include <sprites/EntityViewerFrame.h>
 #include <wx/propgrid/advprops.h>
 #include <wx/listbox.h>
+#include <wx/wupdlock.h>
+#include <iomanip>
 #include <wx/button.h>
 #include <wx/sizer.h>
 #include <wx/panel.h>
@@ -24,6 +26,13 @@ enum MENU_IDS
 
 namespace
 {
+
+bool HasSheetResources(const Landstalker::SpriteData& data, uint8_t id)
+{
+	const auto [lo, hi] = data.GetEntityPaletteIdxs(id);
+	return data.IsSprite(data.GetSpriteFromEntity(id)) &&
+	       lo < data.GetLoPaletteCount() && hi < data.GetHiPaletteCount();
+}
 
 // The sprites a new entity can be based on, kept alongside their ids so a choice index maps back.
 struct SpriteChoices
@@ -216,6 +225,7 @@ EntityViewerFrame::EntityViewerFrame(wxWindow* parent, ImageList* imglst)
 
 EntityViewerFrame::~EntityViewerFrame()
 {
+	m_mgr.UnInit();
 }
 
 bool EntityViewerFrame::Open(int entity)
@@ -224,7 +234,7 @@ bool EntityViewerFrame::Open(int entity)
 	{
 		return false;
 	}
-	if (m_entity_ids.empty())
+	if (m_entity_ids != m_gd->GetSpriteData()->GetEntityIds())
 	{
 		PopulateEntityList();
 	}
@@ -243,6 +253,10 @@ bool EntityViewerFrame::Open(int entity)
 	}
 	if (entity < 0)
 	{
+		m_entity_id = -1;
+		m_entity_ctrl->Open(nullptr, nullptr);
+		PopulateStats();
+		FireEvent(EVT_PROPERTIES_UPDATE);
 		return false;
 	}
 	m_entity_id = entity;
@@ -257,6 +271,12 @@ bool EntityViewerFrame::Open(int entity)
 
 void EntityViewerFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	if (!gd)
+	{
+		ClearGameData();
+		return;
+	}
+	if (gd != m_gd) m_entity_id = -1;
 	m_gd = gd;
 	m_entity_ctrl->SetGameData(gd);
 	PopulateEntityList();
@@ -278,22 +298,19 @@ void EntityViewerFrame::ClearGameData()
 	FireEvent(EVT_PROPERTIES_UPDATE);
 }
 
+bool EntityViewerFrame::HasEntity() const
+{
+	return m_gd && m_entity_id >= 0 && m_entity_id <= 255 && m_gd->GetSpriteData()->IsEntity(m_entity_id);
+}
+
 void EntityViewerFrame::Update()
 {
-	if (m_gd && m_entity_id >= 0 && m_entity_id < 256)
+	if (HasEntity())
 	{
-		auto palette_idxs = m_gd->GetSpriteData()->GetEntityPaletteIdxs(m_entity_id);
-		m_palette = m_gd->GetSpriteData()->GetSpritePalette(palette_idxs.first, palette_idxs.second);
-
-		m_entity_ctrl->Open(m_entity_id, m_palette);
-		if (m_gd->GetSpriteData()->IsEntityItem(m_entity_id))
-		{
-			m_entity_ctrl->Pause();
-		}
-		else
-		{
-			m_entity_ctrl->Play();
-		}
+		const auto sd = m_gd->GetSpriteData();
+		const auto [lo, hi] = sd->GetEntityPaletteIdxs(m_entity_id);
+		m_entity_ctrl->Open(m_entity_id, sd->GetSpritePalette(
+			lo < sd->GetLoPaletteCount() ? lo : -1, hi < sd->GetHiPaletteCount() ? hi : -1));
 		m_reset_props = true;
 		PopulateStats();
 		FireEvent(EVT_PROPERTIES_UPDATE);
@@ -302,7 +319,7 @@ void EntityViewerFrame::Update()
 
 void EntityViewerFrame::InitProperties(wxPropertyGridManager& props) const
 {
-	if (m_gd && m_entity_id != -1 && ArePropsInitialised() == false)
+	if (HasEntity() && ArePropsInitialised() == false)
 	{
 		RefreshLists();
 		props.GetGrid()->Clear();
@@ -381,13 +398,14 @@ void EntityViewerFrame::InitProperties(wxPropertyGridManager& props) const
 		gold->SetAttribute(wxPG_ATTR_SPINCTRL_STEP, 1);
 		gold->SetEditor(wxPGEditor_SpinCtrl);
 		props.Append(gold)->Enable(false);
-		props.Append(new wxEnumProperty("Item Drop", "Item Drop", m_verbs))->Enable(false);
+		props.Append(new wxEnumProperty("Item Drop", "Item Drop", m_items))->Enable(false);
 		props.Append(new wxEnumProperty("Drop Probability", "Drop Probability", m_probabilities))->Enable(false);
 		auto solid = new wxBoolProperty("Solid", "Solid", false);
 		solid->SetAttribute(wxPG_BOOL_USE_CHECKBOX, true);
 		solid->SetHelpString("Marks a hostile as a fixed obstacle (guaranteed drop with zero gold): immune "
 			"to the Statue of Gaia and the quake attack, and solid through hurt-invulnerability.");
 		props.Append(solid)->Enable(false);
+		m_reset_props = false;
 		EditorFrame::InitProperties(props);
 		RefreshProperties(props);
 	}
@@ -395,18 +413,14 @@ void EntityViewerFrame::InitProperties(wxPropertyGridManager& props) const
 
 void EntityViewerFrame::RefreshLists() const
 {
-	if (m_gd && m_entity_id != -1)
+	if (HasEntity())
 	{
-		auto epals = m_gd->GetSpriteData()->GetEntityPaletteIdxs(m_entity_id);
 		m_lo_palettes.Clear();
 		m_lo_palettes.Add("<None>");
 		for (int i = 0; i < m_gd->GetSpriteData()->GetLoPaletteCount(); ++i)
 		{
 			m_lo_palettes.Add(wxString(m_gd->GetSpriteData()->GetSpriteLowPaletteDisplayName(i)));
 		}
-		wxFont font = m_lo_palettes.Item(epals.first + 1).GetFont();
-		font.SetWeight(wxFontWeight::wxFONTWEIGHT_BOLD);
-		m_lo_palettes.Item(epals.first + 1).SetFont(font);
 
 		m_hi_palettes.Clear();
 		m_hi_palettes.Add("<None>");
@@ -414,12 +428,9 @@ void EntityViewerFrame::RefreshLists() const
 		{
 			m_hi_palettes.Add(wxString(m_gd->GetSpriteData()->GetSpriteHighPaletteDisplayName(i)));
 		}
-		font = m_hi_palettes.Item(epals.second + 1).GetFont();
-		font.SetWeight(wxFontWeight::wxFONTWEIGHT_BOLD);
-		m_hi_palettes.Item(epals.second + 1).SetFont(font);
 
 		m_sprites.Clear();
-		for (int i = 0; i < 255; ++i)
+		for (int i = 0; i < 256; ++i)
 		{
 			if (!m_gd->GetSpriteData()->IsSprite(i))
 			{
@@ -429,23 +440,28 @@ void EntityViewerFrame::RefreshLists() const
 		}
 
 		m_verbs.Clear();
-		for (int i = 12; i < 20; ++i)
+		for (int i = 12; i < 20 && static_cast<std::size_t>(i) < m_gd->GetStringData()->GetStringCount(Landstalker::StringData::Type::MAIN); ++i)
 		{
 			m_verbs.Add(m_gd->GetStringData()->GetString(Landstalker::StringData::Type::MAIN, i), i);
 		}
 
 		m_items.Clear();
-		for (std::size_t i = 0; i < m_gd->GetStringData()->GetStringCount(Landstalker::StringData::Type::ITEM_NAMES); ++i)
+		for (std::size_t i = 0; i < 64 && i < m_gd->GetStringData()->GetStringCount(Landstalker::StringData::Type::ITEM_NAMES); ++i)
 		{
 			m_items.Add(m_gd->GetStringData()->GetItemDisplayName(i), i);
 		}
 
+		const auto talk_sound = m_gd->GetStringData()->GetEntityTalkSound(m_entity_id);
 		m_sounds.Clear();
 		for (int i = 0; i <= 0xFF; ++i)
 		{
-			if (Landstalker::Labels::Get(Landstalker::Labels::C_SOUNDS, i))
+			if (auto label = Landstalker::Labels::Get(Landstalker::Labels::C_SOUNDS, i))
 			{
-				m_sounds.Add(*Landstalker::Labels::Get(Landstalker::Labels::C_SOUNDS, i), i);
+				m_sounds.Add(*label, i);
+			}
+			else if (i == 0 || i == talk_sound)
+			{
+				m_sounds.Add(wxString::Format("0x%02X", i), i);
 			}
 		}
 
@@ -473,11 +489,17 @@ void EntityViewerFrame::RefreshLists() const
 
 void EntityViewerFrame::UpdateProperties(wxPropertyGridManager& props) const
 {
+	if (!HasEntity())
+	{
+		ClearProperties(props);
+		return;
+	}
 	EditorFrame::UpdateProperties(props);
 	if (ArePropsInitialised() == true)
 	{
 		if (m_reset_props)
 		{
+			RefreshLists();
 			props.GetGrid()->ClearModifiedStatus();
 			m_reset_props = false;
 		}
@@ -488,11 +510,16 @@ void EntityViewerFrame::UpdateProperties(wxPropertyGridManager& props) const
 void EntityViewerFrame::RefreshProperties(wxPropertyGridManager& props) const
 {
 
-	if (m_gd != nullptr && m_entity_id != -1)
+	if (HasEntity())
 	{
-		RefreshLists();
-		props.GetGrid()->Freeze();
-
+		const auto select = [&props](const wxString& name, int index)
+		{
+			auto* property = props.GetGrid()->GetProperty(name);
+			if (index >= 0 && static_cast<unsigned>(index) < property->GetChoices().GetCount())
+				property->SetChoiceSelection(index);
+			else
+				property->SetValueToUnspecified();
+		};
 		auto sd = m_gd->GetSpriteData();
 		int sprite_index = sd->GetSpriteFromEntity(m_entity_id);
 		bool is_item = sd->IsEntityItem(m_entity_id);
@@ -508,20 +535,20 @@ void EntityViewerFrame::RefreshProperties(wxPropertyGridManager& props) const
 		props.GetGrid()->SetPropertyValue("Name", wxString(sd->GetEntityDisplayName(m_entity_id)));
 		props.GetGrid()->SetPropertyValue("ID", m_entity_id);
 		props.GetGrid()->GetProperty("Sprite")->SetChoices(m_sprites);
-		props.GetGrid()->GetProperty("Sprite")->SetChoiceSelection(m_sprites.Index(sprite_index));
+		select("Sprite", m_sprites.Index(sprite_index));
 		props.GetGrid()->SetPropertyValue("Sprite ID", sprite_index);
 		props.GetGrid()->GetProperty("Low Palette")->SetChoices(m_lo_palettes);
 		props.GetGrid()->GetProperty("High Palette")->SetChoices(m_hi_palettes);
 		props.GetGrid()->GetProperty("Talk Sound FX")->SetChoices(m_sounds);
-		props.GetGrid()->GetProperty("Low Palette")->SetChoiceSelection(sd->GetEntityPaletteIdxs(m_entity_id).first + 1);
-		props.GetGrid()->GetProperty("High Palette")->SetChoiceSelection(sd->GetEntityPaletteIdxs(m_entity_id).second + 1);
-		props.GetGrid()->GetProperty("Talk Sound FX")->SetChoiceSelection(m_sounds.Index(m_gd->GetStringData()->GetEntityTalkSound(m_entity_id)));
+		select("Low Palette", sd->GetEntityPaletteIdxs(m_entity_id).first + 1);
+		select("High Palette", sd->GetEntityPaletteIdxs(m_entity_id).second + 1);
+		select("Talk Sound FX", m_sounds.Index(m_gd->GetStringData()->GetEntityTalkSound(m_entity_id)));
 		props.GetGrid()->SetPropertyValue("Is Item", is_item);
 		props.GetGrid()->GetProperty("Use Text")->Enable(is_item);
 		props.GetGrid()->GetProperty("Use Text")->SetChoices(is_item ? m_verbs : m_empty_choices);
 		if (is_item)
 		{
-			props.GetGrid()->GetProperty("Use Text")->SetChoiceSelection(m_verbs.Index(item_props.verb));
+			select("Use Text", m_verbs.Index(item_props.verb));
 		}
 		props.GetGrid()->GetProperty("Maximum Quantity")->Enable(is_item);
 		props.GetGrid()->SetPropertyValue("Maximum Quantity", is_item ? item_props.max_quantity : 0);
@@ -534,7 +561,7 @@ void EntityViewerFrame::RefreshProperties(wxPropertyGridManager& props) const
 		props.GetGrid()->GetProperty("Article")->SetChoices(has_articles ? m_articles : m_empty_choices);
 		if (has_articles)
 		{
-			props.GetGrid()->GetProperty("Article")->SetChoiceSelection(m_gd->GetScriptData()->GetItemArticle(m_entity_id - 0xC0));
+			select("Article", m_gd->GetScriptData()->GetItemArticle(m_entity_id - 0xC0));
 		}
 		props.GetGrid()->SetPropertyValue("Is Enemy", sd->IsEntityEnemy(m_entity_id));
 		// Health is driven by the Invulnerable box while it is set, so grey it out then.
@@ -553,29 +580,26 @@ void EntityViewerFrame::RefreshProperties(wxPropertyGridManager& props) const
 		props.GetGrid()->GetProperty("Item Drop")->SetChoices(is_enemy ? m_items : m_empty_choices);
 		if (is_enemy)
 		{
-			props.GetGrid()->GetProperty("Item Drop")->SetChoiceSelection(enemy_stats.item_drop);
+			select("Item Drop", enemy_stats.item_drop);
 		}
 		props.GetGrid()->GetProperty("Drop Probability")->Enable(is_enemy && !solid);
 		props.GetGrid()->GetProperty("Drop Probability")->SetChoices(is_enemy ? m_probabilities : m_empty_choices);
 		if (is_enemy)
 		{
-			props.GetGrid()->GetProperty("Drop Probability")->SetChoiceSelection(static_cast<uint8_t>(enemy_stats.drop_probability));
+			select("Drop Probability", static_cast<uint8_t>(enemy_stats.drop_probability));
 		}
 		props.GetGrid()->GetProperty("Solid")->Enable(is_enemy);
 		props.GetGrid()->SetPropertyValue("Solid", solid);
-		props.GetGrid()->Thaw();
 	}
 }
 
 void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 {
-	auto* ctrl = static_cast<wxPropertyGridManager*>(evt.GetEventObject());
 	wxPGProperty* property = evt.GetProperty();
-	if (property == nullptr || m_gd == nullptr || m_entity_id == -1)
+	if (!property || !HasEntity() || !property->IsEnabled() || property->IsValueUnspecified())
 	{
 		return;
 	}
-	ctrl->GetGrid()->Freeze();
 	auto sd = m_gd->GetSpriteData();
 	int sprite_index = sd->GetSpriteFromEntity(m_entity_id);
 	const wxString& name = property->GetName();
@@ -583,7 +607,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	{
 		const std::wstring new_name = property->GetValueAsString().ToStdWstring();
 		const std::wstring old_name = sd->GetEntityDisplayName(m_entity_id);
-		if (Landstalker::Labels::IsValid(new_name))
+		if (Landstalker::Labels::IsValid(new_name, Landstalker::Labels::C_ENTITIES, m_entity_id))
 		{
 			Landstalker::Labels::Update(Landstalker::Labels::C_ENTITIES, m_entity_id, new_name);
 			PopulateEntityList();
@@ -598,21 +622,28 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		int value = property->GetValuePlain().GetLong();
 		if (value != sprite_index)
 		{
-			sprite_index = std::clamp<uint8_t>(value, 0, 255);
-			if (sd->IsSprite(sprite_index))
+			if (value >= 0 && value <= 255 && sd->IsSprite(value))
 			{
-				sd->SetEntitySprite(m_entity_id, sprite_index);
+				sd->SetEntitySprite(m_entity_id, value);
 				Update();
+			}
+			else
+			{
+				property->SetValue(static_cast<long>(sprite_index));
 			}
 		}
 	}
 	else if (name == "Low Palette" || name == "High Palette")
 	{
-		std::vector<std::string> palettes;
-		int lo_pal = ctrl->GetGrid()->GetPropertyByName("Low Palette")->GetValue().GetLong();
-		int hi_pal = ctrl->GetGrid()->GetPropertyByName("High Palette")->GetValue().GetLong();
-		sd->SetEntityPalette(m_entity_id, lo_pal - 1, hi_pal - 1);
-		Update();
+		auto [lo, hi] = sd->GetEntityPaletteIdxs(m_entity_id);
+		const int choice = property->GetChoiceSelection();
+		const bool low = name == "Low Palette";
+		if (choice < 0 || choice > (low ? sd->GetLoPaletteCount() : sd->GetHiPaletteCount())) return;
+		(low ? lo : hi) = choice - 1;
+		if (lo < -1 || hi < -1 || lo >= sd->GetLoPaletteCount() || hi >= sd->GetHiPaletteCount()) return;
+		sd->SetEntityPalette(m_entity_id, lo, hi);
+		m_entity_ctrl->SetActivePalette(sd->GetEntityPalette(m_entity_id));
+		PopulateStats();
 	}
 	else if (name == "Talk Sound FX")
 	{
@@ -641,7 +672,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto item_props = m_gd->GetSpriteData()->GetItemProperties(m_entity_id);
 		if (value != item_props.verb)
 		{
-			item_props.verb = std::clamp<uint8_t>(value, 12, 19);
+			item_props.verb = std::clamp(value, 12, 19);
 			m_gd->GetSpriteData()->SetItemProperties(m_entity_id, item_props);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -652,7 +683,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto item_props = m_gd->GetSpriteData()->GetItemProperties(m_entity_id);
 		if (value != item_props.max_quantity)
 		{
-			item_props.max_quantity = std::clamp<uint8_t>(value, 0, 15);
+			item_props.max_quantity = std::clamp(value, 0, 15);
 			m_gd->GetSpriteData()->SetItemProperties(m_entity_id, item_props);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -663,7 +694,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto item_props = m_gd->GetSpriteData()->GetItemProperties(m_entity_id);
 		if (value != item_props.equipment_index)
 		{
-			item_props.equipment_index = std::clamp<uint8_t>(value, 0, 255);
+			item_props.equipment_index = std::clamp(value, 0, 255);
 			m_gd->GetSpriteData()->SetItemProperties(m_entity_id, item_props);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -674,7 +705,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto item_props = m_gd->GetSpriteData()->GetItemProperties(m_entity_id);
 		if (value != item_props.price)
 		{
-			item_props.price = std::clamp<uint16_t>(value, 0, 65535);
+			item_props.price = std::clamp(value, 0, 65535);
 			m_gd->GetSpriteData()->SetItemProperties(m_entity_id, item_props);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -686,7 +717,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		if (scd && scd->HasItemArticles() && sd->IsEntityItem(m_entity_id)
 			&& value != scd->GetItemArticle(m_entity_id - 0xC0))
 		{
-			scd->SetItemArticle(m_entity_id - 0xC0, std::clamp<uint8_t>(value, 0, 7));
+			scd->SetItemArticle(m_entity_id - 0xC0, std::clamp(value, 0, 7));
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
 	}
@@ -696,7 +727,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto enemy_stats = m_gd->GetSpriteData()->GetEnemyStats(m_entity_id);
 		if (value != enemy_stats.health)
 		{
-			enemy_stats.health = std::clamp<uint8_t>(value, 0, 255);
+			enemy_stats.health = std::clamp(value, 0, 254);
 			m_gd->GetSpriteData()->SetEnemyStats(m_entity_id, enemy_stats);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -707,7 +738,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto enemy_stats = m_gd->GetSpriteData()->GetEnemyStats(m_entity_id);
 		if (value != enemy_stats.defence)
 		{
-			enemy_stats.defence = std::clamp<uint8_t>(value, 0, 255);
+			enemy_stats.defence = std::clamp(value, 0, 255);
 			m_gd->GetSpriteData()->SetEnemyStats(m_entity_id, enemy_stats);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -718,7 +749,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto enemy_stats = m_gd->GetSpriteData()->GetEnemyStats(m_entity_id);
 		if (value != enemy_stats.attack)
 		{
-			enemy_stats.attack = std::clamp<uint8_t>(value, 0, 127);
+			enemy_stats.attack = std::clamp(value, 0, 127);
 			m_gd->GetSpriteData()->SetEnemyStats(m_entity_id, enemy_stats);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -729,7 +760,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto enemy_stats = m_gd->GetSpriteData()->GetEnemyStats(m_entity_id);
 		if (value != enemy_stats.gold_drop)
 		{
-			enemy_stats.gold_drop = std::clamp<uint8_t>(value, 0, 255);
+			enemy_stats.gold_drop = std::clamp(value, 0, 255);
 			m_gd->GetSpriteData()->SetEnemyStats(m_entity_id, enemy_stats);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -740,7 +771,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto enemy_stats = m_gd->GetSpriteData()->GetEnemyStats(m_entity_id);
 		if (value != enemy_stats.item_drop)
 		{
-			enemy_stats.item_drop = std::clamp<uint8_t>(value, 0, 63);
+			enemy_stats.item_drop = std::clamp(value, 0, 63);
 			m_gd->GetSpriteData()->SetEnemyStats(m_entity_id, enemy_stats);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -751,7 +782,7 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		auto enemy_stats = m_gd->GetSpriteData()->GetEnemyStats(m_entity_id);
 		if (value != static_cast<int>(enemy_stats.drop_probability))
 		{
-			enemy_stats.drop_probability = static_cast<Landstalker::SpriteData::EnemyStats::DropProbability>(std::clamp<uint8_t>(value, 0, 7));
+			enemy_stats.drop_probability = static_cast<Landstalker::SpriteData::EnemyStats::DropProbability>(std::clamp(value, 0, 7));
 			m_gd->GetSpriteData()->SetEnemyStats(m_entity_id, enemy_stats);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
@@ -793,9 +824,11 @@ void EntityViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
 	}
-	// Keep the stats panel in step with whatever the edit changed.
-	PopulateStats();
-	ctrl->GetGrid()->Thaw();
+	if (name == "Talk Sound FX" || name == "Is Enemy" || name == "Health" || name == "Invulnerable" ||
+	    name == "Defence" || name == "Attack" || name == "Maximum Quantity" || name == "Normal Buy Price")
+	{
+		PopulateStats();
+	}
 }
 
 void EntityViewerFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
@@ -821,7 +854,7 @@ void EntityViewerFrame::PopulateEntityList()
 	const auto sprite_data = m_gd->GetSpriteData();
 	m_populating = true;
 	m_entity_ids = sprite_data->GetEntityIds();
-	m_entity_list->Freeze();
+	wxWindowUpdateLocker lock(m_entity_list);
 	m_entity_list->Clear();
 	for (const auto id : m_entity_ids)
 	{
@@ -837,7 +870,6 @@ void EntityViewerFrame::PopulateEntityList()
 		}
 		m_entity_list->Append(label);
 	}
-	m_entity_list->Thaw();
 	SelectEntityInList(m_entity_id);
 	m_populating = false;
 	RefreshEntityButtons();
@@ -912,7 +944,7 @@ void EntityViewerFrame::OnEntitySelected()
 		return;
 	}
 	const int id = SelectedListEntity();
-	if (id >= 0)
+	if (id >= 0 && id != m_entity_id)
 	{
 		Open(id);
 	}
@@ -931,9 +963,15 @@ void EntityViewerFrame::OnAddEntity()
 		wxMessageBox("There are no sprites to base an entity on.", "New Entity", wxOK | wxICON_ERROR, this);
 		return;
 	}
-	if (dialog.ShowModal() != wxID_OK || dialog.GetSpriteId() < 0)
+	const auto free_id = sprite_data->GetFreeEntityId();
+	if (!free_id) return;
+	while (true)
 	{
-		return;
+		if (dialog.ShowModal() != wxID_OK || dialog.GetSpriteId() < 0) return;
+		const auto name = dialog.GetEntityName();
+		if (name.empty() || Landstalker::Labels::IsValid(name, Landstalker::Labels::C_ENTITIES, *free_id)) break;
+		wxMessageBox("Choose a unique printable name, or leave it blank to use the default.",
+		             "New Entity", wxOK | wxICON_ERROR, this);
 	}
 	const auto added = sprite_data->AddEntity(static_cast<uint8_t>(dialog.GetSpriteId()),
 		dialog.GetLowPalette(), dialog.GetHighPalette());
@@ -943,10 +981,8 @@ void EntityViewerFrame::OnAddEntity()
 			"New Entity", wxOK | wxICON_ERROR, this);
 		return;
 	}
-	// Apply the display name if one was given and is valid; otherwise the entity keeps its default
-	// EntityNN label.
 	const auto name = dialog.GetEntityName();
-	if (!name.empty() && Landstalker::Labels::IsValid(name, Landstalker::Labels::C_ENTITIES, *added))
+	if (!name.empty())
 	{
 		Landstalker::Labels::Update(Landstalker::Labels::C_ENTITIES, *added, name);
 	}
@@ -1082,7 +1118,7 @@ void EntityViewerFrame::PopulateStats()
 	{
 		return;
 	}
-	m_stats->Freeze();
+	wxWindowUpdateLocker lock(m_stats);
 	m_stats->DestroyChildren();
 
 	auto* grid = new wxFlexGridSizer(2, 5, 12);
@@ -1109,7 +1145,7 @@ void EntityViewerFrame::PopulateStats()
 		grid->Add(link, 1, wxALIGN_CENTER_VERTICAL);
 	};
 
-	if (m_gd && m_entity_id >= 0 && m_gd->GetSpriteData()->IsEntity(static_cast<uint8_t>(m_entity_id)))
+	if (HasEntity())
 	{
 		const auto sd = m_gd->GetSpriteData();
 		const auto eid = static_cast<uint8_t>(m_entity_id);
@@ -1149,8 +1185,11 @@ void EntityViewerFrame::PopulateStats()
 			: wxString::Format("0x%02X ", sfx) +
 			  wxString(Landstalker::Labels::Get(Landstalker::Labels::C_SOUNDS, sfx).value_or(L"")));
 
-		const auto hb = sd->GetEntityHitbox(eid);
-		add_text("Hitbox", wxString::Format("%d x %d", static_cast<int>(hb.base), static_cast<int>(hb.height)));
+		if (sd->IsSprite(spr))
+		{
+			const auto hb = sd->GetEntityHitbox(eid);
+			add_text("Hitbox", wxString::Format("%d x %d", static_cast<int>(hb.base), static_cast<int>(hb.height)));
+		}
 
 		if (sd->IsEntityEnemy(eid))
 		{
@@ -1201,7 +1240,6 @@ void EntityViewerFrame::PopulateStats()
 	m_stats->SetSizer(outer);
 	m_stats->FitInside();
 	m_stats->Layout();
-	m_stats->Thaw();
 }
 
 void EntityViewerFrame::OnMenuClick(wxMenuEvent& evt)
@@ -1212,6 +1250,7 @@ void EntityViewerFrame::OnMenuClick(wxMenuEvent& evt)
 
 void EntityViewerFrame::ProcessEvent(int id)
 {
+	if (!m_gd || (id != ID_FILE_EXPORT_ALL_ENTITY_SPRITESHEETS && !HasEntity())) return;
 	switch (id)
 	{
 	case ID_FILE_EXPORT_ENTITY_PROPERTIES_YAML:
@@ -1249,7 +1288,7 @@ void EntityViewerFrame::ExportPropertiesYaml(const std::string& filename)
     auto palette_idxs = sd->GetEntityPaletteIdxs(m_entity_id);
     
     // Main properties
-    ss << "Name: " << Landstalker::wstr_to_utf8(sd->GetEntityDisplayName(m_entity_id)) << std::endl;
+    ss << "Name: " << std::quoted(Landstalker::wstr_to_utf8(sd->GetEntityDisplayName(m_entity_id))) << std::endl;
     ss << "ID: " << m_entity_id << std::endl;
     ss << "SpriteID: " << sprite_index << std::endl;
     ss << "LowPalette: " << palette_idxs.first << std::endl;
@@ -1284,10 +1323,11 @@ void EntityViewerFrame::ExportPropertiesYaml(const std::string& filename)
     
     // Write to file
     std::ofstream file(filename);
-    if (file.is_open())
+    file << ss.str();
+    file.close();
+    if (!file)
     {
-        file << ss.str();
-        file.close();
+        wxMessageBox("Unable to write the entity properties.", "Export Entity Properties", wxOK | wxICON_ERROR, this);
     }
 }
 
@@ -1319,6 +1359,12 @@ void EntityViewerFrame::ExportEntitySpritesheet(uint8_t entity_id, const std::st
 {
 	using Result = Landstalker::SpriteData::SpriteSheetResult;
 	auto sd = m_gd->GetSpriteData();
+	if (!HasSheetResources(*sd, entity_id))
+	{
+		wxMessageBox("The entity references a missing sprite or palette.", "Export Entity Sprite Sheet",
+		             wxOK | wxICON_ERROR, this);
+		return;
+	}
 	const uint8_t sid = sd->GetSpriteFromEntity(entity_id);
 	// Use the entity's own palette (the colours the editor shows it in), falling back if absent.
 	auto palette = sd->GetEntityPalette(entity_id);
@@ -1355,6 +1401,11 @@ void EntityViewerFrame::ExportAllEntitySpritesheets(const std::string& dir)
 	int failed = 0;
 	for (const auto eid : sd->GetEntityIds())
 	{
+		if (!HasSheetResources(*sd, eid))
+		{
+			++failed;
+			continue;
+		}
 		const uint8_t sid = sd->GetSpriteFromEntity(eid);
 		auto palette = sd->GetEntityPalette(eid);
 		if (!palette)
@@ -1366,13 +1417,12 @@ void EntityViewerFrame::ExportAllEntitySpritesheets(const std::string& dir)
 		switch (sd->WriteSpriteSheet(sid, png_path, { palette }, 8, entity_yaml))
 		{
 		case Result::Written:
-		case Result::MetadataWriteFailed:
 			++written;
 			break;
+		case Result::MetadataWriteFailed:
 		case Result::ImageWriteFailed:
-			++failed;
-			break;
 		case Result::NoFrames:
+			++failed;
 			break;
 		}
 	}
@@ -1399,7 +1449,9 @@ void EntityViewerFrame::OnImportEntityMetadata()
 	std::stringstream ss;
 	ss << in.rdbuf();
 
-	if (!m_gd->GetSpriteData()->ApplyEntityMetadataYaml(static_cast<uint8_t>(m_entity_id), ss.str(), m_gd->GetStringData()))
+	const auto yaml = ss.str();
+	if (!in || yaml.empty() || !m_gd->GetSpriteData()->ApplyEntityMetadataYaml(
+			static_cast<uint8_t>(m_entity_id), yaml, m_gd->GetStringData()))
 	{
 		wxMessageBox("Could not read entity metadata from the selected file.",
 			"Import Entity Metadata", wxOK | wxICON_ERROR, this);
@@ -1408,6 +1460,5 @@ void EntityViewerFrame::OnImportEntityMetadata()
 	// The import may flip the enemy/item tags and change palettes, so refresh the list, the
 	// property grid and the stats panel.
 	PopulateEntityList();
-	FireEvent(EVT_PROPERTIES_UPDATE);
-	PopulateStats();
+	Update();
 }

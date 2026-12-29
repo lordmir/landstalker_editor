@@ -25,13 +25,11 @@ public:
 	int GetAnimSpeed() const;
 	void SetAnimSpeed(int speed);
 
-	int GetAnimation() const;
 	void SetAnimation(int anim);
 	int GetAnimationFrame() const;
 	void SetAnimationFrame(int frame);
 	void InvalidateFrame();
 
-	int GetPixelSize() const;
 	void SetPixelSize(int size);
 
 	void Open(uint8_t entity, uint8_t animation, std::shared_ptr<Landstalker::Palette> pal);
@@ -47,14 +45,15 @@ private:
 	virtual wxCoord OnGetRowHeight(size_t row) const override;
 	virtual wxCoord OnGetColumnWidth(size_t column) const override;
 
-	void OnDraw(wxDC& dc);
+	void OnDraw(wxDC& dc) override;
+	wxRect FrameBounds() const;
 	void OnPaint(wxPaintEvent& evt);
 	void OnSize(wxSizeEvent& evt);
 	void OnTimer(wxTimerEvent& evt);
 
 	wxBitmap m_bitmap;
-	wxPoint SpriteToScreenXY(const wxPoint& point);
-	void UpdateSprite();
+	wxPoint SpriteToScreenXY(const wxPoint& point) const;
+	void UpdateSprite(bool force = false);
 
 	int m_sprite_id = -1;
 	int m_animation = 0;

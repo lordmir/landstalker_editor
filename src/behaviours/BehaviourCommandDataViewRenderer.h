@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <optional>
+#include <map>
 #include <string>
 
 #include <wx/dataview.h>
@@ -51,8 +52,6 @@ public:
     virtual ~BehaviourCommandDataViewRenderer() {}
 
     virtual bool Render(wxRect rect, wxDC* dc, int state) override;
-    virtual bool ActivateCell(const wxRect& cell, wxDataViewModel* model, const wxDataViewItem& item,
-                              unsigned int col, const wxMouseEvent* mouseEvent) override;
     virtual wxSize GetSize() const override;
     virtual bool SetValue(const wxVariant& value) override;
     virtual bool GetValue(wxVariant& value) const override;
@@ -77,9 +76,8 @@ private:
     void RenderParameter(wxRect& rect, wxDC* dc, int state, const Landstalker::Behaviours::Parameter& param);
 
     std::optional<Landstalker::Behaviours::Command> m_value;
-    // The serialised form m_value was parsed from - lets SetValue() skip re-parsing when asked
-    // to display the same value again (which happens on every hover/selection repaint).
-    wxString m_raw;
+    std::map<wxString, std::optional<Landstalker::Behaviours::Command>> m_parsed;
+    mutable int m_lastWidth = 200;
     std::function<unsigned int()> m_row_count;
     std::function<int()> m_input_sequence_count;
     wxLongLong m_lastEditEndTimeMs = 0;

@@ -53,7 +53,7 @@ wxSizer* SoundEventEditDialog::BuildPitchFields(wxWindow* parent)
 	{
 	case SoundEventChannelKind::DAC:
 		m_pitch_spin = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-			wxSP_ARROW_KEYS, 1, 128, m_event.value + 1);
+			wxSP_ARROW_KEYS, 1, 0x70, std::min(0x70, m_event.value + 1));
 		sizer->Add(new wxStaticText(parent, wxID_ANY, "Sample "), 0, wxALIGN_CENTER_VERTICAL);
 		sizer->Add(m_pitch_spin, 0);
 		break;
@@ -76,6 +76,13 @@ wxSizer* SoundEventEditDialog::BuildPitchFields(wxWindow* parent)
 		m_note_choice->SetSelection(pitch % 12);
 		m_octave_spin = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(60, -1),
 			wxSP_ARROW_KEYS, 0, 9, pitch / 12);
+		const auto limit_octave = [this]()
+		{
+			// Only C through D# fit in octave 9 before the rest opcode.
+			m_octave_spin->SetRange(0, m_note_choice->GetSelection() <= 3 ? 9 : 8);
+		};
+		m_note_choice->Bind(wxEVT_CHOICE, [limit_octave](wxCommandEvent&) { limit_octave(); });
+		limit_octave();
 		sizer->Add(m_note_choice, 0, wxRIGHT, 6);
 		sizer->Add(m_octave_spin, 0);
 		break;
@@ -174,7 +181,17 @@ void SoundEventEditDialog::BuildUI()
 				wxSP_ARROW_KEYS, 0, 127, op & 0x7F);
 			AddRow(grid, this, "Release point / speed", m_byte_spin);
 			m_check1 = new wxCheckBox(this, wxID_ANY, "Hold (never auto key-off)");
-			m_check1->SetValue((op & 0x80) != 0 && op != 0xFF);
+			m_check1->SetValue(op == 0x80);
+			const auto update_mode = [this]()
+			{
+				const int selected = m_mode_choice->GetSelection();
+				m_check1->Enable(selected == 0);
+				m_byte_spin->SetRange(selected == 1 ? 1 : 0, selected == 1 ? 126 : 127);
+				m_byte_spin->Enable(selected == 1 || (selected == 0 && !m_check1->GetValue()));
+			};
+			m_mode_choice->Bind(wxEVT_CHOICE, [update_mode](wxCommandEvent&) { update_mode(); });
+			m_check1->Bind(wxEVT_CHECKBOX, [update_mode](wxCommandEvent&) { update_mode(); });
+			update_mode();
 			grid->Add(new wxStaticText(this, wxID_ANY, wxEmptyString));
 			grid->Add(m_check1, 0);
 		}
@@ -261,10 +278,7 @@ void SoundEventEditDialog::BuildUI()
 		break;
 	}
 
-	if (grid->GetItemCount() > 0)
-	{
-		top->Add(grid, 0, wxALL, 10);
-	}
+	top->Add(grid, 0, wxALL, grid->GetItemCount() ? 10 : 0);
 	top->Add(CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 8);
 
 	Bind(wxEVT_BUTTON, &SoundEventEditDialog::OnOk, this, wxID_OK);
@@ -286,7 +300,7 @@ void SoundEventEditDialog::OnOk(wxCommandEvent& evt)
 			pitch = static_cast<uint8_t>(m_pitch_spin->GetValue() - 1);
 			break;
 		case SoundEventChannelKind::PSG_NOISE:
-			pitch = static_cast<uint8_t>(m_pitch_spin->GetValue() & 0x07);
+			pitch = static_cast<uint8_t>((m_event.value & 0x78) | (m_pitch_spin->GetValue() & 0x07));
 			break;
 		case SoundEventChannelKind::FM:
 		case SoundEventChannelKind::PSG_TONE:
@@ -296,13 +310,13 @@ void SoundEventEditDialog::OnOk(wxCommandEvent& evt)
 		}
 		m_event.value = pitch;
 		m_event.has_duration = m_duration_check->GetValue();
-		m_event.duration = static_cast<uint8_t>(m_duration_spin->GetValue());
+		m_event.duration = m_event.has_duration ? static_cast<uint8_t>(m_duration_spin->GetValue()) : 0;
 		break;
 	}
 	case SoundEventInsertKind::Rest:
 		m_event.value = 0x70;
 		m_event.has_duration = m_duration_check->GetValue();
-		m_event.duration = static_cast<uint8_t>(m_duration_spin->GetValue());
+		m_event.duration = m_event.has_duration ? static_cast<uint8_t>(m_duration_spin->GetValue()) : 0;
 		break;
 	case SoundEventInsertKind::Instrument:
 	{
@@ -321,7 +335,8 @@ void SoundEventEditDialog::OnOk(wxCommandEvent& evt)
 		}
 		else
 		{
-			m_event.operand = { static_cast<uint8_t>(m_byte_spin->GetValue() & 0x0F) };
+			const int preserved = m_channel_kind == SoundEventChannelKind::FM ? OperandByte(m_event, 0) & 0xF0 : 0;
+			m_event.operand = { static_cast<uint8_t>(preserved | m_byte_spin->GetValue()) };
 		}
 		break;
 	case SoundEventInsertKind::KeyOff:
@@ -334,7 +349,7 @@ void SoundEventEditDialog::OnOk(wxCommandEvent& evt)
 			// (portamento off) - different commands entirely.
 			case 1: m_event.operand = { static_cast<uint8_t>(0x80 | std::clamp(m_byte_spin->GetValue(), 1, 126)) }; break; // portamento speed
 			default:
-				m_event.operand = { static_cast<uint8_t>((m_byte_spin->GetValue() & 0x7F) | (m_check1->GetValue() ? 0x80 : 0)) };
+				m_event.operand = { static_cast<uint8_t>(m_check1->GetValue() ? 0x80 : m_byte_spin->GetValue()) };
 				break;
 			}
 		}
@@ -349,7 +364,7 @@ void SoundEventEditDialog::OnOk(wxCommandEvent& evt)
 	case SoundEventInsertKind::Pan:
 		if (m_channel_kind == SoundEventChannelKind::FM || m_channel_kind == SoundEventChannelKind::DAC)
 		{
-			m_event.operand = { static_cast<uint8_t>((m_check1->GetValue() ? 0x80 : 0) | (m_check2->GetValue() ? 0x40 : 0)) };
+			m_event.operand = { static_cast<uint8_t>((OperandByte(m_event, 0) & 0x3F) | (m_check1->GetValue() ? 0x80 : 0) | (m_check2->GetValue() ? 0x40 : 0)) };
 		}
 		else
 		{

@@ -187,7 +187,8 @@ std::string BehaviourCommandDataViewRenderer::InputScriptProblem(const Landstalk
 
 bool BehaviourCommandDataViewRenderer::Render(wxRect rect, wxDC* dc, int state)
 {
-	rect.y += 2;
+	if (rect.width <= 0 || rect.height <= 0) return true;
+	rect.Deflate(0, 1);
 	wxFont bold = dc->GetFont().Bold();
 	if (!m_value)
 	{
@@ -199,6 +200,7 @@ bool BehaviourCommandDataViewRenderer::Render(wxRect rect, wxDC* dc, int state)
 	InsertRenderBubble(rect, dc, state, def.name, style.bg, LABEL_WIDTH, &bold, &style.fg);
 	for (const auto& param : m_value->params)
 	{
+		if (rect.width <= 0) break;
 		RenderParameter(rect, dc, state, param);
 	}
 	return true;
@@ -282,6 +284,7 @@ void BehaviourCommandDataViewRenderer::RenderParameter(wxRect& rect, wxDC* dc, i
 
 void BehaviourCommandDataViewRenderer::InsertRenderLabel(wxRect& rect, wxDC* dc, int state, const wxString& text, int min_width, const wxFont* font, const wxColour* text_colour)
 {
+	if (rect.width <= 0) return;
 	wxFont orig_font;
 	if (font)
 	{
@@ -331,7 +334,7 @@ void BehaviourCommandDataViewRenderer::InsertRenderBubble(wxRect& rect, wxDC* dc
 	auto extent = dc->GetTextExtent(text);
 	wxRect draw_rect = rect;
 
-	draw_rect.width = extent.GetWidth() + 4;
+	draw_rect.width = std::min(extent.GetWidth() + 4, std::max(0, rect.width - 2));
 	draw_rect.x += 2;
 
 	// Skip the bubble fill while selected so the native selection highlight stays legible -
@@ -339,8 +342,8 @@ void BehaviourCommandDataViewRenderer::InsertRenderBubble(wxRect& rect, wxDC* dc
 	const bool selected = (state & wxDATAVIEW_CELL_SELECTED) != 0;
 	if (!selected)
 	{
-		dc->SetBrush(wxBrush(colour));
-		dc->SetPen(*wxTRANSPARENT_PEN);
+		wxDCBrushChanger brush(*dc, wxBrush(colour));
+		wxDCPenChanger pen(*dc, *wxTRANSPARENT_PEN);
 		dc->DrawRoundedRectangle(draw_rect, 3);
 	}
 
@@ -370,35 +373,25 @@ void BehaviourCommandDataViewRenderer::InsertRenderBubble(wxRect& rect, wxDC* dc
 	}
 }
 
-bool BehaviourCommandDataViewRenderer::ActivateCell(const wxRect& /*cell*/, wxDataViewModel* /*model*/, const wxDataViewItem& /*item*/,
-	unsigned int /*col*/, const wxMouseEvent* /*mouseEvent*/)
-{
-	return false;
-}
-
 wxSize BehaviourCommandDataViewRenderer::GetSize() const
 {
-	// Same cached-live-width scheme as ScriptDataViewRenderer::GetSize() - see that function's
-	// comment for why neither the live column width nor a fixed constant works on its own.
-	static int s_lastKnownWidth = 800; // BehaviourScriptDataViewModel::InitControl()'s SetMinWidth() floor
-	const int live_width = GetOwner() ? GetOwner()->GetWidth() : 0;
-	if (live_width > 200)
-	{
-		s_lastKnownWidth = live_width;
-	}
-	return { s_lastKnownWidth, GetTextExtent("Xy").GetHeight() };
+	// GTK can report zero during layout. Keep each view's last usable width independently.
+	const int width = GetOwner() ? GetOwner()->GetWidth() : 0;
+	if (width >= 200) m_lastWidth = width;
+	return { m_lastWidth, GetTextExtent("Xy").GetHeight() + 4 };
 }
 
 bool BehaviourCommandDataViewRenderer::SetValue(const wxVariant& value)
 {
-	// SetValue runs on every repaint of every visible cell (hover and selection changes
-	// included), so skip the YAML re-parse when the value hasn't changed since last time.
+	// A renderer serves every visible row. Hover and scrolling revisit many different commands.
 	const wxString raw = value.GetString();
-	if (raw != m_raw)
+	auto found = m_parsed.find(raw);
+	if (found == m_parsed.end())
 	{
-		m_raw = raw;
-		m_value = BehaviourCommand::Deserialise(std::string(raw.utf8_str()));
+		if (m_parsed.size() >= Landstalker::Behaviours::MAX_SCRIPT_BYTES) m_parsed.clear();
+		found = m_parsed.emplace(raw, BehaviourCommand::Deserialise(std::string(raw.utf8_str()))).first;
 	}
+	m_value = found->second;
 	return true;
 }
 
@@ -445,8 +438,10 @@ wxWindow* BehaviourCommandDataViewRenderer::CreateEditorCtrl(wxWindow* parent, w
 	if (index_column)
 	{
 		wxDataViewItem editing_item = m_editingItem;
-		editor->CallAfter([dvc, editing_item, index_column]()
+		editor->CallAfter([editor, dvc, editing_item, index_column]()
 		{
+			if (!editor->IsShownOnScreen() || dvc->GetColumnCount() < 2 ||
+			    dvc->GetColumn(0) != index_column || dvc->GetColumn(1)->GetRenderer()->GetEditorCtrl() != editor) return;
 			dvc->RefreshRect(dvc->GetItemRect(editing_item, index_column));
 		});
 	}

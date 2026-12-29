@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <wx/wx.h>
 #include <wx/textdlg.h>
+#include <wx/wupdlock.h>
 #include <wx/hyperlink.h>
 #include <landstalker/misc/Labels.h>
 
@@ -60,17 +61,18 @@ BehaviourScriptEditorFrame::BehaviourScriptEditorFrame(wxWindow* parent, ImageLi
 
 BehaviourScriptEditorFrame::~BehaviourScriptEditorFrame()
 {
+	m_mgr.UnInit();
 }
 
 bool BehaviourScriptEditorFrame::Open(int script_id)
 {
-	if (m_gd && script_id >= 0)
+	if (m_gd && script_id >= 0 && script_id < Behaviours::MAX_SCRIPTS)
 	{
 		m_script_id = script_id;
 		m_editor->Open(m_script_id);
 		SelectScriptInList(script_id);
 		RefreshUsage();
-		Update();
+		if (ArePropsInitialised()) FireEvent(EVT_PROPERTIES_UPDATE);
 		return true;
 	}
 	return false;
@@ -78,6 +80,7 @@ bool BehaviourScriptEditorFrame::Open(int script_id)
 
 void BehaviourScriptEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	if (m_gd != gd) m_script_id = -1;
 	m_gd = gd;
 	m_editor->SetGameData(gd);
 	RefreshScriptList();
@@ -91,13 +94,12 @@ void BehaviourScriptEditorFrame::ClearGameData()
 	m_gd.reset();
 	RefreshScriptList();
 	RefreshUsage();
-	m_reset_props = true;
 	FireEvent(EVT_PROPERTIES_UPDATE);
 }
 
 bool BehaviourScriptEditorFrame::Show(bool show)
 {
-	if (show)
+	if (show && !IsShown())
 	{
 		// See the header comment: names can change while this editor is hidden.
 		RefreshScriptList();
@@ -107,7 +109,7 @@ bool BehaviourScriptEditorFrame::Show(bool show)
 
 void BehaviourScriptEditorFrame::RefreshScriptList()
 {
-	m_script_list->Freeze();
+	wxWindowUpdateLocker lock(m_script_list);
 	m_script_list->Clear();
 	m_script_ids.clear();
 	wxString tooltip = "Behaviour scripts in id order.";
@@ -128,14 +130,13 @@ void BehaviourScriptEditorFrame::RefreshScriptList()
 	}
 	m_script_list->SetToolTip(tooltip);
 	m_script_list->Enable(m_gd != nullptr);
-	m_rename->Enable(m_gd != nullptr && !m_script_ids.empty());
-	m_script_list->Thaw();
 	SelectScriptInList(GetOpenScriptId());
 }
 
 void BehaviourScriptEditorFrame::SelectScriptInList(int script_id)
 {
 	const auto it = std::find(m_script_ids.cbegin(), m_script_ids.cend(), script_id);
+	m_rename->Enable(it != m_script_ids.cend());
 	if (it != m_script_ids.cend())
 	{
 		const int row = static_cast<int>(std::distance(m_script_ids.cbegin(), it));
@@ -156,7 +157,7 @@ void BehaviourScriptEditorFrame::OnScriptSelected()
 	const int row = m_script_list->GetSelection();
 	if (row >= 0 && row < static_cast<int>(m_script_ids.size()))
 	{
-		Open(m_script_ids[row]);
+		if (m_script_ids[row] != m_script_id) Open(m_script_ids[row]);
 	}
 }
 
@@ -188,6 +189,7 @@ void BehaviourScriptEditorFrame::OnRenameScript()
 		{
 			Labels::Remap(Labels::C_BEHAVIOURS, { { id, -1 } });
 			RefreshScriptList();
+			FireEvent(EVT_PROPERTIES_UPDATE);
 			return;
 		}
 		if (BehaviourScriptDataViewModel::IsOtherScriptName(id, new_name))
@@ -205,13 +207,15 @@ void BehaviourScriptEditorFrame::OnRenameScript()
 		}
 		Labels::Update(Labels::C_BEHAVIOURS, id, new_name);
 		RefreshScriptList();
+		FireEvent(EVT_PROPERTIES_UPDATE);
 		return;
 	}
 }
 
 void BehaviourScriptEditorFrame::RefreshUsage()
 {
-	m_usage_pane->Freeze();
+	wxWindowUpdateLocker lock(m_usage_pane);
+	m_usage_pane->Scroll(0, 0);
 	m_usage_pane->DestroyChildren();
 	wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
 
@@ -221,7 +225,6 @@ void BehaviourScriptEditorFrame::RefreshUsage()
 		sizer->Add(new wxStaticText(m_usage_pane, wxID_ANY, _("No script open.")), 0, wxALL, 6);
 		m_usage_pane->SetSizer(sizer, true);
 		m_usage_pane->FitInside();
-		m_usage_pane->Thaw();
 		return;
 	}
 
@@ -249,7 +252,6 @@ void BehaviourScriptEditorFrame::RefreshUsage()
 			_("No room entities use this behaviour.")), 0, wxALL, 6);
 		m_usage_pane->SetSizer(sizer, true);
 		m_usage_pane->FitInside();
-		m_usage_pane->Thaw();
 		return;
 	}
 
@@ -284,7 +286,6 @@ void BehaviourScriptEditorFrame::RefreshUsage()
 
 	m_usage_pane->SetSizer(sizer, true);
 	m_usage_pane->FitInside();
-	m_usage_pane->Thaw();
 }
 
 void BehaviourScriptEditorFrame::NavigateTo(const wxString& path)
@@ -336,7 +337,7 @@ void BehaviourScriptEditorFrame::OnSaveAllAsYaml()
 			}
 			catch (const std::exception& e)
 			{
-				wxMessageBox(std::string("Error when exporting YAML (nothing was written):\n") + e.what());
+				wxMessageBox(std::string("Error when exporting YAML (some files may already have been written):\n") + e.what());
 			}
 		}
 	}
@@ -378,15 +379,14 @@ void BehaviourScriptEditorFrame::OnLoadAllFromYaml()
 			try
 			{
 				LoadAllFromYaml(dd.GetPath().ToStdString());
+				RefreshScriptList();
+				Open(std::max(m_script_id, 0));
 			}
 			catch (const std::exception& e)
 			{
 				wxMessageBox(std::string("Error when parsing YAML (nothing was imported):\n") + e.what());
 			}
-			// Imports can rename scripts - see OnLoadFromYaml().
-			RefreshScriptList();
 		}
-		Open(m_script_id);
 	}
 }
 
@@ -537,6 +537,8 @@ int BehaviourScriptEditorFrame::LoadFromYaml(const std::string& filename)
 	{
 		throw std::runtime_error(file + ": " + problem);
 	}
+	// Ensure the destination exists before replacing its label.
+	m_gd->GetSpriteData()->GetScript(behaviour_id);
 	// The name first: it is the only part that can still be refused, and then nothing changes.
 	ApplyImportedNames({ { behaviour_id, behaviour_name, file } });
 	m_gd->GetSpriteData()->SetScript(behaviour_id, result);
@@ -612,47 +614,25 @@ bool BehaviourScriptEditorFrame::LoadAllFromYaml(const std::string& dirname)
 
 void BehaviourScriptEditorFrame::InitProperties(wxPropertyGridManager& props) const
 {
-	if (m_gd && m_script_id != -1 && ArePropsInitialised() == false)
-	{
-		props.GetGrid()->Clear();
-		EditorFrame::InitProperties(props);
-		RefreshProperties(props);
-	}
+	if (ArePropsInitialised()) return;
+	props.GetGrid()->Clear();
+	props.Append(new wxPropertyCategory("Behaviour Script"));
+	props.Append(new wxIntProperty("ID", "BehaviourID"))->Enable(false);
+	props.Append(new wxStringProperty("Name", "BehaviourName"))->Enable(false);
+	EditorFrame::InitProperties(props);
+	UpdateProperties(props);
 }
 
 void BehaviourScriptEditorFrame::UpdateProperties(wxPropertyGridManager& props) const
 {
-	EditorFrame::UpdateProperties(props);
-	if (ArePropsInitialised() == true)
+	if (!ArePropsInitialised()) return;
+	if (!m_gd || m_script_id < 0)
 	{
-		if (m_reset_props)
-		{
-			props.GetGrid()->ClearModifiedStatus();
-			m_reset_props = false;
-		}
-		RefreshProperties(props);
-	}
-}
-
-void BehaviourScriptEditorFrame::RefreshProperties(wxPropertyGridManager& props) const
-{
-	if (m_gd != nullptr && m_script_id != -1)
-	{
-		props.GetGrid()->Freeze();
-		props.GetGrid()->Thaw();
-	}
-}
-
-void BehaviourScriptEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
-{
-	auto* ctrl = static_cast<wxPropertyGridManager*>(evt.GetEventObject());
-	wxPGProperty* property = evt.GetProperty();
-	if (property == nullptr || m_gd == nullptr || m_script_id == -1)
-	{
+		ClearProperties(props);
 		return;
 	}
-	ctrl->GetGrid()->Freeze();
-	ctrl->GetGrid()->Thaw();
+	props.GetGrid()->SetPropertyValue("BehaviourID", m_script_id);
+	props.GetGrid()->SetPropertyValue("BehaviourName", wxString(SpriteData::GetBehaviourDisplayName(m_script_id)));
 }
 
 void BehaviourScriptEditorFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
@@ -687,9 +667,4 @@ void BehaviourScriptEditorFrame::OnMenuClick(wxMenuEvent& evt)
 	default:
 		break;
 	}
-}
-
-void BehaviourScriptEditorFrame::ClearMenu(wxMenuBar& menu) const
-{
-	EditorFrame::ClearMenu(menu);
 }

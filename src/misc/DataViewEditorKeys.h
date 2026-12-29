@@ -4,6 +4,7 @@
 #include <wx/dataview.h>
 #include <wx/popupwin.h>
 #include <wx/window.h>
+#include <wx/weakref.h>
 
 namespace DataViewEditorKeysDetail
 {
@@ -56,14 +57,28 @@ inline bool HasPopupAncestor(wxWindow* win)
 // open indefinitely, with no way to close it short of clicking back into the dataview.
 inline void BindDataViewEditorEscapeEnter(wxWindow* editor, wxDataViewRenderer* renderer)
 {
-    editor->Bind(wxEVT_KILL_FOCUS, [editor, renderer](wxFocusEvent& evt)
+    // wx queues the editor for deletion, but ClearColumns() deletes its renderer
+    // immediately. Only dispatch deferred keys to the still-active editor.
+    const wxWeakRef<wxDataViewCtrl> view(renderer->GetOwner()->GetOwner());
+    const auto active = [view, editor, renderer]()
+    {
+        if (!view || view->IsBeingDeleted()) return false;
+        for (unsigned i = 0; i < view->GetColumnCount(); ++i)
+        {
+            if (view->GetColumn(i)->GetRenderer() == renderer)
+                return DataViewEditorKeysDetail::IsDescendantOfWindow(editor, renderer->GetEditorCtrl());
+        }
+        return false;
+    };
+    editor->Bind(wxEVT_KILL_FOCUS, [editor, renderer, active](wxFocusEvent& evt)
     {
         evt.Skip();
         // Deferred via CallAfter() - at the moment kill-focus fires, the *new* focus target hasn't
         // necessarily been established yet (e.g. mid-transition between two sub-controls of this
         // same composite editor), so checking synchronously here would misfire.
-        editor->CallAfter([editor, renderer]()
+        editor->CallAfter([editor, renderer, active]()
         {
+            if (!active()) return;
             using namespace DataViewEditorKeysDetail;
             wxWindow* new_focus = wxWindow::FindFocus();
             if (!new_focus || IsDescendantOfWindow(new_focus, editor) || HasPopupAncestor(new_focus))
@@ -79,7 +94,7 @@ inline void BindDataViewEditorEscapeEnter(wxWindow* editor, wxDataViewRenderer* 
             renderer->CancelEditing();
         });
     });
-    editor->Bind(wxEVT_CHAR_HOOK, [editor, renderer](wxKeyEvent& evt)
+    editor->Bind(wxEVT_CHAR_HOOK, [editor, renderer, active](wxKeyEvent& evt)
     {
         switch (evt.GetKeyCode())
         {
@@ -100,8 +115,9 @@ inline void BindDataViewEditorEscapeEnter(wxWindow* editor, wxDataViewRenderer* 
             // rather than racing ahead of it.
             evt.Skip();
             const bool cancel = evt.GetKeyCode() == WXK_ESCAPE;
-            editor->CallAfter([renderer, cancel]()
+            editor->CallAfter([renderer, cancel, active]()
             {
+                if (!active()) return;
                 if (cancel)
                 {
                     renderer->CancelEditing();

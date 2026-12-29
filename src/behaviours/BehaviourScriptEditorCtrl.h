@@ -13,7 +13,6 @@ class BehaviourScriptEditorCtrl : public wxPanel
 {
 public:
 	BehaviourScriptEditorCtrl(wxWindow* parent);
-	virtual ~BehaviourScriptEditorCtrl();
 
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
 	virtual void ClearGameData();
@@ -55,7 +54,8 @@ private:
 	void EditRowAt(int row);
 
 	int RowFromItem(const wxDataViewItem& item) const;
-	wxDataViewItem ItemFromRow(int row) const;
+	void SelectRow(int row);
+	wxDataViewRenderer* EditingRenderer() const;
 
 	wxDataViewCtrl* m_dvc_ctrl;
 	BehaviourScriptDataViewModel* m_model;

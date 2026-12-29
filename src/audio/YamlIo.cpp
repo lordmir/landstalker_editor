@@ -10,18 +10,18 @@
 #include <wx/msgdlg.h>
 #include <wx/window.h>
 
+std::filesystem::path AudioFilePath(const wxString& path)
+{
+	if (path.empty()) throw std::runtime_error("No path selected.");
+#ifdef _WIN32
+	return path.ToStdWstring();
+#else
+	return path.ToStdString(wxConvUTF8);
+#endif
+}
+
 namespace
 {
-	std::filesystem::path DirectoryPath(const wxDirDialog& dialog)
-	{
-		if (dialog.GetPath().empty()) throw std::runtime_error("No folder selected.");
-#ifdef _WIN32
-		return dialog.GetPath().ToStdWstring();
-#else
-		return dialog.GetPath().ToStdString(wxConvUTF8);
-#endif
-	}
-
 	constexpr const char* YAML_WILDCARD = "YAML file (*.yml;*.yaml)|*.yml;*.yaml|All Files (*.*)|*.*";
 }
 
@@ -33,21 +33,22 @@ bool ExportYamlWithDialog(wxWindow* parent, const wxString& title, const wxStrin
 	{
 		return false;
 	}
-	YAML::Emitter out;
-	emit(out);
-	if (!out.good())
+	try
 	{
-		wxMessageBox("Failed to build the YAML document.", title, wxOK | wxICON_ERROR, parent);
+		YAML::Emitter out;
+		emit(out);
+		if (!out.good()) throw std::runtime_error("Failed to build the YAML document.");
+		std::ofstream ofs(AudioFilePath(fd.GetPath()));
+		ofs << out.c_str();
+		ofs.close();
+		if (!ofs) throw std::runtime_error("Unable to write to the selected file.");
+		return true;
+	}
+	catch (const std::exception& e)
+	{
+		wxMessageBox(wxString::FromUTF8(e.what()), title, wxOK | wxICON_ERROR, parent);
 		return false;
 	}
-	std::ofstream ofs(fd.GetPath().ToStdString());
-	if (!ofs.is_open())
-	{
-		wxMessageBox("Unable to write to the selected file.", title, wxOK | wxICON_ERROR, parent);
-		return false;
-	}
-	ofs << out.c_str();
-	return true;
 }
 
 bool ImportYamlWithDialog(wxWindow* parent, const wxString& title,
@@ -58,22 +59,18 @@ bool ImportYamlWithDialog(wxWindow* parent, const wxString& title,
 	{
 		return false;
 	}
-	std::ifstream ifs(fd.GetPath().ToStdString(), std::ios::binary);
-	if (!ifs.is_open())
-	{
-		wxMessageBox("Unable to read the selected file.", title, wxOK | wxICON_ERROR, parent);
-		return false;
-	}
-	std::ostringstream contents;
-	contents << ifs.rdbuf();
 	try
 	{
+		std::ifstream ifs(AudioFilePath(fd.GetPath()), std::ios::binary);
+		std::ostringstream contents;
+		contents << ifs.rdbuf();
+		if (!ifs || !contents) throw std::runtime_error("Unable to read the selected file.");
 		apply(YAML::Load(contents.str()));
 		return true;
 	}
 	catch (const std::exception& e)
 	{
-		wxMessageBox(std::string("Error when parsing YAML:\n") + e.what(), title, wxOK | wxICON_ERROR, parent);
+		wxMessageBox(wxString("Unable to import YAML.\n") + wxString::FromUTF8(e.what()), title, wxOK | wxICON_ERROR, parent);
 		return false;
 	}
 }
@@ -85,7 +82,7 @@ void ExportPoolWithDialog(wxWindow* parent, const Landstalker::MusicData& data, 
 	if (dialog.ShowModal() != wxID_OK) return;
 	try
 	{
-		const auto directory = DirectoryPath(dialog);
+		const auto directory = AudioFilePath(dialog.GetPath());
 		const auto names = AudioPoolYaml::FileNames(data, kind);
 		int existing = 0;
 		for (const auto& name : names)
@@ -112,7 +109,7 @@ bool ImportPoolWithDialog(wxWindow* parent, Landstalker::MusicData& data, AudioP
 	try
 	{
 		wxBusyCursor busy;
-		AudioPoolYaml::Import(data, kind, DirectoryPath(dialog));
+		AudioPoolYaml::Import(data, kind, AudioFilePath(dialog.GetPath()));
 		return true;
 	}
 	catch (const std::exception& e)
