@@ -113,7 +113,7 @@ public:
 	bool IsTileHoverValid() const;
 	uint16_t GetBlockSelection() const;
 	uint16_t GetBlockHover() const;
-	void SetBlockSelection(int block);
+	void SetBlockSelection(int block, bool notify = true);
 	void SetTileHover(int block, int tile);
 	void SetTileSelection(int block, int tile);
 	uint16_t GetTileSelection() const;

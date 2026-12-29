@@ -7,6 +7,7 @@
 #include <wx/button.h>
 #include <wx/listctrl.h>
 #include <wx/menu.h>
+#include <wx/msgdlg.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/statbox.h>
@@ -70,8 +71,7 @@ public:
 		if (previous >= 0 && previous < GetItemCount()) RefreshItem(previous);
 		if (row >= 0)
 		{
-			// Reveal the leading or trailing edge of the desired page. This
-			// follows jumps in either direction without moving the selection.
+			// Scroll only when playback leaves the visible page.
 			const long page = std::max(1, GetCountPerPage());
 			const long top = GetTopItem();
 			if (row < top || row >= top + page) EnsureVisible(row);
@@ -134,6 +134,9 @@ SoundEventListColumn::SoundEventListColumn(wxWindow* parent, const wxString& lab
 	m_list->AppendColumn("#", wxLIST_FORMAT_RIGHT, m_list->FromDIP(45));
 	m_list->AppendColumn("Event", wxLIST_FORMAT_LEFT, m_list->FromDIP(100));
 	m_list->SetMinSize(m_list->FromDIP(wxSize(45 + 100 + 24, 160)));
+	const auto on_selection = [this](wxListEvent& evt) { UpdateButtons(); evt.Skip(); };
+	m_list->Bind(wxEVT_LIST_ITEM_SELECTED, on_selection);
+	m_list->Bind(wxEVT_LIST_ITEM_DESELECTED, on_selection);
 	m_list->Bind(wxEVT_LIST_ITEM_ACTIVATED, &SoundEventListColumn::OnItemActivated, this);
 	m_list->Bind(wxEVT_CONTEXT_MENU, &SoundEventListColumn::OnContextMenu, this);
 	list_wrap_sizer->Add(m_list, 1, wxEXPAND);
@@ -163,7 +166,9 @@ void SoundEventListColumn::SetChannelKind(SoundEventChannelKind kind)
 
 void SoundEventListColumn::Refresh()
 {
+	++m_revision;
 	m_list->SetEvents(m_kind, m_get());
+	UpdateButtons();
 }
 
 void SoundEventListColumn::SetPlayback(bool active, long row)
@@ -171,8 +176,7 @@ void SoundEventListColumn::SetPlayback(bool active, long row)
 	if (active != m_playing)
 	{
 		m_playing = active;
-		for (auto* button : {m_add_btn, m_del_btn, m_up_btn, m_down_btn})
-			button->Enable(!active);
+		UpdateButtons();
 	}
 	m_list->Highlight(active ? row : -1);
 }
@@ -191,6 +195,26 @@ void SoundEventListColumn::SetFocus()
 	}
 }
 
+bool SoundEventListColumn::CanMove(long row, int direction) const
+{
+	if (direction != -1 && direction != 1) return false;
+	const auto& events = m_list->Events();
+	const long count = static_cast<long>(events.size());
+	if (row < 0 || row >= count || row + direction < 0 || row + direction >= count) return false;
+	// Moving a command past an FF terminator makes it unreachable.
+	const auto& later = events[std::max(row, row + direction)];
+	return !later.is_command || later.value != 0xFF;
+}
+
+void SoundEventListColumn::UpdateButtons()
+{
+	const long row = m_list->GetFirstSelected();
+	m_add_btn->Enable(!m_playing);
+	m_del_btn->Enable(!m_playing && row >= 0 && row < m_list->GetItemCount());
+	m_up_btn->Enable(!m_playing && CanMove(row, -1));
+	m_down_btn->Enable(!m_playing && CanMove(row, 1));
+}
+
 void SoundEventListColumn::SelectRow(long row)
 {
 	if (row < 0 || row >= m_list->GetItemCount())
@@ -203,12 +227,13 @@ void SoundEventListColumn::SelectRow(long row)
 
 void SoundEventListColumn::ApplyEdit(EventStream events, long first, long last, long selection)
 {
-	// A modal editor or popup runs a nested event loop. Never write its old
-	// snapshot over a newly loaded channel.
+	// Refuse to overwrite a stream changed outside this view.
 	if (m_playing || m_get() != m_list->Events()) return;
 	if (!m_set(events)) return;
+	++m_revision;
 	m_list->ApplyEdit(std::move(events), first, last);
 	SelectRow(selection);
+	UpdateButtons();
 }
 
 void SoundEventListColumn::InsertDefault(SoundEventInsertKind kind)
@@ -227,6 +252,14 @@ void SoundEventListColumn::InsertDefault(SoundEventInsertKind kind)
 	{
 		if (terminated)
 		{
+			if (events.back() == event) { SelectRow(count - 1); return; }
+			if (ClassifySoundEvent(events.back()) != SoundEventInsertKind::End)
+			{
+				const auto revision = m_revision;
+				if (wxMessageBox("Replace the existing chain or jump at the end of this channel?",
+					"Replace Channel Ending", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, m_list) != wxYES ||
+					revision != m_revision) return;
+			}
 			events.back() = event;
 			ApplyEdit(std::move(events), count - 1, count - 1, count - 1);
 			return;
@@ -251,15 +284,10 @@ void SoundEventListColumn::DeleteSelected()
 
 void SoundEventListColumn::MoveSelected(int direction)
 {
-	if (m_playing || (direction != -1 && direction != 1)) return;
 	const long sel = m_list->GetFirstSelected();
-	const long count = m_list->GetItemCount();
-	if (sel < 0 || sel >= count) return;
+	if (m_playing || !CanMove(sel, direction)) return;
 	const long target = sel + direction;
-	if (target < 0 || target >= count) return;
 	auto events = m_list->Events();
-	const auto& later = events[std::max(sel, target)];
-	if (later.is_command && later.value == 0xFF) return;
 	std::swap(events[sel], events[target]);
 	ApplyEdit(std::move(events), std::min(sel, target), std::max(sel, target), target);
 }
@@ -270,8 +298,9 @@ void SoundEventListColumn::EditSelected()
 	const long sel = m_list->GetFirstSelected();
 	if (sel < 0 || sel >= m_list->GetItemCount()) return;
 	auto events = m_list->Events();
+	const auto revision = m_revision;
 	SoundEventEditDialog dlg(m_list, m_kind, events[sel]);
-	if (dlg.ShowModal() == wxID_OK && dlg.GetResult() != events[sel])
+	if (dlg.ShowModal() == wxID_OK && revision == m_revision && dlg.GetResult() != events[sel])
 	{
 		events[sel] = dlg.GetResult();
 		ApplyEdit(std::move(events), sel, sel, sel);
@@ -310,7 +339,9 @@ void SoundEventListColumn::ShowInsertMenu()
 	wxMenu menu;
 	std::vector<SoundEventInsertKind> kinds;
 	BuildInsertMenu(menu, kinds);
+	const auto revision = m_revision;
 	const int id = m_add_btn->GetPopupMenuSelectionFromUser(menu);
+	if (revision != m_revision) return;
 	const auto index = static_cast<std::size_t>(id - wxID_HIGHEST - 1);
 	if (index < kinds.size()) InsertDefault(kinds[index]);
 }
@@ -343,15 +374,17 @@ void SoundEventListColumn::OnContextMenu(wxContextMenuEvent& evt)
 	wxMenuItem* delete_item = menu.Append(wxID_DELETE, "Delete");
 	delete_item->Enable(have_selection);
 	wxMenuItem* up_item = menu.Append(wxID_UP, "Move Up");
-	up_item->Enable(have_selection && sel > 0);
+	up_item->Enable(CanMove(sel, -1));
 	wxMenuItem* down_item = menu.Append(wxID_DOWN, "Move Down");
-	down_item->Enable(have_selection && sel + 1 < m_list->GetItemCount());
+	down_item->Enable(CanMove(sel, 1));
 	menu.AppendSeparator();
 
 	std::vector<SoundEventInsertKind> kinds;
 	BuildInsertMenu(menu, kinds);
 
+	const auto revision = m_revision;
 	const int id = m_list->GetPopupMenuSelectionFromUser(menu, client_pos);
+	if (revision != m_revision) return;
 	switch (id)
 	{
 	case wxID_EDIT: EditSelected(); break;

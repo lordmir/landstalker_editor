@@ -392,6 +392,7 @@ bool GLCanvasRoomMode::HandleKeyDown(wxKeyEvent& evt)
         case 'h':
         case 'H':
             m_canvas.m_show_heightmap = !m_canvas.m_show_heightmap;
+            m_canvas.NotifyLayerOpacityChanged();
             break;
         case 'z':
         case 'Z':
@@ -831,7 +832,7 @@ void GLCanvasRoomMode::Render(int width, int height)
     // Earlier passes also prepare stencil information used by later passes.
     m_canvas.m_mapRenderer.Render();
     if (m_canvas.m_show_heightmap) {
-        m_canvas.m_heightmapRenderer.Render();
+        m_canvas.m_heightmapRenderer.Render(m_canvas.m_heightmap_opacity);
     }
     if (m_canvas.m_show_tile_swaps) {
         m_canvas.RenderTileSwapOutlines();

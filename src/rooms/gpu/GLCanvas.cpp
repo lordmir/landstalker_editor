@@ -129,19 +129,25 @@ void GLCanvas::SetAlpha(bool visible) {
 }
 
 void GLCanvas::SetBackgroundOpacity(float opacity) {
-    m_bg_opacity = std::clamp(opacity, 0.0f, 1.0f);
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    if (m_bg_opacity == opacity) return;
+    m_bg_opacity = opacity;
     m_mapRenderer.SetBackgroundOpacity(m_bg_opacity);
     Refresh();
 }
 
 void GLCanvas::SetForegroundOpacity(float opacity) {
-    m_fg_opacity = std::clamp(opacity, 0.0f, 1.0f);
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    if (m_fg_opacity == opacity) return;
+    m_fg_opacity = opacity;
     m_mapRenderer.SetForegroundOpacity(m_fg_opacity);
     Refresh();
 }
 
 void GLCanvas::SetSpriteOpacity(float opacity) {
-    m_sprite_opacity = std::clamp(opacity, 0.0f, 1.0f);
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    if (m_sprite_opacity == opacity) return;
+    m_sprite_opacity = opacity;
     m_spriteRenderer.SetOpacity(m_sprite_opacity);
     Refresh();
 }
@@ -158,10 +164,13 @@ uint8_t GLCanvas::GetSpriteOpacityByte() const {
     return OpacityToByte(m_sprite_opacity);
 }
 
-void GLCanvas::SetHeightmapVisible(bool visible) {
-    if (m_show_heightmap == visible) {
+void GLCanvas::SetHeightmapOpacity(float opacity) {
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    const bool visible = opacity > 0.0f;
+    if (m_show_heightmap == visible && (!visible || m_heightmap_opacity == opacity)) {
         return;
     }
+    if (visible) m_heightmap_opacity = opacity;
     m_show_heightmap = visible;
     Refresh();
 }
@@ -293,7 +302,7 @@ void GLCanvas::LoadRoom(uint16_t roomnum) {
 }
 
 void GLCanvas::NavigateToRoom(uint16_t roomnum) {
-    if (!m_gd) {
+    if (!m_gd || roomnum >= m_gd->GetRoomData()->GetRoomCount()) {
         return;
     }
     LoadRoom(roomnum);
@@ -390,6 +399,7 @@ void GLCanvas::NotifyLayerBlockSelected() {
     }
 
     wxCommandEvent evt(EVT_GPU_LAYER_BLOCK_SELECT);
+    evt.SetExtraLong(m_current_room);
     evt.SetInt(static_cast<int>(SelectedBackgroundBlockId()));
     evt.SetClientData(this);
     wxPostEvent(target, evt);

@@ -7,11 +7,14 @@
 #include <unordered_map>
 
 #include <audio/MidiWriter.h>
-#include <audio/SoundEventFormat.h>
+#include <landstalker/audio/SoundEventFormat.h>
 
 namespace
 {
 	using Landstalker::MusicData;
+	using Landstalker::SoundEventChannelKind;
+	using Landstalker::MusicChannelKind;
+	using Landstalker::SfxOverlayChannelKind;
 	using SoundEvent = MusicData::SoundEvent;
 	using EventStream = MusicData::EventStream;
 

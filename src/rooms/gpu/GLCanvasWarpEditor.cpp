@@ -206,6 +206,8 @@ void GLCanvasWarpEditor::StartWarpResizeDrag(int warp_idx, int axis, const wxMou
 	m_canvas.m_drag_warp_start_floor_z = warp.floor_z;
 	m_canvas.m_selected_warp_idx = warp_idx;
 	m_canvas.m_selected_entity_idx = -1;
+	m_canvas.m_selected_tileswap_region_idx = -1;
+	m_canvas.m_selected_door_idx = -1;
 	m_canvas.SetCursor(wxCursor(axis == 1 ? wxCURSOR_SIZENWSE : wxCURSOR_SIZENESW));
 	if (!m_canvas.HasCapture()) {
 		m_canvas.CaptureMouse();
@@ -256,6 +258,8 @@ void GLCanvasWarpEditor::UpdateWarpDrag(const wxMouseEvent& evt)
 
 	m_canvas.m_selected_warp_idx = warp_idx;
 	m_canvas.m_selected_entity_idx = -1;
+	m_canvas.m_selected_tileswap_region_idx = -1;
+	m_canvas.m_selected_door_idx = -1;
 	m_canvas.m_hovered_warp_idx = warp_idx;
 	m_canvas.m_hovered_entity_idx = -1;
 	m_canvas.Refresh();
@@ -433,6 +437,8 @@ void GLCanvasWarpEditor::AddWarpHalf()
 		}
 	}
 	m_canvas.m_selected_entity_idx = -1;
+	m_canvas.m_selected_tileswap_region_idx = -1;
+	m_canvas.m_selected_door_idx = -1;
 }
 
 std::pair<float, float> GLCanvasWarpEditor::FindNearestFreeWarpCell(float preferred_x, float preferred_y) const

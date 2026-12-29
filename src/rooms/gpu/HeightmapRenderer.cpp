@@ -207,7 +207,7 @@ char HexDigit(uint8_t value)
     return value < 10 ? static_cast<char>('0' + value) : static_cast<char>('A' + value - 10);
 }
 
-void DrawHexGlyph(char c, float x, float y, float scale, const HeightmapColor& color)
+void DrawHexGlyph(char c, float x, float y, float scale, const HeightmapColor& color, float opacity)
 {
     const auto* glyph = PixelFont::Glyph(c);
     if (!glyph) {
@@ -216,7 +216,7 @@ void DrawHexGlyph(char c, float x, float y, float scale, const HeightmapColor& c
 
     x = std::round(x);
     y = std::round(y);
-    glColor4f(color.r, color.g, color.b, 1.0f);
+    glColor4f(color.r, color.g, color.b, opacity);
     glBegin(GL_QUADS);
     for (int row = 0; row < PixelFont::GLYPH_HEIGHT; ++row) {
         uint8_t bits = (*glyph)[row];
@@ -237,7 +237,7 @@ void DrawHexGlyph(char c, float x, float y, float scale, const HeightmapColor& c
     glEnd();
 }
 
-void DrawCellText(const HeightmapCell& cell)
+void DrawCellText(const HeightmapCell& cell, float opacity)
 {
     if (IsInvalidHeightmapCell(cell)) {
         return;
@@ -256,10 +256,10 @@ void DrawCellText(const HeightmapCell& cell)
     HeightmapColor floor_color = cell.floor_type != 0 ? kMagentaText : kTextColor;
     HeightmapColor restriction_color = cell.restriction != 4 ? kYellowText : kTextColor;
 
-    DrawHexGlyph(HexDigit(cell.floor_type >> 4), floor_x, top_y, scale, floor_color);
-    DrawHexGlyph(HexDigit(cell.floor_type), floor_x + advance, top_y, scale, floor_color);
-    DrawHexGlyph(HexDigit(cell.z), lower_x, lower_y, scale, kTextColor);
-    DrawHexGlyph(HexDigit(cell.restriction), lower_x + advance * 2.0f, lower_y, scale, restriction_color);
+    DrawHexGlyph(HexDigit(cell.floor_type >> 4), floor_x, top_y, scale, floor_color, opacity);
+    DrawHexGlyph(HexDigit(cell.floor_type), floor_x + advance, top_y, scale, floor_color, opacity);
+    DrawHexGlyph(HexDigit(cell.z), lower_x, lower_y, scale, kTextColor, opacity);
+    DrawHexGlyph(HexDigit(cell.restriction), lower_x + advance * 2.0f, lower_y, scale, restriction_color, opacity);
 }
 
 HeightmapPoint OffsetPoint(const HeightmapPoint& point, float x, float y)
@@ -446,9 +446,9 @@ void HeightmapRenderer::SetZExtent(float value)
     m_z_extent = std::clamp(value, 0.0f, kMaxZExtent);
 }
 
-void HeightmapRenderer::Render()
+void HeightmapRenderer::Render(float opacity)
 {
-    RenderInternal(1.0f, true);
+    RenderInternal(opacity, true);
 }
 
 void HeightmapRenderer::RenderOverlay(float opacity)
@@ -649,7 +649,7 @@ void HeightmapRenderer::RenderInternal(float opacity, bool show_cell_text)
         }
 
         if (show_cell_text) {
-            DrawCellText(cell);
+            DrawCellText(cell, opacity);
         }
         DrawTopFace(cell, opacity);
         draw_east_wall(cell);

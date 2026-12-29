@@ -8,7 +8,6 @@
 
 namespace {
 
-constexpr std::array<float, 5> kZoomSteps = {0.5f, 1.0f, 2.0f, 3.0f, 4.0f};
 using PickPoint = RoomProjection::PickPoint;
 
 }  // namespace
@@ -16,16 +15,16 @@ using PickPoint = RoomProjection::PickPoint;
 void GLCanvas::SetZoom(double zoom)
 {
     int best_idx = 0;
-    double best_distance = std::abs(static_cast<double>(kZoomSteps[0]) - zoom);
-    for (std::size_t i = 1; i < kZoomSteps.size(); ++i) {
-        const double distance = std::abs(static_cast<double>(kZoomSteps[i]) - zoom);
+    double best_distance = std::abs(static_cast<double>(ROOM_ZOOM_STEPS[0]) - zoom);
+    for (std::size_t i = 1; i < ROOM_ZOOM_STEPS.size(); ++i) {
+        const double distance = std::abs(static_cast<double>(ROOM_ZOOM_STEPS[i]) - zoom);
         if (distance < best_distance) {
             best_idx = static_cast<int>(i);
             best_distance = distance;
         }
     }
 
-    int old_idx = std::clamp(m_zoom_step_idx, 0, static_cast<int>(kZoomSteps.size()) - 1);
+    int old_idx = std::clamp(m_zoom_step_idx, 0, static_cast<int>(ROOM_ZOOM_STEPS.size()) - 1);
     if (best_idx == old_idx) {
         return;
     }
@@ -47,16 +46,17 @@ void GLCanvas::PanCameraByStep(int dx, int dy, float speed)
 
 void GLCanvas::ChangeZoomStep(int delta, float anchor_x, float anchor_y)
 {
-    int old_idx = std::clamp(m_zoom_step_idx, 0, static_cast<int>(kZoomSteps.size()) - 1);
-    int new_idx = std::clamp(old_idx + delta, 0, static_cast<int>(kZoomSteps.size()) - 1);
+    int old_idx = std::clamp(m_zoom_step_idx, 0, static_cast<int>(ROOM_ZOOM_STEPS.size()) - 1);
+    int new_idx = std::clamp(old_idx + delta, 0, static_cast<int>(ROOM_ZOOM_STEPS.size()) - 1);
     if (new_idx == old_idx) {
         return;
     }
-    float old_zoom = kZoomSteps[static_cast<std::size_t>(old_idx)];
-    float new_zoom = kZoomSteps[static_cast<std::size_t>(new_idx)];
+    float old_zoom = ROOM_ZOOM_STEPS[static_cast<std::size_t>(old_idx)];
+    float new_zoom = ROOM_ZOOM_STEPS[static_cast<std::size_t>(new_idx)];
     float world_x = (anchor_x - m_cam_x) / old_zoom;
     float world_y = (anchor_y - m_cam_y) / old_zoom;
     m_zoom_step_idx = new_idx;
+    NotifyLayerOpacityChanged();
     m_cam_x = anchor_x - world_x * new_zoom;
     m_cam_y = anchor_y - world_y * new_zoom;
     m_cam_x = std::round(m_cam_x);
@@ -65,8 +65,8 @@ void GLCanvas::ChangeZoomStep(int delta, float anchor_x, float anchor_y)
 
 float GLCanvas::ZoomFactor() const
 {
-    int idx = std::clamp(m_zoom_step_idx, 0, static_cast<int>(kZoomSteps.size()) - 1);
-    return kZoomSteps[static_cast<std::size_t>(idx)];
+    int idx = std::clamp(m_zoom_step_idx, 0, static_cast<int>(ROOM_ZOOM_STEPS.size()) - 1);
+    return ROOM_ZOOM_STEPS[static_cast<std::size_t>(idx)];
 }
 
 float GLCanvas::ScreenToWorldX(int screen_x) const

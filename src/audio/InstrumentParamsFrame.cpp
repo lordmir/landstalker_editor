@@ -1,13 +1,10 @@
+#include <audio/CubePlayback.h>
 #include <audio/InstrumentParamsFrame.h>
 
 #include <audio/SoundEventFormat.h>
 
-#include <fstream>
-#include <sstream>
-
 #include <wx/button.h>
 #include <wx/checkbox.h>
-#include <wx/filedlg.h>
 #include <wx/msgdlg.h>
 #include <wx/choice.h>
 #include <wx/listbox.h>
@@ -49,17 +46,57 @@ void InstrumentParamsFrame::ModifyParams(Fn&& fn)
 	auto md = m_gd->GetMusicData();
 	auto params = md->GetInstrumentParams();
 	fn(params);
-	md->SetInstrumentParams(params);
+	if (params != md->GetInstrumentParams()) md->SetInstrumentParams(params);
 }
 
 InstrumentParamsFrame::InstrumentParamsFrame(wxWindow* parent, ImageList* imglst)
-	: EditorFrame(parent, wxID_ANY, imglst)
+	: EditorFrame(parent, wxID_ANY, imglst), m_preview_timer(this)
 {
 	BuildUI();
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event)
+	{
+		if (!event.IsShown()) StopPreview();
+		event.Skip();
+	});
+	Bind(wxEVT_TIMER, [this](wxTimerEvent&)
+	{
+		if (!m_playback) return;
+		const bool failed = m_playback->Failed();
+		if (failed || m_playback->Finished()) StopPreview();
+		if (failed) wxMessageBox("Audio output failed.", "Test Parameter", wxOK | wxICON_ERROR, this);
+	}, m_preview_timer.GetId());
 }
 
-InstrumentParamsFrame::~InstrumentParamsFrame()
+InstrumentParamsFrame::~InstrumentParamsFrame() = default;
+
+void InstrumentParamsFrame::StopPreview()
 {
+	if (!m_preview_group) return;
+	m_preview_timer.Stop();
+	m_playback.reset();
+	m_preview_group->test_btn->SetLabel("Test");
+	m_preview_group = nullptr;
+}
+
+void InstrumentParamsFrame::TogglePreview(StepGroup& group)
+{
+	const bool stopping = m_preview_group == &group;
+	StopPreview();
+	if (stopping || !m_gd) return;
+	CommitPendingEdits();
+	try
+	{
+		const auto parameter = group.is_envelope ? CubePreview::Parameter::Envelope : CubePreview::Parameter::PitchEffect;
+		m_playback = CubePlayback::Start(CubePreview::PrepareParameter(*m_gd->GetMusicData(), parameter, group.selected_entry));
+		m_preview_group = &group;
+		if (!m_preview_timer.Start(50)) throw std::runtime_error("Could not start preview timer.");
+		group.test_btn->SetLabel("Stop");
+	}
+	catch (const std::exception& e)
+	{
+		StopPreview();
+		wxMessageBox(wxString::FromUTF8(e.what()), "Test Parameter", wxOK | wxICON_ERROR, this);
+	}
 }
 
 std::vector<uint8_t>* InstrumentParamsFrame::GroupBytes(StepGroup& group, InstrumentParams& params) const
@@ -97,7 +134,7 @@ wxSizer* InstrumentParamsFrame::BuildStepGroup(StepGroup& group, const wxString&
 	wxWindow* parent = box->GetStaticBox();
 
 	group.picker = new wxListBox(parent, wxID_ANY, wxDefaultPosition, wxSize(60, 240), 0, nullptr, wxLB_SINGLE);
-	for (std::size_t i = 0; i < 16; ++i)
+	for (std::size_t i = 0; i < (is_envelope ? MusicData::PSG_ENVELOPE_COUNT : MusicData::PITCH_EFFECT_COUNT); ++i)
 	{
 		group.picker->Append(wxString::Format("%zu", i));
 	}
@@ -113,6 +150,7 @@ wxSizer* InstrumentParamsFrame::BuildStepGroup(StepGroup& group, const wxString&
 	group.steps->AppendColumn("Step", wxLIST_FORMAT_LEFT, 95);
 	group.steps->SetMinSize(wxSize(40 + 95 + 24, 240));
 	group.steps->Bind(wxEVT_LIST_ITEM_SELECTED, [this, &group](wxListEvent&) { LoadStepControls(group); });
+	group.steps->Bind(wxEVT_LIST_ITEM_DESELECTED, [this, &group](wxListEvent&) { LoadStepControls(group); });
 	wrap_sizer->Add(group.steps, 1, wxEXPAND);
 	wrap->SetSizer(wrap_sizer);
 	box->Add(wrap, 0, wxEXPAND | wxALL, 3);
@@ -133,6 +171,12 @@ wxSizer* InstrumentParamsFrame::BuildStepGroup(StepGroup& group, const wxString&
 	}
 	controls->Add(buttons, 0, wxEXPAND | wxBOTTOM, 8);
 
+	group.test_btn = new wxButton(parent, wxID_ANY, "Test");
+	group.test_btn->Disable();
+	group.test_btn->SetToolTip(is_envelope ? "Play C4 with this PSG envelope" : "Apply this pitch effect to a steady PSG C4");
+	group.test_btn->Bind(wxEVT_BUTTON, [this, &group](wxCommandEvent&) { TogglePreview(group); });
+	controls->Add(group.test_btn, 0, wxEXPAND | wxBOTTOM, 8);
+
 	auto* fields = new wxFlexGridSizer(2, wxSize(6, 4));
 	if (is_envelope)
 	{
@@ -140,6 +184,7 @@ wxSizer* InstrumentParamsFrame::BuildStepGroup(StepGroup& group, const wxString&
 		group.amplitude = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, 127, 0);
 		group.amplitude->Bind(wxEVT_SPINCTRL, [this, &group](wxSpinEvent&) { CommitStepControls(group); });
+		group.amplitude->Bind(wxEVT_KILL_FOCUS, [this, &group](wxFocusEvent& e) { e.Skip(); CommitStepControls(group); });
 		fields->Add(group.amplitude, 0);
 		fields->Add(new wxStaticText(parent, wxID_ANY, "Sustain marker"), 0, wxALIGN_CENTER_VERTICAL);
 		group.sustain = new wxCheckBox(parent, wxID_ANY, wxEmptyString);
@@ -157,8 +202,9 @@ wxSizer* InstrumentParamsFrame::BuildStepGroup(StepGroup& group, const wxString&
 		fields->Add(group.kind, 0);
 		fields->Add(new wxStaticText(parent, wxID_ANY, "Delta"), 0, wxALIGN_CENTER_VERTICAL);
 		group.delta = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-			wxSP_ARROW_KEYS, -127, 127, 0);
+			wxSP_ARROW_KEYS, -126, 127, 0);
 		group.delta->Bind(wxEVT_SPINCTRL, [this, &group](wxSpinEvent&) { CommitStepControls(group); });
+		group.delta->Bind(wxEVT_KILL_FOCUS, [this, &group](wxFocusEvent& e) { e.Skip(); CommitStepControls(group); });
 		fields->Add(group.delta, 0);
 	}
 	controls->Add(fields, 0);
@@ -187,25 +233,30 @@ wxSizer* InstrumentParamsFrame::BuildByteTable(const wxString& title, std::vecto
 	return box;
 }
 
-wxSizer* InstrumentParamsFrame::BuildWordTable(const wxString& title, std::vector<wxSpinCtrl*>& ctrls, std::size_t count)
+wxSizer* InstrumentParamsFrame::BuildWordTable(const wxString& title, std::vector<wxSpinCtrl*>& ctrls,
+        std::size_t count, std::size_t first_note)
 {
 	auto* box = new wxStaticBoxSizer(wxVERTICAL, m_panel, title);
 	wxWindow* parent = box->GetStaticBox();
 	auto* grid = new wxFlexGridSizer(13, wxSize(6, 4));
-	grid->Add(new wxStaticText(parent, wxID_ANY, wxEmptyString), 0);
-	for (int n = 0; n < 12; ++n)
+	grid->Add(new wxStaticText(parent, wxID_ANY, "Octave"), 0, wxALIGN_CENTER_VERTICAL);
+	for (const auto* name : MUSIC_NOTE_NAMES)
 	{
-		grid->Add(new wxStaticText(parent, wxID_ANY, MUSIC_NOTE_NAMES[n]), 0, wxALIGN_CENTER_HORIZONTAL);
+		grid->Add(new wxStaticText(parent, wxID_ANY, name), 0, wxALIGN_CENTER_HORIZONTAL);
 	}
 	ctrls.resize(count);
+	// Keep controls in driver order. The first PSG octave has only A, A# and B.
 	for (std::size_t i = 0; i < count; ++i)
 	{
-		if (i % 12 == 0)
+		const auto note = first_note + i;
+		if (i == 0 || note % 12 == 0)
 		{
-			grid->Add(new wxStaticText(parent, wxID_ANY, wxString::Format("+%zu", i / 12)), 0, wxALIGN_CENTER_VERTICAL);
+			grid->Add(new wxStaticText(parent, wxID_ANY, wxString::Format("%zu", note / 12)), 0, wxALIGN_CENTER);
+			for (std::size_t skip = 0; skip < note % 12; ++skip) grid->AddSpacer(0);
 		}
 		ctrls[i] = new wxSpinCtrl(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS, 0, 0xFFFF, 0);
+		ctrls[i]->SetToolTip(wxString::Format("%s%zu", MUSIC_NOTE_NAMES[note % 12], note / 12));
 		ctrls[i]->SetBase(16);
 		ctrls[i]->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { CommitTables(); });
 		ctrls[i]->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) { e.Skip(); CommitTables(); });
@@ -238,9 +289,9 @@ void InstrumentParamsFrame::BuildUI()
 	top->Add(BuildByteTable("Carrier Operator Mask per FM Algorithm",
 		m_slots, MusicData::ALGO_COUNT, 0x0F, 8), 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
 	top->Add(BuildWordTable("YM Note Frequencies ((block << 11) | F-number, 7 octaves from C)",
-		m_ym_freqs, MusicData::YM_FREQUENCY_COUNT), 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
-	top->Add(BuildWordTable("PSG Note Periods (10-bit, larger = lower; from A, offset by 15h)",
-		m_psg_freqs, MusicData::PSG_FREQUENCY_COUNT), 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
+		m_ym_freqs, MusicData::YM_FREQUENCY_COUNT, 0), 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
+	top->Add(BuildWordTable("PSG Note Periods (10-bit, larger = lower; A1 to C7)",
+		m_psg_freqs, MusicData::PSG_FREQUENCY_COUNT, 0x15), 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
 	m_panel->SetSizer(top);
 	m_panel->FitInside();
@@ -254,41 +305,59 @@ void InstrumentParamsFrame::BuildUI()
 
 void InstrumentParamsFrame::RefreshGroupSteps(StepGroup& group)
 {
+	if (m_preview_group == &group) StopPreview();
 	group.steps->Freeze();
-	group.steps->DeleteAllItems();
+	if (!m_gd) group.steps->DeleteAllItems();
 	if (m_gd)
 	{
 		auto params = m_gd->GetMusicData()->GetInstrumentParams();
 		const auto* bytes = GroupBytes(group, params);
 		if (bytes)
 		{
+			while (static_cast<std::size_t>(group.steps->GetItemCount()) > bytes->size())
+			{
+				group.steps->DeleteItem(group.steps->GetItemCount() - 1);
+			}
 			for (std::size_t i = 0; i < bytes->size(); ++i)
 			{
-				const long row = group.steps->InsertItem(static_cast<long>(i), wxString::Format("%zu", i));
-				group.steps->SetItem(row, 1, DescribeStep(group, (*bytes)[i]));
+				const long row = static_cast<long>(i);
+				if (row >= group.steps->GetItemCount()) group.steps->InsertItem(row, wxString::Format("%zu", i));
+				const auto text = DescribeStep(group, (*bytes)[i]);
+				if (group.steps->GetItemText(row, 1) != text) group.steps->SetItem(row, 1, text);
 			}
 		}
 	}
+	group.test_btn->Enable(m_gd && group.steps->GetItemCount() > 0);
 	group.steps->Thaw();
+	LoadStepControls(group);
 }
 
 void InstrumentParamsFrame::LoadStepControls(StepGroup& group)
 {
-	if (!m_gd)
-	{
-		return;
-	}
 	const long sel = group.steps->GetFirstSelected();
-	if (sel < 0)
+	const bool selected = m_gd && sel >= 0 && sel < group.steps->GetItemCount();
+	group.add_btn->Enable(m_gd != nullptr);
+	group.delete_btn->Enable(selected);
+	group.up_btn->Enable(selected && sel > 0);
+	group.down_btn->Enable(selected && sel + 1 < group.steps->GetItemCount());
+	if (group.is_envelope)
 	{
-		return;
+		group.amplitude->Enable(selected);
+		group.sustain->Enable(selected);
 	}
+	else
+	{
+		group.kind->Enable(selected);
+		if (!selected) group.delta->Disable();
+	}
+	if (!selected) return;
 	auto params = m_gd->GetMusicData()->GetInstrumentParams();
 	const auto* bytes = GroupBytes(group, params);
 	if (!bytes || static_cast<std::size_t>(sel) >= bytes->size())
 	{
 		return;
 	}
+	const bool populating = m_populating;
 	m_populating = true;
 	const uint8_t byte = (*bytes)[sel];
 	if (group.is_envelope)
@@ -308,7 +377,7 @@ void InstrumentParamsFrame::LoadStepControls(StepGroup& group)
 		group.delta->SetValue(static_cast<int8_t>(byte));
 		group.delta->Enable(true);
 	}
-	m_populating = false;
+	m_populating = populating;
 }
 
 void InstrumentParamsFrame::CommitStepControls(StepGroup& group)
@@ -342,10 +411,11 @@ void InstrumentParamsFrame::CommitStepControls(StepGroup& group)
 		auto* bytes = GroupBytes(group, params);
 		if (bytes && static_cast<std::size_t>(sel) < bytes->size())
 		{
+			if ((*bytes)[sel] == byte) return;
 			(*bytes)[sel] = byte;
+			group.steps->SetItem(sel, 1, DescribeStep(group, byte));
 		}
 	});
-	group.steps->SetItem(sel, 1, DescribeStep(group, byte));
 }
 
 void InstrumentParamsFrame::OnGroupEntrySelected(StepGroup& group)
@@ -373,12 +443,12 @@ void InstrumentParamsFrame::OnGroupAdd(StepGroup& group)
 		{
 			return;
 		}
-		pos = (sel >= 0) ? static_cast<std::size_t>(sel) + 1 : bytes->size();
+		pos = (sel >= 0 && static_cast<std::size_t>(sel) < bytes->size()) ? static_cast<std::size_t>(sel) + 1 : bytes->size();
 		// A neutral default: full amplitude for an envelope step, a flat delta for an effect step.
 		bytes->insert(bytes->begin() + pos, group.is_envelope ? 0x0F : 0x00);
 	});
 	RefreshGroupSteps(group);
-	group.steps->Select(static_cast<long>(pos));
+	if (pos < static_cast<std::size_t>(group.steps->GetItemCount())) group.steps->Select(static_cast<long>(pos));
 }
 
 void InstrumentParamsFrame::OnGroupDelete(StepGroup& group)
@@ -437,6 +507,13 @@ void InstrumentParamsFrame::OnGroupMove(StepGroup& group, int direction)
 	}
 }
 
+void InstrumentParamsFrame::CommitPendingEdits()
+{
+	CommitStepControls(m_envelopes);
+	CommitStepControls(m_effects);
+	CommitTables();
+}
+
 void InstrumentParamsFrame::CommitTables()
 {
 	if (m_populating || !m_gd)
@@ -445,13 +522,14 @@ void InstrumentParamsFrame::CommitTables()
 	}
 	ModifyParams([&](InstrumentParams& params)
 	{
+		// Preserve bits outside the editable attenuation and carrier fields.
 		for (std::size_t i = 0; i < m_levels.size(); ++i)
 		{
-			params.ym_levels[i] = static_cast<uint8_t>(m_levels[i]->GetValue());
+			params.ym_levels[i] = static_cast<uint8_t>((params.ym_levels[i] & 0x80) | m_levels[i]->GetValue());
 		}
 		for (std::size_t i = 0; i < m_slots.size(); ++i)
 		{
-			params.slots_per_algo[i] = static_cast<uint8_t>(m_slots[i]->GetValue());
+			params.slots_per_algo[i] = static_cast<uint8_t>((params.slots_per_algo[i] & 0xF0) | m_slots[i]->GetValue());
 		}
 		for (std::size_t i = 0; i < m_ym_freqs.size(); ++i)
 		{
@@ -482,11 +560,11 @@ void InstrumentParamsFrame::RefreshAll()
 		const auto& params = m_gd->GetMusicData()->GetInstrumentParams();
 		for (std::size_t i = 0; i < m_levels.size(); ++i)
 		{
-			m_levels[i]->SetValue(params.ym_levels[i]);
+			m_levels[i]->SetValue(params.ym_levels[i] & 0x7F);
 		}
 		for (std::size_t i = 0; i < m_slots.size(); ++i)
 		{
-			m_slots[i]->SetValue(params.slots_per_algo[i]);
+			m_slots[i]->SetValue(params.slots_per_algo[i] & 0x0F);
 		}
 		for (std::size_t i = 0; i < m_ym_freqs.size(); ++i)
 		{
@@ -529,11 +607,6 @@ void InstrumentParamsFrame::OnMenuClick(wxMenuEvent& evt)
 	}
 }
 
-void InstrumentParamsFrame::ClearMenu(wxMenuBar& menu) const
-{
-	EditorFrame::ClearMenu(menu);
-}
-
 void InstrumentParamsFrame::RefreshMenuEnable() const
 {
 	EnableMenuItem(ID_FILE_EXPORT_YAML, static_cast<bool>(m_gd));
@@ -546,6 +619,7 @@ void InstrumentParamsFrame::OnExportYaml()
 	{
 		return;
 	}
+	CommitPendingEdits();
 	ExportYamlWithDialog(this, "Export Parameters as YAML", "instrument_params.yaml",
 		[&](YAML::Emitter& out) { Landstalker::EmitInstrumentParamsYaml(out, m_gd->GetMusicData()->GetInstrumentParams()); });
 }
@@ -556,12 +630,13 @@ void InstrumentParamsFrame::OnImportYaml()
 	{
 		return;
 	}
+	StopPreview();
 	if (ImportYamlWithDialog(this, "Import Parameters from YAML", [&](const YAML::Node& root)
 		{
 			auto md = m_gd->GetMusicData();
 			auto params = md->GetInstrumentParams();
 			Landstalker::ApplyInstrumentParamsFromYaml(root, params);
-			md->SetInstrumentParams(params);
+			if (params != md->GetInstrumentParams()) md->SetInstrumentParams(params);
 		}))
 	{
 		RefreshAll();

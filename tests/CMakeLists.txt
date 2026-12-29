@@ -1,6 +1,9 @@
 add_executable(editor_script_tree_tests
     test_script_tree.cpp
     test_behaviour_editor.cpp
+    test_room_panels.cpp
+    ${CMAKE_SOURCE_DIR}/src/rooms/TileSwapDataViewModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/rooms/DoorDataViewModel.cpp
     ${CMAKE_SOURCE_DIR}/src/behaviours/BehaviourScriptDataViewModel.cpp
     ${CMAKE_SOURCE_DIR}/src/behaviours/BehaviourCommandDataViewRenderer.cpp
     ${CMAKE_SOURCE_DIR}/src/behaviours/BehaviourCommandEditor.cpp
@@ -41,6 +44,8 @@ gtest_discover_tests(assembly_reference_tests)
 
 add_executable(editor_audio_tests
     test_audio.cpp
+    ${CMAKE_SOURCE_DIR}/src/audio/MidiWriter.cpp
+    ${CMAKE_SOURCE_DIR}/src/audio/SoundEventMidi.cpp
     ${CMAKE_SOURCE_DIR}/src/audio/AudioPoolYaml.cpp
     ${CMAKE_SOURCE_DIR}/src/audio/CubePreview.cpp
 )

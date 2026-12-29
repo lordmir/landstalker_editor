@@ -14,6 +14,11 @@ void DoorDataViewModel::Initialise()
 	Reset(GetRowCount());
 }
 
+bool DoorDataViewModel::HasChanges() const
+{
+	return m_doors != m_gd->GetRoomData()->GetDoors(m_roomnum);
+}
+
 void DoorDataViewModel::CommitData()
 {
 	m_gd->GetRoomData()->SetDoors(m_roomnum, m_doors);
@@ -68,7 +73,7 @@ void DoorDataViewModel::GetValueByRow(wxVariant& variant, unsigned int row, unsi
 {
 	if (col == 0)
 	{
-		variant = static_cast<long>(row);
+		variant = static_cast<long>(row + 1);
 	}
 	else if (row < m_doors.size())
 	{
@@ -112,7 +117,8 @@ bool DoorDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int row
 			updated = true;
 			break;
 		case 3:
-			m_doors[row].size = static_cast<Landstalker::Door::Size>(std::clamp<long>(variant.GetLong(), 0, 7));
+			if (variant.GetLong() < 0 || static_cast<std::size_t>(variant.GetLong()) >= Landstalker::Door::SIZE_NAMES.size()) return false;
+			m_doors[row].size = static_cast<Landstalker::Door::Size>(variant.GetLong());
 			updated = true;
 			break;
 		default:
@@ -149,6 +155,8 @@ bool DoorDataViewModel::SwapRows(unsigned int r1, unsigned int r2)
 	if (r1 < m_doors.size() && r2 < m_doors.size() && r1 != r2)
 	{
 		std::swap(m_doors[r1], m_doors[r2]);
+		RowChanged(r1);
+		RowChanged(r2);
 		return true;
 	}
 	return false;

@@ -1,4 +1,7 @@
 #include <audio/CubePreview.h>
+#include <script/CharacterSfxYaml.h>
+#include <audio/SoundEventMidi.h>
+#include <stdexcept>
 #include <audio/AudioPoolYaml.h>
 #include <fstream>
 #include <random>
@@ -145,4 +148,97 @@ TEST_F(EditorAudio, SamplePreviewUsesDacDelayAndPlaysPastTrigger)
 	const int fast = render(1);
 	const int slow = render(32);
 	EXPECT_GT(slow, fast * 2);
+}
+
+TEST(AudioSequenceMidi, ChecksChannelLayoutsBeforeLookingUpLabels)
+{
+	using Landstalker::MusicData;
+	MusicData::SfxPoolEntry effect{};
+	for (auto type : {1, 2})
+	{
+		effect.entry.type = static_cast<uint8_t>(type);
+		const auto count = type == 1 ? MusicData::SFX_FULL_CHANNEL_COUNT : MusicData::SFX_OVERLAY_CHANNEL_COUNT;
+		effect.entry.channels.clear();
+		EXPECT_THROW(ExportSfxEntryAsMidi(effect), std::invalid_argument);
+		effect.entry.channels.resize(count);
+		EXPECT_NO_THROW(ExportSfxEntryAsMidi(effect));
+		effect.entry.channels.emplace_back();
+		EXPECT_THROW(ExportSfxEntryAsMidi(effect), std::invalid_argument);
+	}
+}
+
+TEST_F(EditorAudio, CharacterSoundsValidateBeforeReplacing)
+{
+	auto strings = game.GetStringData();
+	ASSERT_GE(strings->GetSpecialCharNameCount(), 2u);
+	const auto original = strings->ExportSpecialCharTalkSfxYaml();
+	ApplyCharacterSfxYaml(YAML::Load("SpecialCharTalkSfx: {0: 0x42}"), *strings);
+	EXPECT_EQ(0x42, strings->GetCharacterTalkSound(0));
+	EXPECT_EQ(0, strings->GetCharacterTalkSound(1));
+	const auto before = strings->ExportSpecialCharTalkSfxYaml();
+	for (const auto* invalid : { "", "Other: {}", "SpecialCharTalkSfx: [1, 2]",
+		"SpecialCharTalkSfx: {0: 1, 1: 0xff}", "SpecialCharTalkSfx: {0: 1, 0: 2}",
+		"SpecialCharTalkSfx: {0: 1, 256: 2}", "SpecialCharTalkSfx: {0: 1, 1: bad}" })
+	{
+		EXPECT_THROW(ApplyCharacterSfxYaml(YAML::Load(invalid), *strings), std::exception);
+		EXPECT_EQ(before, strings->ExportSpecialCharTalkSfxYaml());
+	}
+	ApplyCharacterSfxYaml(YAML::Load(original), *strings);
+	EXPECT_EQ(original, strings->ExportSpecialCharTalkSfxYaml());
+}
+
+TEST_F(EditorAudio, InstrumentPreviewUsesCurrentPatchAndStops)
+{
+	auto music = game.GetMusicData();
+	auto params = music->GetInstrumentParams();
+	params.ym_levels[0] |= 0x80;
+	params.slots_per_algo[0] |= 0xF0;
+	music->SetInstrumentParams(params);
+	auto patches = music->GetYmInstruments();
+	EXPECT_THROW(CubePreview::PrepareInstrument(*music, patches.size()), std::out_of_range);
+	auto render = [&]()
+	{
+		auto driver = CubePreview::PrepareInstrument(*music, 9);
+		std::vector<int16_t> pcm(CubePreview::RATE * 2 * 4);
+		EXPECT_EQ(CUBE_OK, Cube_Render(driver.get(), pcm.data(), pcm.size() / 2));
+		EXPECT_FALSE(Cube_IsPlaying(driver.get()));
+		return pcm;
+	};
+	const auto original = render();
+	EXPECT_TRUE(std::any_of(original.begin(), original.end(), [](int16_t v) { return v != 0; }));
+	// Set every operator to maximum attenuation without saving the project.
+	std::fill_n(patches[9].begin() + 4, 4, 127);
+	music->SetYmInstruments(patches);
+	EXPECT_NE(original, render());
+	EXPECT_EQ(patches, music->GetYmInstruments());
+	EXPECT_EQ(params, music->GetInstrumentParams());
+}
+
+TEST_F(EditorAudio, ParameterPreviewsIsolateSelectedStepsAndStop)
+{
+	using CubePreview::Parameter;
+	auto music = game.GetMusicData();
+	auto params = music->GetInstrumentParams();
+	auto render = [&](Parameter parameter)
+	{
+		music->SetInstrumentParams(params);
+		auto driver = CubePreview::PrepareParameter(*music, parameter, 15);
+		std::vector<int16_t> pcm(CubePreview::RATE * 2 * 4);
+		EXPECT_EQ(CUBE_OK, Cube_Render(driver.get(), pcm.data(), pcm.size() / 2));
+		EXPECT_FALSE(Cube_IsPlaying(driver.get()));
+		EXPECT_EQ(params, music->GetInstrumentParams());
+		return pcm;
+	};
+	params.psg_envelopes[15] = {0x8F, 0x80};
+	params.pitch_effects[15] = {0x81};
+	const auto steady = render(Parameter::Envelope);
+	EXPECT_TRUE(std::any_of(steady.begin(), steady.end(), [](int16_t v) { return v != 0; }));
+	EXPECT_EQ(steady, render(Parameter::PitchEffect));
+	params.pitch_effects[15] = {5, 5, 0x81};
+	EXPECT_NE(steady, render(Parameter::PitchEffect));
+	params.psg_envelopes[15] = {0x8F, 0x8A};
+	EXPECT_NE(steady, render(Parameter::Envelope));
+	params.psg_envelopes[15] = {0x0F};
+	EXPECT_EQ(steady, render(Parameter::Envelope));
+	EXPECT_THROW(CubePreview::PrepareParameter(*music, Parameter::Envelope, 16), std::out_of_range);
 }

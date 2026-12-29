@@ -10,8 +10,6 @@ public:
 
     CharacterSfxDataViewModel(std::shared_ptr<Landstalker::GameData> gd);
 
-    virtual ~CharacterSfxDataViewModel();
-
     virtual void Initialise();
 
     virtual void CommitData();
@@ -27,8 +25,6 @@ public:
     virtual wxString GetColumnType(unsigned int col) const override;
 
     virtual void GetValueByRow(wxVariant& variant, unsigned int row, unsigned int col) const override;
-
-    virtual bool GetAttrByRow(unsigned int row, unsigned int col, wxDataViewItemAttr& attr) const override;
 
     virtual bool SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col) override;
 

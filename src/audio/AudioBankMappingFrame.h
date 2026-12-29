@@ -23,7 +23,6 @@ class AudioBankMappingFrame : public EditorFrame
 {
 public:
     AudioBankMappingFrame(wxWindow* parent, ImageList* imglst);
-    virtual ~AudioBankMappingFrame();
 
     bool Open();
     virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
@@ -31,7 +30,6 @@ public:
 
     virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
     virtual void OnMenuClick(wxMenuEvent& evt);
-    virtual void ClearMenu(wxMenuBar& menu) const;
 
 private:
     struct SlotRow

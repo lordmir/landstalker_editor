@@ -648,7 +648,7 @@ uint16_t BlocksetEditorCtrl::GetBlockHover() const
 	}
 }
 
-void BlocksetEditorCtrl::SetBlockSelection(int block)
+void BlocksetEditorCtrl::SetBlockSelection(int block, bool notify)
 {
 	int b = -1;
 	if (m_mode != Mode::BLOCK_SELECT)
@@ -663,7 +663,7 @@ void BlocksetEditorCtrl::SetBlockSelection(int block)
 	{
 		const int old = m_selectedblock;
 		m_selectedblock = b;
-		if (m_selectedblock != -1)
+		if (m_selectedblock != -1 && m_columns > 0)
 		{
 			std::size_t row = m_selectedblock / m_columns;
 			if (row + 1 >= GetVisibleRowsEnd() || row < GetVisibleRowsBegin())
@@ -671,7 +671,7 @@ void BlocksetEditorCtrl::SetBlockSelection(int block)
 				ScrollToRow(row);
 			}
 		}
-		FireBlockEvent(EVT_BLOCK_SELECT, "");
+		if (notify) FireBlockEvent(EVT_BLOCK_SELECT, "");
 
 		RefreshBlock(old);
 		RefreshBlock(m_selectedblock);
@@ -2604,11 +2604,13 @@ void BlocksetEditorCtrl::OnMouseDown(wxMouseEvent& evt)
 			FireBlockEvent(EVT_BLOCK_HOVER, "");
 			refresh = true;
 		}
-		if (m_enableselection && m_selectedblock != block_idx)
+		if (m_enableselection && IsBlockIndexValid(block_idx))
 		{
+			// Clicking the active brush also switches the room from Select to Draw.
+			const bool changed = m_selectedblock != block_idx;
 			m_selectedblock = block_idx;
-			FireBlockEvent(EVT_BLOCK_SELECT, "");
-			refresh = true;
+			if (changed || evt.LeftDown()) FireBlockEvent(EVT_BLOCK_SELECT, "");
+			refresh |= changed;
 		}
 		break;
 	case Mode::TILE_SELECT:

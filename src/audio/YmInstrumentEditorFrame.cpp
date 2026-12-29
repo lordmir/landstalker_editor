@@ -1,11 +1,8 @@
+#include <audio/CubePlayback.h>
 #include <audio/YmInstrumentEditorFrame.h>
-
-#include <fstream>
-#include <sstream>
 
 #include <wx/button.h>
 #include <wx/checkbox.h>
-#include <wx/filedlg.h>
 #include <wx/listctrl.h>
 #include <wx/msgdlg.h>
 #include <wx/textdlg.h>
@@ -43,13 +40,53 @@ std::size_t YmInstrumentEditorFrame::ByteIndex(std::size_t group_offset, std::si
 }
 
 YmInstrumentEditorFrame::YmInstrumentEditorFrame(wxWindow* parent, ImageList* imglst)
-	: EditorFrame(parent, wxID_ANY, imglst)
+	: EditorFrame(parent, wxID_ANY, imglst), m_preview_timer(this)
 {
 	BuildUI();
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event)
+	{
+		if (!event.IsShown()) StopPreview();
+		event.Skip();
+	});
+	Bind(wxEVT_TIMER, [this](wxTimerEvent&)
+	{
+		if (!m_playback) return;
+		const bool failed = m_playback->Failed();
+		if (failed || m_playback->Finished()) StopPreview();
+		if (failed) wxMessageBox("Audio output failed.", "Test Instrument", wxOK | wxICON_ERROR, this);
+	}, m_preview_timer.GetId());
 }
 
-YmInstrumentEditorFrame::~YmInstrumentEditorFrame()
+YmInstrumentEditorFrame::~YmInstrumentEditorFrame() = default;
+
+void YmInstrumentEditorFrame::StopPreview()
 {
+	if (!m_playback) return;
+	m_preview_timer.Stop();
+	m_playback.reset();
+	m_test_btn->SetLabel("Test");
+}
+
+void YmInstrumentEditorFrame::TogglePreview()
+{
+	if (m_playback)
+	{
+		StopPreview();
+		return;
+	}
+	if (!m_gd || m_index >= MusicData::YM_INSTRUMENT_COUNT) return;
+	CommitDetail();
+	try
+	{
+		m_playback = CubePlayback::Start(CubePreview::PrepareInstrument(*m_gd->GetMusicData(), m_index));
+		if (!m_preview_timer.Start(50)) throw std::runtime_error("Could not start preview timer.");
+		m_test_btn->SetLabel("Stop");
+	}
+	catch (const std::exception& e)
+	{
+		StopPreview();
+		wxMessageBox(wxString::FromUTF8(e.what()), "Test Instrument", wxOK | wxICON_ERROR, this);
+	}
 }
 
 void YmInstrumentEditorFrame::BuildUI()
@@ -85,6 +122,11 @@ void YmInstrumentEditorFrame::BuildUI()
 	m_rename_btn = new wxButton(header_parent, wxID_ANY, "Rename...");
 	m_rename_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnRename(); });
 	header_box->Add(m_rename_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
+	m_test_btn = new wxButton(header_parent, wxID_ANY, "Test");
+	m_test_btn->Disable();
+	m_test_btn->SetToolTip("Play C4 using the current instrument settings");
+	m_test_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { TogglePreview(); });
+	header_box->Add(m_test_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
 	header_box->Add(new wxStaticText(header_parent, wxID_ANY, "Algorithm"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 12);
 	m_algorithm = new wxSpinCtrl(header_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, 0, 7, 0);
@@ -207,15 +249,18 @@ wxString YmInstrumentEditorFrame::SummaryFor(const YmInstrument& instrument) con
 void YmInstrumentEditorFrame::RefreshList()
 {
 	m_list->Freeze();
-	m_list->DeleteAllItems();
+	if (!m_gd) m_list->DeleteAllItems();
 	if (m_gd)
 	{
 		const auto& instruments = m_gd->GetMusicData()->GetYmInstruments();
 		for (std::size_t i = 0; i < instruments.size(); ++i)
 		{
-			const long row = m_list->InsertItem(static_cast<long>(i), wxString::Format("%02zXh", i));
-			m_list->SetItem(row, 1, NameFor(i));
-			m_list->SetItem(row, 2, SummaryFor(instruments[i]));
+			const long row = static_cast<long>(i);
+			if (row >= m_list->GetItemCount()) m_list->InsertItem(row, wxString::Format("%02zXh", i));
+			const auto name = NameFor(i);
+			const auto summary = SummaryFor(instruments[i]);
+			if (m_list->GetItemText(row, 1) != name) m_list->SetItem(row, 1, name);
+			if (m_list->GetItemText(row, 2) != summary) m_list->SetItem(row, 2, summary);
 		}
 	}
 	m_list->Thaw();
@@ -236,6 +281,7 @@ void YmInstrumentEditorFrame::LoadDetail()
 	const bool have = m_gd && m_index < MusicData::YM_INSTRUMENT_COUNT;
 	m_name_label->SetLabel(have ? wxString::Format("[%02zX] ", m_index) + NameFor(m_index) : wxString(wxEmptyString));
 	m_rename_btn->Enable(have);
+	m_test_btn->Enable(have);
 	m_feedback->Enable(have);
 	m_algorithm->Enable(have);
 	for (auto& op : m_ops)
@@ -278,6 +324,11 @@ void YmInstrumentEditorFrame::LoadDetail()
 	m_populating = false;
 }
 
+void YmInstrumentEditorFrame::CommitPendingEdits()
+{
+	CommitDetail();
+}
+
 void YmInstrumentEditorFrame::CommitDetail()
 {
 	if (m_populating || !m_gd || m_index >= MusicData::YM_INSTRUMENT_COUNT)
@@ -309,8 +360,11 @@ void YmInstrumentEditorFrame::CommitDetail()
 		auto& ssg = inst[ByteIndex(24, op)];
 		ssg = static_cast<uint8_t>((ssg & 0xF0) | (c.ssg_eg->GetValue() & 0x0F));
 	}
+	const auto& previous = md->GetYmInstruments()[m_index];
+	if (previous == inst) return;
+	const bool summary_changed = previous[28] != inst[28];
 	md->SetYmInstruments(instruments);
-	RefreshListRow(static_cast<long>(m_index));
+	if (summary_changed) RefreshListRow(static_cast<long>(m_index));
 }
 
 void YmInstrumentEditorFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
@@ -335,11 +389,6 @@ void YmInstrumentEditorFrame::OnMenuClick(wxMenuEvent& evt)
 	}
 }
 
-void YmInstrumentEditorFrame::ClearMenu(wxMenuBar& menu) const
-{
-	EditorFrame::ClearMenu(menu);
-}
-
 void YmInstrumentEditorFrame::RefreshMenuEnable() const
 {
 	EnableMenuItem(ID_FILE_EXPORT_YAML, static_cast<bool>(m_gd));
@@ -352,6 +401,7 @@ void YmInstrumentEditorFrame::OnExportYaml()
 	{
 		return;
 	}
+	CommitPendingEdits();
 	ExportYamlWithDialog(this, "Export Instruments as YAML", "instruments.yaml",
 		[&](YAML::Emitter& out) { Landstalker::EmitYmInstrumentsYaml(out, m_gd->GetMusicData()->GetYmInstruments()); });
 }
@@ -362,6 +412,7 @@ void YmInstrumentEditorFrame::OnImportYaml()
 	{
 		return;
 	}
+	StopPreview();
 	const bool ok = ImportYamlWithDialog(this, "Import Instruments from YAML", [&](const YAML::Node& root)
 	{
 		auto md = m_gd->GetMusicData();
@@ -382,6 +433,8 @@ void YmInstrumentEditorFrame::OnImportYaml()
 
 void YmInstrumentEditorFrame::OnListSelection(wxListEvent& evt)
 {
+	if (!m_gd || evt.GetIndex() < 0 || evt.GetIndex() >= m_list->GetItemCount()) return;
+	StopPreview();
 	m_index = static_cast<std::size_t>(evt.GetIndex());
 	LoadDetail();
 }
@@ -403,14 +456,17 @@ bool YmInstrumentEditorFrame::Open()
 
 void YmInstrumentEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	StopPreview();
 	m_gd = gd;
 	m_index = 0;
 	RefreshList();
+	if (m_list->GetItemCount()) m_list->Select(0);
 	LoadDetail();
 }
 
 void YmInstrumentEditorFrame::ClearGameData()
 {
+	StopPreview();
 	m_gd.reset();
 	RefreshList();
 	LoadDetail();

@@ -1,10 +1,6 @@
 #include <audio/AudioBankMappingFrame.h>
 
-#include <fstream>
-#include <sstream>
-
 #include <wx/choice.h>
-#include <wx/filedlg.h>
 #include <wx/msgdlg.h>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
@@ -32,10 +28,6 @@ AudioBankMappingFrame::AudioBankMappingFrame(wxWindow* parent, ImageList* imglst
 	: EditorFrame(parent, wxID_ANY, imglst)
 {
 	BuildUI();
-}
-
-AudioBankMappingFrame::~AudioBankMappingFrame()
-{
 }
 
 void AudioBankMappingFrame::BuildUI()
@@ -87,6 +79,7 @@ void AudioBankMappingFrame::BuildMusicSection(wxSizer* sizer, const wxString& ti
 
 void AudioBankMappingFrame::RefreshBankUsage()
 {
+	bool changed = false;
 	const auto refresh = [&](BankSection& section, std::size_t bank, const char* extra)
 	{
 		if (!section.usage_label)
@@ -95,6 +88,8 @@ void AudioBankMappingFrame::RefreshBankUsage()
 		}
 		if (!m_gd)
 		{
+			if (section.usage_label->GetLabel().empty()) return;
+			changed = true;
 			section.usage_label->SetLabel(wxEmptyString);
 			return;
 		}
@@ -103,20 +98,22 @@ void AudioBankMappingFrame::RefreshBankUsage()
 		if (used > capacity)
 		{
 			text += wxString::Format("  -  OVER CAPACITY by %zu bytes! The bank will not build.", used - capacity);
-			section.usage_label->SetForegroundColour(*wxRED);
 		}
 		else
 		{
 			text += wxString::Format(" (%zu free)", capacity - used);
-			section.usage_label->SetForegroundColour(
-				wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
 		}
+		if (section.usage_label->GetLabel() == text) return;
+		changed = true;
+		section.usage_label->SetForegroundColour(used > capacity ? *wxRED :
+			wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
 		section.usage_label->SetLabel(text);
 	};
 	refresh(m_bank4, 0, " + YM instruments");
 	refresh(m_bank3, 1, "");
-	if (m_panel)
+	if (changed && m_panel)
 	{
+		m_panel->FitInside();
 		m_panel->Layout();
 	}
 }
@@ -159,11 +156,6 @@ void AudioBankMappingFrame::OnMenuClick(wxMenuEvent& evt)
 		OnImportYaml();
 		break;
 	}
-}
-
-void AudioBankMappingFrame::ClearMenu(wxMenuBar& menu) const
-{
-	EditorFrame::ClearMenu(menu);
 }
 
 void AudioBankMappingFrame::RefreshMenuEnable() const
@@ -254,7 +246,7 @@ void AudioBankMappingFrame::LoadValues()
 			for (std::size_t i = 0; i < rows.size(); ++i)
 			{
 				auto* choice = rows[i].choice;
-				choice->Enable();
+				choice->Enable(first + i < slots.size() && !pool.empty());
 				if (changed) choice->Set(names);
 				const auto slot = first + i;
 				const int selection = slot < slots.size() && slots[slot] < pool.size()
@@ -279,6 +271,7 @@ void AudioBankMappingFrame::OnMusicSlotChanged(std::size_t slot)
 	}
 	auto& rows = (slot < MUSIC_BANK_SLOT_COUNT) ? m_bank4.rows : m_bank3.rows;
 	const std::size_t i = (slot < MUSIC_BANK_SLOT_COUNT) ? slot : (slot - MUSIC_BANK_SLOT_COUNT);
+	if (i >= rows.size()) return;
 	const int selection = rows[i].choice->GetSelection();
 	if (selection < 0)
 	{
@@ -286,7 +279,8 @@ void AudioBankMappingFrame::OnMusicSlotChanged(std::size_t slot)
 	}
 	auto md = m_gd->GetMusicData();
 	auto slot_map = md->GetMusicSlotMap();
-	if (slot >= slot_map.size())
+	if (slot >= slot_map.size() || static_cast<std::size_t>(selection) >= md->GetMusicTrackPool().size() ||
+		slot_map[slot] == static_cast<std::size_t>(selection))
 	{
 		return;
 	}
@@ -308,7 +302,8 @@ void AudioBankMappingFrame::OnSfxSlotChanged(std::size_t slot)
 	}
 	auto md = m_gd->GetMusicData();
 	auto slot_map = md->GetSfxSlotMap();
-	if (slot >= slot_map.size())
+	if (slot >= slot_map.size() || static_cast<std::size_t>(selection) >= md->GetSfxPool().size() ||
+		slot_map[slot] == static_cast<std::size_t>(selection))
 	{
 		return;
 	}

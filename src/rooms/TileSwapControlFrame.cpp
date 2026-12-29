@@ -19,11 +19,11 @@ wxDEFINE_EVENT(EVT_DOOR_MOVE_UP, wxCommandEvent);
 wxDEFINE_EVENT(EVT_DOOR_MOVE_DOWN, wxCommandEvent);
 
 TileSwapControlFrame::TileSwapControlFrame(RoomViewerFrame* parent, ImageList* imglst)
-	: SelectionControlFrame(parent, imglst),
+	: SelectionControlFrame(parent, imglst, true),
 	  m_rvf(parent),
 	  m_selected(ID::TILESWAP),
 	  m_mode(RoomEdit::Mode::NORMAL),
-	  m_roomnum(0)
+	  m_roomnum(0xFFFF)
 {
 	m_swap_btn = new wxBitmapToggleButton(this, static_cast<int>(ID::TILESWAP), imglst->GetImage("map_edit_tileswaps"), wxDefaultPosition, {24, -1});
 	m_door_btn = new wxBitmapToggleButton(this, static_cast<int>(ID::DOOR), imglst->GetImage("map_edit_doors"), wxDefaultPosition, { 24, -1 });
@@ -35,10 +35,6 @@ TileSwapControlFrame::TileSwapControlFrame(RoomViewerFrame* parent, ImageList* i
 
 	m_swap_btn->Bind(wxEVT_TOGGLEBUTTON, &TileSwapControlFrame::OnToggle, this);
 	m_door_btn->Bind(wxEVT_TOGGLEBUTTON, &TileSwapControlFrame::OnToggle, this);
-}
-
-TileSwapControlFrame::~TileSwapControlFrame()
-{
 }
 
 void TileSwapControlFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
@@ -57,6 +53,7 @@ void TileSwapControlFrame::SetSwaps(const std::vector<Landstalker::TileSwap>& sw
 	m_doors = doors;
 	if (roomnum != m_roomnum)
 	{
+		SetSelected(-1);
 		if (m_swaps.empty() && !m_doors.empty())
 		{
 			m_selected = ID::DOOR;
@@ -72,6 +69,7 @@ void TileSwapControlFrame::SetSwaps(const std::vector<Landstalker::TileSwap>& sw
 
 void TileSwapControlFrame::ResetSwaps()
 {
+	m_roomnum = 0xFFFF;
 	m_swaps.clear();
 	m_doors.clear();
 	m_selected = ID::TILESWAP;
@@ -80,6 +78,8 @@ void TileSwapControlFrame::ResetSwaps()
 
 void TileSwapControlFrame::SetPage(TileSwapControlFrame::ID id)
 {
+	if (id == m_selected) return;
+	SetSelected(-1);
 	m_selected = id;
 	UpdateUI();
 }
@@ -96,6 +96,7 @@ int TileSwapControlFrame::GetMaxSelection() const
 
 void TileSwapControlFrame::SetMode(RoomEdit::Mode mode)
 {
+	if (m_mode == mode) return;
 	m_mode = mode;
 	UpdateUI();
 }
@@ -137,6 +138,7 @@ bool TileSwapControlFrame::HandleKeyPress(unsigned int key, unsigned int modifie
 
 void TileSwapControlFrame::UpdateOtherControls()
 {
+	m_ctrl_add->Enable(m_selected == ID::DOOR || m_swaps.size() < 32);
 	m_door_btn->SetValue(m_door_btn->GetId() == static_cast<int>(m_selected));
 	m_swap_btn->SetValue(m_swap_btn->GetId() == static_cast<int>(m_selected));
 }
@@ -159,7 +161,7 @@ std::wstring TileSwapControlFrame::MakeLabel(int index) const
 			if (m_gd)
 			{
 				auto map = m_gd->GetRoomData()->GetMapForRoom(m_roomnum);
-				if (map)
+				if (map && map->GetData())
 				{
 					offsetx = map->GetData()->GetLeft() - (m_mode == RoomEdit::Mode::FOREGROUND ? 1 : 0);
 					offsety = map->GetData()->GetTop();
@@ -181,7 +183,9 @@ std::wstring TileSwapControlFrame::MakeLabel(int index) const
 	}
 	else
 	{
-		const auto& door_sz_name = Landstalker::Door::SIZE_NAMES.at(m_doors[index].size);
+		const auto& names = Landstalker::Door::SIZE_NAMES;
+		const auto size = names.find(m_doors[index].size);
+		const std::string door_sz_name = size == names.end() ? "Unknown size" : size->second;
 		return Landstalker::StrWPrintf(L"%02d: (%02d, %02d) %ls", index + 1, m_doors[index].x, m_doors[index].y,
 			std::wstring(door_sz_name.cbegin(), door_sz_name.cend()).c_str());
 	}
@@ -189,5 +193,16 @@ std::wstring TileSwapControlFrame::MakeLabel(int index) const
 
 void TileSwapControlFrame::OnToggle(wxCommandEvent& evt)
 {
-	SetPage(static_cast<ID>(evt.GetId()));
+	const auto page = static_cast<ID>(evt.GetId());
+	if (page == m_selected)
+	{
+		UpdateOtherControls();
+		return;
+	}
+	if (GetSelected() > 0)
+	{
+		SetSelected(-1);
+		Select();
+	}
+	SetPage(page);
 }

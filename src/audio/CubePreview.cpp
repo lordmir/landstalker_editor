@@ -14,13 +14,88 @@
 
 namespace CubePreview
 {
-static void LoadInstruments(CubeDriver* cube, const Landstalker::MusicData& music)
+static void LoadInstruments(CubeDriver* cube, const Landstalker::MusicData& music,
+	Landstalker::MusicData::InstrumentParams tables)
 {
 	YAML::Emitter patches, params;
 	Landstalker::EmitYmInstrumentsYaml(patches, music.GetYmInstruments());
-	Landstalker::EmitInstrumentParamsYaml(params, music.GetInstrumentParams());
+	// Cube validates the field widths. Keep reserved bits in the project only.
+	for (auto& level : tables.ym_levels) level &= 0x7F;
+	for (auto& mask : tables.slots_per_algo) mask &= 0x0F;
+	// liblandstalker emits "hold" for 81h. Cube calls it "end" and
+	// supplies it implicitly when the list ends without a loop.
+	for (auto& effect : tables.pitch_effects)
+	{
+		effect.erase(std::find(effect.begin(), effect.end(), 0x81), effect.end());
+	}
+	for (auto& steps : tables.psg_envelopes)
+	{
+		if (steps.empty()) steps = {0x80, 0x80};
+	}
+	Landstalker::EmitInstrumentParamsYaml(params, tables);
 	if (Cube_LoadInstruments(cube, patches.c_str(), patches.size(), params.c_str(), params.size()) != CUBE_OK)
 		throw std::runtime_error("Cube could not load the instrument tables.");
+}
+
+static Driver PlayTestNote(const Landstalker::MusicData& music,
+	Landstalker::MusicData::InstrumentParams tables, const std::string& track)
+{
+	Driver driver(Cube_Create(RATE), Cube_Destroy);
+	if (!driver) throw std::runtime_error("Could not initialise the Cube driver.");
+	auto* cube = driver.get();
+	LoadInstruments(cube, music, std::move(tables));
+
+	CubeTrackInfo info{};
+	if (Cube_LoadTrack(cube, CUBE_PLAY_FIRST_TRACK, track.data(), track.size(), &info) != CUBE_OK ||
+		Cube_Command(cube, CUBE_PLAY_FIRST_TRACK, 0) != CUBE_OK)
+		throw std::runtime_error("Cube could not start the instrument preview.");
+	return driver;
+}
+
+Driver PrepareInstrument(const Landstalker::MusicData& music, std::size_t index)
+{
+	if (index >= music.GetYmInstruments().size()) throw std::out_of_range("Invalid YM instrument.");
+	// Keep the channel alive briefly after key-off so the release is audible.
+	const auto track = "tempo: 186\nchannels: {fm1: [{cmd: instrument, id: " + std::to_string(index) +
+		"}, {cmd: volume, volume: 15}, {note: C4, length: 48}, {rest: true, length: 24}]}";
+	return PlayTestNote(music, music.GetInstrumentParams(), track);
+}
+
+Driver PrepareParameter(const Landstalker::MusicData& music, Parameter parameter, std::size_t index)
+{
+	auto tables = music.GetInstrumentParams();
+	const bool envelope = parameter == Parameter::Envelope;
+	auto& entries = envelope ? tables.psg_envelopes : tables.pitch_effects;
+	if (index >= entries.size()) throw std::out_of_range("Invalid parameter index.");
+	if (entries[index].empty()) throw std::invalid_argument("Add a step before testing this entry.");
+
+	// Isolate the selected parameter from the other table, including slot zero.
+	const auto env = envelope ? index : 0;
+	const auto effect = envelope ? 0 : index;
+	if (envelope)
+	{
+		tables.pitch_effects[0] = {0x81};
+		// Cube scans for a sustain marker with an 8-bit cursor at key-off.
+		// End incomplete phases here instead of reading the next envelope.
+		auto& steps = tables.psg_envelopes[env];
+		const auto marker = [](uint8_t step) { return (step & 0x80) != 0; };
+		if (steps.size() > 256) throw std::invalid_argument("PSG envelopes support up to 256 steps.");
+		if (std::none_of(steps.begin(), steps.end(), marker)) steps.back() |= 0x80;
+		if (std::count_if(steps.begin(), steps.end(), marker) == 1)
+		{
+			if (steps.size() == 256) throw std::invalid_argument("The envelope needs a release end marker.");
+			steps.push_back(0x80);
+		}
+	}
+	else
+	{
+		tables.psg_envelopes[0] = {0x8F, 0x80};
+	}
+	// Vibrato uses the upper nibble for the effect and the lower for delay.
+	const auto track = "tempo: 186\nchannels: {psg1: [{cmd: volume, volume: 15, envelope: " +
+		std::to_string(env) + "}, {cmd: vibrato, id: " + std::to_string(effect << 4) +
+		"}, {cmd: key_off, release: 24}, {note: C4, length: 72}]}";
+	return PlayTestNote(music, std::move(tables), track);
 }
 
 Driver PrepareSample(const Landstalker::MusicData& music, std::span<const uint8_t> pcm, uint8_t delay)
@@ -29,7 +104,7 @@ Driver PrepareSample(const Landstalker::MusicData& music, std::span<const uint8_
 	Driver driver(Cube_Create(RATE), Cube_Destroy);
 	if (!driver) throw std::runtime_error("Could not initialise the Cube driver.");
 	auto* cube = driver.get();
-	LoadInstruments(cube, music);
+	LoadInstruments(cube, music, music.GetInstrumentParams());
 
 	// Give the selected slice its own directory so unrelated sample edits cannot
 	// prevent playback. Cube expects a non-null pointer even for the empty bank.
@@ -110,7 +185,7 @@ Driver Prepare(const Landstalker::GameData& game, Kind kind, std::size_t index)
 		samples |= Cube_UsesSamples(cube, id) != 0;
 	}
 
-	LoadInstruments(cube, *music);
+	LoadInstruments(cube, *music, music->GetInstrumentParams());
 	if (samples)
 	{
 		YAML::Emitter directory;

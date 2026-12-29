@@ -6,11 +6,13 @@
 #include <memory>
 
 #include <wx/string.h>
+#include <wx/timer.h>
 
 #include <landstalker/main/GameData.h>
 #include <landstalker/main/MusicData.h>
 #include <main/EditorFrame.h>
 
+class CubePlayback;
 class wxButton;
 class wxCheckBox;
 class wxListEvent;
@@ -30,9 +32,10 @@ class YmInstrumentEditorFrame : public EditorFrame
 {
 public:
     YmInstrumentEditorFrame(wxWindow* parent, ImageList* imglst);
-    virtual ~YmInstrumentEditorFrame();
 
+    ~YmInstrumentEditorFrame() override;
     bool Open();
+    void CommitPendingEdits() override;
     virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
     virtual void ClearGameData();
 
@@ -65,13 +68,14 @@ private:
 
     virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
     virtual void OnMenuClick(wxMenuEvent& evt);
-    virtual void ClearMenu(wxMenuBar& menu) const;
     void RefreshMenuEnable() const;
     void OnExportYaml();
     void OnImportYaml();
 
     void OnListSelection(wxListEvent& evt);
     void OnRename();
+    void TogglePreview();
+    void StopPreview();
     wxString NameFor(std::size_t index) const;
 
     // The byte index within a patch for UI operator column `op` (0-3 = OP1-OP4) of the register
@@ -81,6 +85,9 @@ private:
     wxScrolledWindow* m_panel = nullptr;
     wxListView* m_list = nullptr;
     wxStaticText* m_name_label = nullptr;
+    wxButton* m_test_btn = nullptr;
+    wxTimer m_preview_timer;
+    std::unique_ptr<CubePlayback> m_playback;
     wxButton* m_rename_btn = nullptr;
     wxSpinCtrl* m_feedback = nullptr;   // FB, reg B0h bits 3-5
     wxSpinCtrl* m_algorithm = nullptr;  // ALG, reg B0h bits 0-2

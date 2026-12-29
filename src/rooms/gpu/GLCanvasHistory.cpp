@@ -302,28 +302,15 @@ void GLCanvas::RestoreObjectUndoState(const ObjectUndoState& state) {
     rd->SetTileSwaps(m_current_room, state.swaps);
     rd->SetDoors(m_current_room, state.doors);
 
-    m_restoring_history = true;
-    LoadRoomFromGameData(m_current_room, false, false);
-    m_restoring_history = false;
-
+    // LoadRoomObjects constructs the pending endpoint and assigns its new ID.
+    // Restore the pending state first so the old endpoint cannot survive undo.
     m_pending_warp_half = state.pending_warp_half;
     m_pending_warp_room = state.pending_warp_room;
     m_pending_warp_instance_id = state.pending_warp_instance_id;
     m_pending_warp = state.pending_warp;
-    if (m_pending_warp_half && m_pending_warp_room == m_current_room) {
-        uint32_t instance_id = m_pending_warp_instance_id != 0
-            ? m_pending_warp_instance_id
-            : static_cast<uint32_t>(m_warps.size() + 1);
-        WarpInstance inst = GLCanvasObjectSupport::MakeWarpInstance(
-            m_pending_warp,
-            m_current_room,
-            instance_id,
-            float(m_mapRenderer.GetRoomLeft()),
-            float(m_mapRenderer.GetRoomTop()),
-            m_heightmapRenderer.GetZExtent());
-        UpdateWarpFloor(inst);
-        m_warps.push_back(inst);
-    }
+    m_restoring_history = true;
+    LoadRoomFromGameData(m_current_room, false, false);
+    m_restoring_history = false;
 
     ClearObjectSelection();
     if (state.selected_entity > 0) {

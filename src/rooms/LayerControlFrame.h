@@ -18,12 +18,11 @@ public:
 	};
 
 	LayerControlFrame(wxWindow* parent);
-	virtual ~LayerControlFrame();
 
-	uint8_t GetLayerOpacity(Layer layer);
+	uint8_t GetLayerOpacity(Layer layer) const;
 	void SetLayerOpacity(Layer layer, uint8_t opacity);
 	void SetLayerVisible(Layer layer, bool visible);
-	double GetZoom();
+	double GetZoom() const { return m_zoom; }
 	void SetZoom(double zoom);
 
 	void EnableControls(bool enabled);
@@ -32,12 +31,10 @@ public:
 	void EnableLayer(Layer layer, bool enabled);
 
 private:
-	void UpdateUI();
-	void SetUI();
 	void OnZoomValueChanged(wxCommandEvent& evt);
 	void OnVisibilityChecked(wxCommandEvent& evt);
 	void OnOpacityChanged(wxCommandEvent& evt);
-	void FireEvent(const wxEventType& e, intptr_t userdata = 0);
+	void FireEvent(const wxEventType& e, int userdata = 0);
 
 	std::vector<wxCheckBox*> m_visible_ctrls;
 	std::vector<wxSlider*> m_opacity_ctrls;
@@ -47,8 +44,7 @@ private:
 	double m_zoom;
 	std::array<uint8_t, 4> m_opacities;
 	std::array<bool, 4> m_visibilities;
-	bool m_zoom_enabled;
-	std::array<bool, 4> m_layers_enabled;
+	wxWindow* m_target;
 };
 
 wxDECLARE_EVENT(EVT_ZOOM_CHANGE, wxCommandEvent);

@@ -81,6 +81,8 @@ private:
 	virtual void UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const;
 	virtual void InitProperties(wxPropertyGridManager& props) const;
 	void RefreshObjectLists();
+	void SyncObjectSelection();
+	bool IsCurrentObjectEvent(const wxCommandEvent& evt) const;
 	void RefreshLists() const;
 	virtual void UpdateProperties(wxPropertyGridManager& props) const;
 	void RefreshProperties(wxPropertyGridManager& props) const;
@@ -122,6 +124,8 @@ private:
 	void OnWarpSelect(wxCommandEvent& evt);
 	void OnWarpOpenProperties(wxCommandEvent& evt);
 	void OnWarpAdd(wxCommandEvent& evt);
+	void OnWarpMove(wxCommandEvent& evt);
+	void RefreshWarpList();
 	void OnWarpDelete(wxCommandEvent& evt);
 
 	void TileSwapRefresh();

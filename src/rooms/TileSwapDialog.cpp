@@ -1,3 +1,4 @@
+#include <misc/DataViewModelAssociate.h>
 #include <rooms/TileSwapDialog.h>
 
 TileSwapDialog::TileSwapDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std::shared_ptr<Landstalker::GameData> gd)
@@ -73,30 +74,28 @@ TileSwapDialog::TileSwapDialog(wxWindow* parent, ImageList* imglst, uint16_t roo
 
     for (auto& ctrl : m_dvc_ctrls)
     {
-        ctrl.second->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(TileSwapDialog::OnKeyPress), nullptr, this);
+        ctrl.second->Bind(wxEVT_KEY_DOWN, &TileSwapDialog::OnKeyPress, this);
+        ctrl.second->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent& event)
+        {
+            UpdateUI();
+            event.Skip();
+        });
     }
-    m_tabs->Connect(wxEVT_BOOKCTRL_PAGE_CHANGED, wxBookCtrlEventHandler(TileSwapDialog::OnTabChange), nullptr, this);
-    m_ok->Connect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnOK), nullptr, this);
-    m_cancel->Connect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnCancel), nullptr, this);
-    m_ctrl_add->Connect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnAdd), nullptr, this);
-    m_ctrl_delete->Connect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnDelete), nullptr, this);
-    m_ctrl_move_up->Connect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnMoveUp), nullptr, this);
-    m_ctrl_move_down->Connect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnMoveDown), nullptr, this);
+    m_tabs->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this](wxBookCtrlEvent& event)
+    {
+        UpdateUI();
+        event.Skip();
+    });
+    m_ctrl_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { AddToCurrentList(); });
+    m_ctrl_delete->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { DeleteFromCurrentList(); });
+    m_ctrl_move_up->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { MoveSelected(-1); });
+    m_ctrl_move_down->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { MoveSelected(1); });
 }
 
-TileSwapDialog::~TileSwapDialog()
+bool TileSwapDialog::HasChanges() const
 {
-    for (auto& ctrl : m_dvc_ctrls)
-    {
-        ctrl.second->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(TileSwapDialog::OnKeyPress), nullptr, this);
-    }
-    m_tabs->Disconnect(wxEVT_BOOKCTRL_PAGE_CHANGED, wxBookCtrlEventHandler(TileSwapDialog::OnTabChange), nullptr, this);
-    m_ok->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnOK), nullptr, this);
-    m_cancel->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnCancel), nullptr, this);
-    m_ctrl_add->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnAdd), nullptr, this);
-    m_ctrl_delete->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnDelete), nullptr, this);
-    m_ctrl_move_up->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnMoveUp), nullptr, this);
-    m_ctrl_move_down->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TileSwapDialog::OnMoveDown), nullptr, this);
+    return static_cast<TileSwapDataViewModel*>(m_models.at(PageType::SWAPS))->HasChanges() ||
+           static_cast<DoorDataViewModel*>(m_models.at(PageType::DOORS))->HasChanges();
 }
 
 void TileSwapDialog::CommitAll()
@@ -109,64 +108,32 @@ void TileSwapDialog::CommitAll()
 
 void TileSwapDialog::AddToCurrentList()
 {
-    auto* ctrl = m_dvc_ctrls[GetSelectedTab()];
-    auto* model = m_models[GetSelectedTab()];
-    model->AddRow(model->GetRowCount());
-    ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(model->GetRowCount()))));
+    auto* model = m_models.at(GetSelectedTab());
+    if (model->AddRow(model->GetRowCount())) SelectRow(model->GetRowCount());
 }
 
 void TileSwapDialog::DeleteFromCurrentList()
 {
-    if (m_dvc_ctrls[GetSelectedTab()]->HasSelection())
-    {
-        auto* ctrl = m_dvc_ctrls[GetSelectedTab()];
-        auto* model = m_models[GetSelectedTab()];
-        unsigned int sel = reinterpret_cast<intptr_t>(ctrl->GetSelection().GetID()) - 1;
-        model->DeleteRow(sel);
-        if (model->GetRowCount() > sel)
-        {
-            ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(sel - 1))));
-        }
-        else if (model->GetRowCount() != 0)
-        {
-            ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(model->GetRowCount()))));
-        }
-    }
+    auto* model = m_models.at(GetSelectedTab());
+    const int row = GetLastSelected();
+    if (row > 0 && model->DeleteRow(row - 1))
+        SelectRow(std::min(row, static_cast<int>(model->GetRowCount())));
 }
 
-void TileSwapDialog::MoveSelectedUpCurrentList()
+void TileSwapDialog::MoveSelected(int delta)
 {
-    auto* ctrl = m_dvc_ctrls[GetSelectedTab()];
-    auto* model = m_models[GetSelectedTab()];
-    if (m_dvc_ctrls[GetSelectedTab()]->HasSelection() && m_models[GetSelectedTab()]->GetRowCount() >= 2)
-    {
-        int sel = static_cast<int>(reinterpret_cast<intptr_t>(ctrl->GetSelection().GetID())) - 1;
-        if (sel > 0)
-        {
-            model->SwapRows(sel - 1, sel);
-            ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(sel))));
-        }
-    }
-}
-
-void TileSwapDialog::MoveSelectedDownCurrentList()
-{
-    auto* ctrl = m_dvc_ctrls[GetSelectedTab()];
-    auto* model = m_models[GetSelectedTab()];
-    if (m_dvc_ctrls[GetSelectedTab()]->HasSelection() && m_models[GetSelectedTab()]->GetRowCount() >= 2)
-    {
-        unsigned int sel = reinterpret_cast<intptr_t>(ctrl->GetSelection().GetID()) - 1;
-        if (sel < model->GetRowCount() - 1)
-        {
-            model->SwapRows(sel, sel + 1);
-            ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(sel + 2))));
-        }
-    }
+    auto* model = m_models.at(GetSelectedTab());
+    const int row = GetLastSelected();
+    const int target = row + delta;
+    if (row > 0 && target > 0 && target <= static_cast<int>(model->GetRowCount()) &&
+        model->SwapRows(row - 1, target - 1))
+        SelectRow(target);
 }
 
 void TileSwapDialog::SetPage(PageType p)
 {
     m_tabs->ChangeSelection(static_cast<int>(p));
+    UpdateUI();
 }
 
 void TileSwapDialog::SelectRow(int row)
@@ -175,12 +142,23 @@ void TileSwapDialog::SelectRow(int row)
     auto* model = m_models[GetSelectedTab()];
     if (row > 0 && row <= static_cast<int>(model->GetRowCount()))
     {
-        ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(row))));
+#ifdef __WXGTK__
+        // Scroll synchronously so a subsequent deletion cannot invalidate an idle scroll.
+        ctrl->Select(model->GetItem(row - 1));
+        auto* path = gtk_tree_path_new_from_indices(row - 1, -1);
+        gtk_tree_view_set_cursor(GTK_TREE_VIEW(ctrl->GtkGetTreeView()), path, nullptr, FALSE);
+        gtk_tree_path_free(path);
+#else
+        const auto item = model->GetItem(row - 1);
+        ctrl->SetCurrentItem(item);
+        ctrl->EnsureVisible(item);
+#endif
     }
     else
     {
         ctrl->UnselectAll();
     }
+    UpdateUI();
 }
 
 TileSwapDialog::PageType TileSwapDialog::GetLastPage() const
@@ -191,11 +169,19 @@ TileSwapDialog::PageType TileSwapDialog::GetLastPage() const
 int TileSwapDialog::GetLastSelected() const
 {
     auto* ctrl = m_dvc_ctrls.at(GetSelectedTab());
-    return reinterpret_cast<intptr_t>(ctrl->GetSelection().GetID());
+    const auto item = ctrl->GetSelection();
+    return item.IsOk() ? static_cast<int>(m_models.at(GetSelectedTab())->GetRow(item)) + 1 : 0;
 }
 
 void TileSwapDialog::UpdateUI()
 {
+    const auto page = GetSelectedTab();
+    const int count = static_cast<int>(m_models.at(page)->GetRowCount());
+    const int row = GetLastSelected();
+    m_ctrl_add->Enable(page != PageType::SWAPS || count < 32);
+    m_ctrl_delete->Enable(row > 0 && row <= count);
+    m_ctrl_move_up->Enable(row > 1);
+    m_ctrl_move_down->Enable(row > 0 && row < count);
 }
 
 TileSwapDialog::PageType TileSwapDialog::GetSelectedTab() const
@@ -203,69 +189,13 @@ TileSwapDialog::PageType TileSwapDialog::GetSelectedTab() const
     return m_pages[m_tabs->GetSelection()];
 }
 
-void TileSwapDialog::OnTabChange(wxBookCtrlEvent& e)
-{
-    e.Skip();
-}
-
-void TileSwapDialog::OnOK(wxCommandEvent& /*evt*/)
-{
-    CommitAll();
-    EndModal(wxID_OK);
-}
-
-void TileSwapDialog::OnCancel(wxCommandEvent& /*evt*/)
-{
-    EndModal(wxID_OK);
-}
-
-void TileSwapDialog::OnAdd(wxCommandEvent& evt)
-{
-    AddToCurrentList();
-    evt.Skip();
-}
-
-void TileSwapDialog::OnDelete(wxCommandEvent& evt)
-{
-    DeleteFromCurrentList();
-    evt.Skip();
-}
-
-void TileSwapDialog::OnMoveUp(wxCommandEvent& evt)
-{
-    MoveSelectedUpCurrentList();
-    evt.Skip();
-}
-
-void TileSwapDialog::OnMoveDown(wxCommandEvent& evt)
-{
-    MoveSelectedDownCurrentList();
-    evt.Skip();
-}
-
 void TileSwapDialog::OnKeyPress(wxKeyEvent& evt)
 {
-    switch (evt.GetKeyCode())
-    {
-    case WXK_DELETE:
-        DeleteFromCurrentList();
-        break;
-    case WXK_INSERT:
-        AddToCurrentList();
-        break;
-    case WXK_UP:
-        if (evt.ControlDown())
-        {
-            MoveSelectedUpCurrentList();
-        }
-        break;
-    case WXK_DOWN:
-        if (evt.ControlDown())
-        {
-            MoveSelectedDownCurrentList();
-        }
-    }
-    evt.Skip();
+    if (evt.GetKeyCode() == WXK_DELETE) DeleteFromCurrentList();
+    else if (evt.GetKeyCode() == WXK_INSERT) AddToCurrentList();
+    else if (evt.ControlDown() && evt.GetKeyCode() == WXK_UP) MoveSelected(-1);
+    else if (evt.ControlDown() && evt.GetKeyCode() == WXK_DOWN) MoveSelected(1);
+    else evt.Skip();
 }
 
 void TileSwapDialog::AddPage(const PageType type, const std::string& name, BaseDataViewModel* model)
@@ -279,9 +209,7 @@ void TileSwapDialog::AddPage(const PageType type, const std::string& name, BaseD
     m_pages.push_back(type);
 
     auto* ctrl = m_dvc_ctrls[type];
-    ctrl->ClearColumns();
     m_models[type] = model;
-    model->Initialise();
     ctrl->AssociateModel(model);
     model->DecRef();
     model->InitControl(ctrl);

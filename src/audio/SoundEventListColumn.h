@@ -60,6 +60,8 @@ private:
     void ShowInsertMenu();
     void ApplyEdit(EventStream events, long first, long last, long selection);
     void SelectRow(long row);
+    bool CanMove(long row, int direction) const;
+    void UpdateButtons();
 
     void OnItemActivated(wxListEvent& evt);
     void OnContextMenu(wxContextMenuEvent& evt);
@@ -72,6 +74,7 @@ private:
     wxButton* m_up_btn = nullptr;
     wxButton* m_down_btn = nullptr;
 
+    std::size_t m_revision = 0;
     bool m_playing = false;
     SoundEventChannelKind m_kind;
     GetEventsFn m_get;

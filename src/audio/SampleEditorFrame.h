@@ -59,7 +59,6 @@ public:
 
 	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
 	virtual void OnMenuClick(wxMenuEvent& evt);
-	virtual void ClearMenu(wxMenuBar& menu) const;
 
 private:
 	using PcmSample = Landstalker::AudioData::PcmSample;
@@ -93,6 +92,7 @@ private:
 
 	// Sample table grid.
 	void RebuildRows();
+	void ScheduleRebuild();
 	// Refreshes a row's derived readout labels (Hz sample rate and duration) from its current
 	// Rate/Length control values. Touches no data, so it's safe to call at any time.
 	void UpdateRowReadouts(const SampleRow& row) const;
@@ -124,6 +124,7 @@ private:
 	// - without this guard, populating the table on load spuriously "edits" every row once the
 	// event loop turns, which round-trips identical values back into AudioData but still flips
 	// its dirty flag (the write happens, even though nothing actually changed).
+	bool m_rebuild_pending = false;
 	bool m_populating = false;
 
 	int m_playing_row = -1;

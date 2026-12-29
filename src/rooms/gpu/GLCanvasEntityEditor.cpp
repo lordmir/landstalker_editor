@@ -419,6 +419,8 @@ void GLCanvasEntityEditor::AddEntity(const SpriteInstance& preview_instance)
 	GLCanvasObjectSupport::SortEntitiesGeometrically(m_canvas.m_instances);
 	m_canvas.m_selected_entity_idx = m_canvas.FindInstanceIndex(inst.instance_id);
 	m_canvas.m_selected_warp_idx = -1;
+	m_canvas.m_selected_tileswap_region_idx = -1;
+	m_canvas.m_selected_door_idx = -1;
 }
 
 void GLCanvasEntityEditor::CopySelectedEntity()
@@ -490,6 +492,8 @@ void GLCanvasEntityEditor::PasteEntity()
 	m_canvas.m_selected_entity_idx = m_canvas.FindInstanceIndex(inst.instance_id);
 	m_canvas.m_hovered_entity_idx = m_canvas.m_selected_entity_idx;
 	m_canvas.m_selected_warp_idx = -1;
+	m_canvas.m_selected_tileswap_region_idx = -1;
+	m_canvas.m_selected_door_idx = -1;
 	m_canvas.m_hovered_warp_idx = -1;
 }
 

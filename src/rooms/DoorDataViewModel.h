@@ -11,6 +11,7 @@
 class DoorDataViewModel : public BaseDataViewModel
 {
 public:
+    bool HasChanges() const;
     DoorDataViewModel(uint16_t roomnum, std::shared_ptr<Landstalker::GameData> gd);
 
     virtual void Initialise();

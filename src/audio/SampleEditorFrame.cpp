@@ -1,7 +1,6 @@
 #include <audio/SampleEditorFrame.h>
 
 #include <fstream>
-#include <sstream>
 
 #include <landstalker/audio/AudioTablesYaml.h>
 #include <audio/YamlIo.h>
@@ -23,10 +22,25 @@
 
 #include <audio/CubePlayback.h>
 #include <landstalker/main/AudioData.h>
-#include <landstalker/misc/Utils.h>
 
 namespace
 {
+	void SaveAudioBytes(wxWindow* parent, const wxString& path, const std::vector<uint8_t>& bytes)
+	{
+		try
+		{
+			std::ofstream file;
+			file.exceptions(std::ios::failbit | std::ios::badbit);
+			file.open(AudioFilePath(path), std::ios::binary);
+			file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+			file.close();
+		}
+		catch (const std::exception& e)
+		{
+			wxMessageBox(wxString::FromUTF8(e.what()), "Export Audio", wxOK | wxICON_ERROR, parent);
+		}
+	}
+
 	constexpr int WAVEFORM_HEIGHT = 90;
 	constexpr int MAX_RATE = 0xFF;
 	constexpr int MAX_BANK = 1;
@@ -62,7 +76,7 @@ namespace
 		const uint16_t block_align = CHANNELS * BITS_PER_SAMPLE / 8;
 
 		push_tag("RIFF");
-		push_u32(36 + data_size);
+		push_u32(36 + data_size + (data_size & 1));
 		push_tag("WAVE");
 		push_tag("fmt ");
 		push_u32(16);              // fmt chunk size
@@ -75,6 +89,7 @@ namespace
 		push_tag("data");
 		push_u32(data_size);
 		wav.insert(wav.end(), pcm.begin(), pcm.end());
+		if (data_size & 1) wav.push_back(0); // RIFF chunks are word-aligned.
 		return wav;
 	}
 
@@ -115,14 +130,16 @@ WaveformPanel::WaveformPanel(wxWindow* parent)
 
 void WaveformPanel::SetData(const std::vector<uint8_t>& samples)
 {
+	if (m_samples == samples) return;
 	m_samples = samples;
-	Refresh();
+	Refresh(false);
 }
 
 void WaveformPanel::Clear()
 {
+	if (m_samples.empty()) return;
 	m_samples.clear();
-	Refresh();
+	Refresh(false);
 }
 
 void WaveformPanel::OnPaint(wxPaintEvent&)
@@ -148,7 +165,9 @@ void WaveformPanel::OnPaint(wxPaintEvent&)
 	// so the whole (typically much larger than the panel is wide) buffer is represented.
 	dc.SetPen(wxPen(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT), 1));
 	const double samples_per_px = static_cast<double>(m_samples.size()) / width;
-	for (int x = 0; x < width; ++x)
+	const auto dirty = GetUpdateRegion().GetBox();
+	const int end_x = std::min(width, dirty.GetRight() + 1);
+	for (int x = std::max(0, dirty.x); x < end_x; ++x)
 	{
 		const std::size_t start = static_cast<std::size_t>(x * samples_per_px);
 		const std::size_t end = std::max(start + 1, static_cast<std::size_t>((x + 1) * samples_per_px));
@@ -301,11 +320,6 @@ void SampleEditorFrame::OnMenuClick(wxMenuEvent& evt)
 	}
 }
 
-void SampleEditorFrame::ClearMenu(wxMenuBar& menu) const
-{
-	EditorFrame::ClearMenu(menu);
-}
-
 void SampleEditorFrame::RefreshMenuEnable() const
 {
 	EnableMenuItem(ID_FILE_EXPORT_YAML, static_cast<bool>(m_gd));
@@ -338,6 +352,10 @@ void SampleEditorFrame::OnImportYaml()
 				throw std::runtime_error("The file holds " + std::to_string(table.size())
 					+ " samples, but this project only has room for " + std::to_string(ad->GetMaxPcmSampleCount()));
 			}
+			for (const auto& sample : table)
+			{
+				if (sample.bank > MAX_BANK) throw std::runtime_error("PCM bank must be 0 or 1.");
+			}
 			ad->SetPcmSampleTable(table);
 		}))
 	{
@@ -363,27 +381,8 @@ void SampleEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 
 void SampleEditorFrame::ClearGameData()
 {
-	StopPlayback();
 	m_gd.reset();
-	for (auto* waveform : m_waveform)
-	{
-		if (waveform)
-		{
-			waveform->Clear();
-		}
-	}
-	for (auto* btn : m_import_btn)
-	{
-		if (btn) btn->Enable(false);
-	}
-	for (auto* btn : m_export_btn)
-	{
-		if (btn) btn->Enable(false);
-	}
-	UpdateBankSizeLabel(0);
-	UpdateBankSizeLabel(1);
-	m_table.clear();
-	RebuildRows();
+	LoadValues();
 }
 
 void SampleEditorFrame::LoadValues()
@@ -399,6 +398,7 @@ void SampleEditorFrame::LoadValues()
 	}
 	if (!have_data)
 	{
+		for (auto* waveform : m_waveform) waveform->Clear();
 		m_table.clear();
 		UpdateBankSizeLabel(0);
 		UpdateBankSizeLabel(1);
@@ -427,6 +427,7 @@ void SampleEditorFrame::LoadValues()
 		auto& row = m_rows[i];
 		const auto sample = row.is_blank ? PcmSample{} : m_table[i];
 		row.rate->SetValue(sample.rate);
+		row.bank->SetRange(0, std::max(MAX_BANK, static_cast<int>(sample.bank)));
 		row.bank->SetValue(sample.bank);
 		row.length->SetValue(sample.length);
 		row.start_offset->SetValue(sample.start_offset);
@@ -448,24 +449,28 @@ void SampleEditorFrame::OnImport(int bank)
 	{
 		return;
 	}
-	const std::filesystem::path chosen(fd.GetPath().ToStdString());
-	const auto bytes = Landstalker::ReadBytes(chosen.string());
-	if (bytes.empty())
+	const auto capacity = Landstalker::AudioData::GetPcmBankCapacity();
+	std::vector<uint8_t> bytes(capacity + 1);
+	try
 	{
-		wxMessageBox("Unable to read sample data from the selected file.",
+		std::ifstream file(AudioFilePath(fd.GetPath()), std::ios::binary);
+		file.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
+		if (file.bad() || file.gcount() <= 0) throw std::runtime_error("Unable to read PCM data.");
+		bytes.resize(file.gcount());
+	}
+	catch (const std::exception& e)
+	{
+		wxMessageBox(wxString::FromUTF8(e.what()),
 			"Import PCM Bank", wxOK | wxICON_ERROR, this);
 		return;
 	}
-	const std::size_t capacity = Landstalker::AudioData::GetPcmBankCapacity();
 	if (bytes.size() > capacity)
 	{
-		wxMessageBox(wxString::Format(
-			"This file is %u bytes, which is larger than the %u-byte PCM bank it would replace. "
-			"It would not fit when the project is injected into a ROM, so it has not been imported.",
-			static_cast<unsigned>(bytes.size()), static_cast<unsigned>(capacity)),
+		wxMessageBox(wxString::Format("The file exceeds the PCM bank capacity of %zu bytes.", capacity),
 			"Import PCM Bank", wxOK | wxICON_ERROR, this);
 		return;
 	}
+	StopPlayback();
 	auto ad = m_gd->GetAudioData();
 	if (bank == 0)
 	{
@@ -496,8 +501,7 @@ void SampleEditorFrame::OnExport(int bank)
 	{
 		return;
 	}
-	const std::filesystem::path chosen(fd.GetPath().ToStdString());
-	Landstalker::WriteBytes(bytes, chosen.string());
+	SaveAudioBytes(this, fd.GetPath(), bytes);
 }
 
 void SampleEditorFrame::RebuildRows()
@@ -512,6 +516,7 @@ void SampleEditorFrame::RebuildRows()
 	StopPlayback();
 	m_populating = true;
 	m_table_panel->Freeze();
+	m_rebuild_pending = false;
 	m_rows.clear();
 	m_table_panel->DestroyChildren();
 
@@ -563,7 +568,7 @@ void SampleEditorFrame::RebuildRows()
 		grid->Add(row.rate_hz, 0, wxALIGN_CENTER_VERTICAL);
 
 		row.bank = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-			wxSP_ARROW_KEYS, 0, MAX_BANK, sample.bank);
+			wxSP_ARROW_KEYS, 0, std::max(MAX_BANK, static_cast<int>(sample.bank)), sample.bank);
 		grid->Add(row.bank, 0, wxALIGN_CENTER);
 
 		row.length = new wxSpinCtrl(m_table_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
@@ -670,9 +675,18 @@ bool SampleEditorFrame::RowIsBlank(const SampleRow& row) const
 	return ReadRow(row).length == 0;
 }
 
+void SampleEditorFrame::ScheduleRebuild()
+{
+	// Spin, focus loss and save can all run before the originating event unwinds.
+	// The old controls no longer correspond to the directory until rebuilt.
+	m_rebuild_pending = true;
+	StopPlayback();
+	CallAfter([this] { if (m_rebuild_pending) RebuildRows(); });
+}
+
 void SampleEditorFrame::OnRowEdited(std::size_t row)
 {
-	if (m_populating || !m_gd || row >= m_rows.size())
+	if (m_populating || m_rebuild_pending || !m_gd || row >= m_rows.size())
 	{
 		return;
 	}
@@ -692,7 +706,7 @@ void SampleEditorFrame::OnRowEdited(std::size_t row)
 		}
 		m_table.push_back(ReadRow(r));
 		m_gd->GetAudioData()->SetPcmSampleTable(m_table);
-		CallAfter([this] { RebuildRows(); });
+		ScheduleRebuild();
 		return;
 	}
 	if (row < m_table.size())
@@ -700,6 +714,7 @@ void SampleEditorFrame::OnRowEdited(std::size_t row)
 		auto entry = ReadRow(r);
 		entry.reserved = m_table[row].reserved;
 		entry.reserved2 = m_table[row].reserved2;
+		if (m_table[row] == entry) return;
 		m_table[row] = entry;
 		m_gd->GetAudioData()->SetPcmSampleTable(m_table);
 	}
@@ -707,18 +722,18 @@ void SampleEditorFrame::OnRowEdited(std::size_t row)
 
 void SampleEditorFrame::OnDeleteRow(std::size_t row)
 {
-	if (!m_gd || row >= m_table.size())
+	if (m_rebuild_pending || !m_gd || row >= m_table.size())
 	{
 		return;
 	}
 	m_table.erase(m_table.begin() + row);
 	m_gd->GetAudioData()->SetPcmSampleTable(m_table);
-	CallAfter([this] { RebuildRows(); });
+	ScheduleRebuild();
 }
 
 void SampleEditorFrame::CommitPendingEdits()
 {
-	if (!m_gd)
+	if (m_populating || m_rebuild_pending || !m_gd)
 	{
 		return;
 	}
@@ -736,24 +751,25 @@ void SampleEditorFrame::CommitPendingEdits()
 		m_table.size() < m_gd->GetAudioData()->GetMaxPcmSampleCount())
 	{
 		m_table.push_back(ReadRow(m_rows.back()));
+		ScheduleRebuild();
 	}
 	m_gd->GetAudioData()->SetPcmSampleTable(m_table);
 }
 
 bool SampleEditorFrame::ExtractSamplePcm(std::size_t row, std::vector<uint8_t>& pcm) const
 {
-	if (!m_gd || row >= m_table.size())
+	if (m_rebuild_pending || !m_gd || row >= m_table.size())
 	{
 		return false;
 	}
 	const auto& sample = m_table[row];
 	auto ad = m_gd->GetAudioData();
 	const auto& bank = (sample.bank == 0) ? ad->GetPcmBank0() : ad->GetPcmBank1();
-	if (sample.start_offset >= bank.size())
+	if (sample.bank > 1 || sample.start_offset >= bank.size() || sample.length > bank.size() - sample.start_offset)
 	{
 		return false;
 	}
-	const std::size_t end = std::min(bank.size(), static_cast<std::size_t>(sample.start_offset) + sample.length);
+	const std::size_t end = static_cast<std::size_t>(sample.start_offset) + sample.length;
 	if (end <= sample.start_offset)
 	{
 		return false;
@@ -767,7 +783,7 @@ void SampleEditorFrame::OnExportSampleRow(std::size_t row)
 	std::vector<uint8_t> pcm;
 	if (!ExtractSamplePcm(row, pcm))
 	{
-		wxMessageBox("This sample has no valid data to export.", "Export Sample", wxOK | wxICON_WARNING, this);
+		wxMessageBox("The sample is empty or extends outside its bank.", "Export Sample", wxOK | wxICON_WARNING, this);
 		return;
 	}
 	const auto wav = BuildWavBytes(pcm, Landstalker::AudioData::GetPcmSampleRateHz(m_table[row].rate));
@@ -780,12 +796,12 @@ void SampleEditorFrame::OnExportSampleRow(std::size_t row)
 	{
 		return;
 	}
-	Landstalker::WriteBytes(wav, fd.GetPath().ToStdString());
+	SaveAudioBytes(this, fd.GetPath(), wav);
 }
 
 void SampleEditorFrame::OnPlayRow(std::size_t row)
 {
-	if (!m_gd || row >= m_table.size())
+	if (m_rebuild_pending || !m_gd || row >= m_table.size())
 	{
 		return;
 	}
@@ -799,6 +815,7 @@ void SampleEditorFrame::OnPlayRow(std::size_t row)
 	std::vector<uint8_t> pcm;
 	if (!ExtractSamplePcm(row, pcm))
 	{
+		wxMessageBox("The sample is empty or extends outside its bank.", "Play Sample", wxOK | wxICON_WARNING, this);
 		return;
 	}
 	try

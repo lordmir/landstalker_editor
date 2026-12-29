@@ -73,6 +73,10 @@ public:
     virtual ~GLCanvas();
 
     void SetRoomNum(uint16_t roomnum);
+    uint16_t GetRoomNum() const { return m_current_room; }
+    const Landstalker::WarpList::Warp* PendingRoomWarp() const {
+        return m_pending_warp_half && m_pending_warp_room == m_current_room ? &m_pending_warp : nullptr;
+    }
     void LoadRoom(uint16_t roomnum);
     void ReloadCurrentRoomFromGameData();
     void CommitPendingEdits();
@@ -88,6 +92,7 @@ public:
         return GetSelectedEntityIndex() > 0 || GetSelectedWarpIndex() > 0 ||
                GetSelectedTileSwapIndex() > 0 || GetSelectedDoorIndex() > 0;
     }
+    float ZoomFactor() const;
     void SetZoom(double zoom);
     float GetHeightmapZScale() const { return m_heightmap_z_scale; }
     void SetHeightmapZScale(float scale);
@@ -100,7 +105,9 @@ public:
     uint8_t GetBackgroundOpacityByte() const;
     uint8_t GetForegroundOpacityByte() const;
     uint8_t GetSpriteOpacityByte() const;
-    void SetHeightmapVisible(bool visible);
+    void SetHeightmapOpacity(float opacity);
+    float GetHeightmapOpacity() const { return m_heightmap_opacity; }
+    bool IsHeightmapVisible() const { return m_show_heightmap; }
     void SetEntitiesVisible(bool visible);
     bool GetEntitiesVisible() const { return m_show_entities; }
     void SetEntitiesHitboxVisible(bool visible);
@@ -436,7 +443,6 @@ private:
     void ReloadCurrentRoomMapView();
     void RenderBackgroundEditorOverlay(int width, int height);
     void RenderHeightmapEditorOverlay(int width, int height);
-    float ZoomFactor() const;
     float ScreenToWorldX(int screen_x) const;
     float ScreenToWorldY(int screen_y) const;
     void PanCameraByStep(int dx, int dy, float speed = 20.0f);
@@ -472,6 +478,7 @@ private:
     float m_fps = 0.0f;
     bool m_alpha = false;
     bool m_show_heightmap = false;
+    float m_heightmap_opacity = 128.0f / 255.0f;
     bool m_show_entities = true;
     bool m_show_warps = true;
     bool m_show_tile_swaps = true;

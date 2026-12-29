@@ -6,16 +6,12 @@ wxDEFINE_EVENT(EVT_WARP_SELECT, wxCommandEvent);
 wxDEFINE_EVENT(EVT_WARP_OPEN_PROPERTIES, wxCommandEvent);
 wxDEFINE_EVENT(EVT_WARP_ADD, wxCommandEvent);
 wxDEFINE_EVENT(EVT_WARP_DELETE, wxCommandEvent);
+wxDEFINE_EVENT(EVT_WARP_MOVE_UP, wxCommandEvent);
+wxDEFINE_EVENT(EVT_WARP_MOVE_DOWN, wxCommandEvent);
 
 WarpControlFrame::WarpControlFrame(RoomViewerFrame* parent, ImageList* imglst)
-    : SelectionControlFrame(parent, imglst),
+    : SelectionControlFrame(parent, imglst, true),
     m_rvf(parent)
-{
-    m_ctrl_move_up->Show(false);
-    m_ctrl_move_down->Show(false);
-}
-
-WarpControlFrame::~WarpControlFrame()
 {
 }
 
@@ -34,6 +30,12 @@ void WarpControlFrame::ResetWarps()
 int WarpControlFrame::GetMaxSelection() const
 {
     return m_warps.size();
+}
+
+int WarpControlFrame::MovableCount() const
+{
+    // A pending half is always appended after the persisted connections.
+    return GetMaxSelection() - (!m_warps.empty() && !m_warps.back().IsValid() ? 1 : 0);
 }
 
 void WarpControlFrame::Select()
@@ -63,10 +65,12 @@ void WarpControlFrame::Delete()
 
 void WarpControlFrame::MoveUp()
 {
+    FireEvent(EVT_WARP_MOVE_UP);
 }
 
 void WarpControlFrame::MoveDown()
 {
+    FireEvent(EVT_WARP_MOVE_DOWN);
 }
 
 std::wstring WarpControlFrame::MakeLabel(int index) const

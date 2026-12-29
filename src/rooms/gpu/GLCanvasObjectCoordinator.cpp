@@ -253,6 +253,13 @@ void GLCanvasObjectCoordinator::PersistCurrentRoomEdits()
 		return;
 	}
 
+	// List keys identify connections, whereas instance IDs identify endpoints.
+	// Keep keys contiguous after inserting, moving or deleting a connection.
+	std::map<uint32_t, uint32_t> rows;
+	for (auto& inst : m_canvas.m_warps) {
+		const auto key = inst.warp_key ? inst.warp_key : inst.instance_id;
+		inst.warp_key = rows.emplace(key, static_cast<uint32_t>(rows.size() + 1)).first->second;
+	}
 	const auto warps = m_canvas.BuildCurrentRoomWarps();
 
 	std::vector<Landstalker::Entity> entities = m_canvas.BuildCurrentRoomEntities();
@@ -452,7 +459,7 @@ bool GLCanvasObjectCoordinator::OpenSelectedProperties()
 	auto post_open = [&](const wxEventType& event_type, int selection) {
 		wxCommandEvent evt(event_type);
 		evt.SetInt(selection);
-		evt.SetExtraLong(selection);
+		evt.SetExtraLong(m_canvas.m_current_room);
 		evt.SetClientData(&m_canvas);
 		wxPostEvent(target, evt);
 	};
@@ -498,7 +505,7 @@ void GLCanvasObjectCoordinator::NotifySelectionChanged()
 	auto post_selection = [&](const wxEventType& event_type, int selection) {
 		wxCommandEvent evt(event_type);
 		evt.SetInt(selection);
-		evt.SetExtraLong(selection);
+		evt.SetExtraLong(m_canvas.m_current_room);
 		evt.SetClientData(&m_canvas);
 		wxPostEvent(target, evt);
 	};
@@ -522,9 +529,8 @@ void GLCanvasObjectCoordinator::NotifySelectionChanged()
 	}
 
 	selection = SelectedDoorListIndex(m_canvas);
-	if (selection > 0) {
-		post_selection(EVT_DOOR_SELECT, selection);
-	}
+	// A cleared canvas selection must also clear the last highlighted panel.
+	post_selection(EVT_DOOR_SELECT, selection);
 }
 
 void GLCanvasObjectCoordinator::NotifyRoomDataChanged(bool entities, bool warps, bool swaps, bool doors)
@@ -538,7 +544,7 @@ void GLCanvasObjectCoordinator::NotifyRoomDataChanged(bool entities, bool warps,
 	auto post_update = [&](const wxEventType& event_type, int selection) {
 		wxCommandEvent evt(event_type);
 		evt.SetInt(selection);
-		evt.SetExtraLong(selection);
+		evt.SetExtraLong(m_canvas.m_current_room);
 		evt.SetClientData(&m_canvas);
 		wxPostEvent(target, evt);
 	};
@@ -656,7 +662,11 @@ void GLCanvasObjectCoordinator::DeleteSelectedObject()
 			m_canvas.m_pending_warp_room = 0xFFFF;
 			m_canvas.m_pending_warp_instance_id = 0;
 		}
-		m_canvas.m_warps.erase(m_canvas.m_warps.begin() + m_canvas.m_selected_warp_idx);
+		// Both endpoints of an intra-room connection belong to this row.
+		const auto key = selected.warp_key;
+		auto& instances = m_canvas.m_warps;
+		instances.erase(std::remove_if(instances.begin(), instances.end(),
+			[key](const WarpInstance& inst) { return inst.warp_key == key; }), instances.end());
 		// Renumbering rewrites every instance id by position, so the pending
 		// warp half (if any survived this delete) must be re-identified before
 		// the rewrite and its stored id refreshed afterwards; otherwise it
@@ -723,6 +733,7 @@ void GLCanvasObjectCoordinator::ReorderSelectedObject(int delta)
 	if (m_canvas.m_selected_entity_idx >= 0 && m_canvas.m_selected_entity_idx < static_cast<int>(m_canvas.m_instances.size())) {
 		uint32_t id = m_canvas.m_instances[static_cast<std::size_t>(m_canvas.m_selected_entity_idx)].instance_id;
 		int slot = static_cast<int>(id) - 1;
+		if (slot < 0 || slot >= static_cast<int>(m_canvas.m_room_entities.size())) return;
 		int new_slot = std::clamp(slot + delta, 0, static_cast<int>(m_canvas.m_room_entities.size()) - 1);
 		if (new_slot == slot) {
 			return;
@@ -740,11 +751,25 @@ void GLCanvasObjectCoordinator::ReorderSelectedObject(int delta)
 	}
 
 	if (m_canvas.m_selected_warp_idx >= 0 && m_canvas.m_selected_warp_idx < static_cast<int>(m_canvas.m_warps.size())) {
-		int new_idx = std::clamp(m_canvas.m_selected_warp_idx + delta, 0, static_cast<int>(m_canvas.m_warps.size()) - 1);
-		if (new_idx != m_canvas.m_selected_warp_idx) {
-			std::swap(m_canvas.m_warps[static_cast<std::size_t>(m_canvas.m_selected_warp_idx)], m_canvas.m_warps[static_cast<std::size_t>(new_idx)]);
-			m_canvas.m_selected_warp_idx = new_idx;
-		}
+		auto& instances = m_canvas.m_warps;
+		const auto& selected = instances[m_canvas.m_selected_warp_idx];
+		const auto id = selected.instance_id;
+		const int current = static_cast<int>(selected.warp_key);
+		const int target = current + delta;
+		if (target <= 0 || !selected.warp.IsValid()) return;
+		const auto other = std::find_if(instances.begin(), instances.end(), [target](const WarpInstance& inst) {
+			return static_cast<int>(inst.warp_key) == target && inst.warp.IsValid();
+		});
+		if (other == instances.end()) return;
+		// Keep the two endpoints of a same-room warp together and in order.
+		std::stable_sort(instances.begin(), instances.end(), [current, target](const WarpInstance& a, const WarpInstance& b) {
+			const auto order = [current, target](int row) {
+				return row == current ? target : row == target ? current : row;
+			};
+			return order(a.warp_key) < order(b.warp_key);
+		});
+		m_canvas.m_selected_warp_idx = m_canvas.FindWarpIndex(id);
+		m_canvas.m_hovered_warp_idx = -1;
 		return;
 	}
 
@@ -761,11 +786,21 @@ void GLCanvasObjectCoordinator::ReorderSelectedObject(int delta)
 		}
 		const auto& region = regions[static_cast<std::size_t>(m_canvas.m_selected_tileswap_region_idx)];
 		auto swaps = rd->GetTileSwaps(m_canvas.m_current_room);
+		if (swaps.empty()) return;
 		int new_idx = std::clamp(region.swap_index + delta, 0, static_cast<int>(swaps.size()) - 1);
 		if (region.swap_index >= 0 && region.swap_index < static_cast<int>(swaps.size()) && new_idx != region.swap_index) {
 			std::iter_swap(swaps.begin() + region.swap_index, swaps.begin() + new_idx);
 			rd->SetTileSwaps(m_canvas.m_current_room, swaps);
-			m_canvas.m_selected_tileswap_region_idx += (new_idx - region.swap_index) * 4;
+			// A clipped heightmap region can be absent, so the stride isn't fixed.
+			const auto updated = GLCanvasObjectSupport::BuildTileSwapRegionGeometries(
+				m_canvas.m_gd, m_canvas.m_current_room, m_canvas.m_mapRenderer, m_canvas.m_heightmapRenderer.GetZExtent());
+			m_canvas.m_selected_tileswap_region_idx = -1;
+			for (const auto& candidate : updated) {
+				if (candidate.swap_index == new_idx && candidate.part == region.part) {
+					m_canvas.m_selected_tileswap_region_idx = candidate.flat_index;
+					break;
+				}
+			}
 			m_canvas.m_hovered_tileswap_region_idx = m_canvas.m_selected_tileswap_region_idx;
 		}
 		return;

@@ -11,6 +11,7 @@
 class TileSwapDataViewModel : public BaseDataViewModel
 {
 public:
+    bool HasChanges() const;
     TileSwapDataViewModel(uint16_t roomnum, std::shared_ptr<Landstalker::GameData> gd);
 
     virtual void Initialise();

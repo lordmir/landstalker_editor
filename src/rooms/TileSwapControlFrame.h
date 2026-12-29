@@ -25,7 +25,6 @@ public:
 		DOOR
 	};
 	TileSwapControlFrame(RoomViewerFrame* parent, ImageList* imglst);
-	virtual ~TileSwapControlFrame();
 	void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
 	void ClearGameData();
 

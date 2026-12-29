@@ -18,6 +18,7 @@ static void PostLayerBlockSelection(wxWindow* target, GLCanvas* canvas, int bloc
         return;
     }
     wxCommandEvent evt(EVT_GPU_LAYER_BLOCK_SELECT);
+    evt.SetExtraLong(canvas->GetRoomNum());
     evt.SetInt(block_id);
     evt.SetClientData(canvas);
     wxPostEvent(target, evt);

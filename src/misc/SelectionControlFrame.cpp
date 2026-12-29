@@ -1,15 +1,15 @@
 ﻿#include <misc/SelectionControlFrame.h>
-#include <landstalker/misc/Utils.h>
-#include <rooms/RoomViewerFrame.h>
+#include <algorithm>
+#include <wx/wupdlock.h>
 
-SelectionControlFrame::SelectionControlFrame(wxWindow* parent, ImageList* imglst)
-    : wxWindow(parent, wxID_ANY, wxDefaultPosition, { 220, 200 }, wxDEFAULT_FRAME_STYLE | wxWANTS_CHARS),
-    m_imglst(imglst)
+SelectionControlFrame::SelectionControlFrame(wxWindow* parent, ImageList* imglst, bool immediate)
+    : wxWindow(parent, wxID_ANY, wxDefaultPosition, { 220, 200 }, wxTAB_TRAVERSAL),
+    m_target(parent), m_immediate(immediate)
 {
-    const int plus_img = m_imglst->GetIdx("plus");
-    const int minus_img = m_imglst->GetIdx("minus");
-    const int up_img = m_imglst->GetIdx("up");
-    const int down_img = m_imglst->GetIdx("down");
+    const int plus_img = imglst->GetIdx("plus");
+    const int minus_img = imglst->GetIdx("minus");
+    const int up_img = imglst->GetIdx("up");
+    const int down_img = imglst->GetIdx("down");
     wxBoxSizer* vboxsizer = new wxBoxSizer(wxVERTICAL);
     this->SetSizer(vboxsizer);
 
@@ -28,44 +28,37 @@ SelectionControlFrame::SelectionControlFrame(wxWindow* parent, ImageList* imglst
     m_ctrl_list = new wxListBox(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxArrayString(), wxWANTS_CHARS);
     vboxsizer->Add(m_ctrl_list, 1, wxALL | wxEXPAND);
 
-    m_ctrl_list->Connect(wxEVT_LISTBOX, wxCommandEventHandler(SelectionControlFrame::OnSelect), NULL, this);
-    m_ctrl_list->Connect(wxEVT_LISTBOX_DCLICK, wxCommandEventHandler(SelectionControlFrame::OnListDoubleClick), NULL, this);
-    m_ctrl_list->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
-    m_ctrl_add->Connect(wxEVT_BUTTON, wxCommandEventHandler(SelectionControlFrame::OnAdd), NULL, this);
-    m_ctrl_add->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
-    m_ctrl_delete->Connect(wxEVT_BUTTON, wxCommandEventHandler(SelectionControlFrame::OnDelete), NULL, this);
-    m_ctrl_delete->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
-    m_ctrl_move_up->Connect(wxEVT_BUTTON, wxCommandEventHandler(SelectionControlFrame::OnMoveUp), NULL, this);
-    m_ctrl_move_up->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
-    m_ctrl_move_down->Connect(wxEVT_BUTTON, wxCommandEventHandler(SelectionControlFrame::OnMoveDown), NULL, this);
-    m_ctrl_move_down->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
+    m_ctrl_list->Bind(wxEVT_LISTBOX, &SelectionControlFrame::OnSelect, this);
+    m_ctrl_list->Bind(wxEVT_LISTBOX_DCLICK, &SelectionControlFrame::OnListDoubleClick, this);
+    m_ctrl_list->Bind(wxEVT_KEY_DOWN, &SelectionControlFrame::OnKeyDown, this);
+    m_ctrl_add->Bind(wxEVT_BUTTON, &SelectionControlFrame::OnAdd, this);
+    m_ctrl_delete->Bind(wxEVT_BUTTON, &SelectionControlFrame::OnDelete, this);
+    m_ctrl_move_up->Bind(wxEVT_BUTTON, &SelectionControlFrame::OnMoveUp, this);
+    m_ctrl_move_down->Bind(wxEVT_BUTTON, &SelectionControlFrame::OnMoveDown, this);
+    for (auto* button : {m_ctrl_add, m_ctrl_delete, m_ctrl_move_up, m_ctrl_move_down})
+        button->Bind(wxEVT_KEY_DOWN, &SelectionControlFrame::OnKeyDown, this);
+    m_ctrl_add->SetToolTip("Add");
+    m_ctrl_delete->SetToolTip("Delete");
+    m_ctrl_move_up->SetToolTip("Move up");
+    m_ctrl_move_down->SetToolTip("Move down");
+    UpdateButtons();
 }
 
-SelectionControlFrame::~SelectionControlFrame()
+void SelectionControlFrame::UpdateButtons()
 {
-    m_ctrl_list->Disconnect(wxEVT_LISTBOX, wxCommandEventHandler(SelectionControlFrame::OnSelect), NULL, this);
-    m_ctrl_list->Disconnect(wxEVT_LISTBOX_DCLICK, wxCommandEventHandler(SelectionControlFrame::OnListDoubleClick), NULL, this);
-    m_ctrl_list->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
-    m_ctrl_add->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(SelectionControlFrame::OnAdd), NULL, this);
-    m_ctrl_add->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
-    m_ctrl_delete->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(SelectionControlFrame::OnDelete), NULL, this);
-    m_ctrl_delete->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
-    m_ctrl_move_up->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(SelectionControlFrame::OnMoveUp), NULL, this);
-    m_ctrl_move_up->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
-    m_ctrl_move_down->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(SelectionControlFrame::OnMoveDown), NULL, this);
-    m_ctrl_move_down->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(SelectionControlFrame::OnKeyDown), NULL, this);
+    const int row = m_ctrl_list->GetSelection();
+    m_ctrl_delete->Enable(row >= 0);
+    const int movable = MovableCount();
+    m_ctrl_move_up->Enable(row > 0 && row < movable);
+    m_ctrl_move_down->Enable(row >= 0 && row + 1 < movable);
 }
 
 void SelectionControlFrame::SetSelected(int selected)
 {
-    if (selected > 0 && selected <= GetMaxSelection())
-    {
-        m_ctrl_list->SetSelection(selected - 1);
-    }
-    else
-    {
-        m_ctrl_list->SetSelection(-1);
-    }
+    const int row = selected > 0 && selected <= static_cast<int>(m_ctrl_list->GetCount())
+        ? selected - 1 : wxNOT_FOUND;
+    if (m_ctrl_list->GetSelection() != row) m_ctrl_list->SetSelection(row);
+    UpdateButtons();
 }
 
 int SelectionControlFrame::GetSelected()
@@ -81,61 +74,62 @@ int SelectionControlFrame::GetSelected()
 void SelectionControlFrame::FireEvent(const wxEventType& e)
 {
     wxCommandEvent evt(e);
-    evt.SetClientData(reinterpret_cast<void*>(this->GetParent()));
+    evt.SetEventObject(this);
+    evt.SetClientData(m_target);
     evt.SetInt(GetSelected());
     evt.SetString(m_ctrl_list->GetStringSelection());
-    wxPostEvent(this->GetParent(), evt);
+    // A floating AUI pane can have a different native parent. Room commands
+    // must also run before a later room or selection change can retarget them.
+    if (m_immediate) m_target->GetEventHandler()->ProcessEvent(evt);
+    else wxPostEvent(m_target, evt);
 }
 
 void SelectionControlFrame::UpdateUI()
 {
-    m_ctrl_list->Freeze();
-    int sel = m_ctrl_list->GetSelection();
-    m_ctrl_list->Clear();
-    if (m_ctrl_list->GetCount() > static_cast<unsigned int>(GetMaxSelection()))
+    const int selected = m_ctrl_list->GetSelection();
+    const unsigned count = std::max(0, GetMaxSelection());
+    std::vector<wxString> labels;
+    labels.reserve(count);
+    bool changed = count != m_ctrl_list->GetCount();
+    for (unsigned i = 0; i < count; ++i)
     {
-        for (unsigned int i = m_ctrl_list->GetCount(); i >= static_cast<unsigned int>(GetMaxSelection()); --i)
-        {
-            m_ctrl_list->Delete(i);
-        }
+        labels.emplace_back(MakeLabel(i));
+        if (!changed && m_ctrl_list->GetString(i) != labels.back()) changed = true;
     }
-    else if (m_ctrl_list->GetCount() < static_cast<unsigned int>(GetMaxSelection()))
+    if (changed)
     {
-        for (unsigned int i = m_ctrl_list->GetCount(); i < static_cast<unsigned int>(GetMaxSelection()); ++i)
+        wxWindowUpdateLocker lock(m_ctrl_list);
+        while (m_ctrl_list->GetCount() > count)
+            m_ctrl_list->Delete(m_ctrl_list->GetCount() - 1);
+        for (unsigned i = 0; i < count; ++i)
         {
-            m_ctrl_list->Insert(MakeLabel(i), i);
+            if (i >= m_ctrl_list->GetCount()) m_ctrl_list->Append(labels[i]);
+            else if (m_ctrl_list->GetString(i) != labels[i]) m_ctrl_list->SetString(i, labels[i]);
         }
-    }
-    for (unsigned int i = 0; i < static_cast<unsigned int>(GetMaxSelection()); ++i)
-    {
-        auto label = MakeLabel(i);
-        if (m_ctrl_list->GetString(i) != label)
-        {
-            m_ctrl_list->SetString(i, label);
-        }
+        SetSelected(selected + 1);
     }
     UpdateOtherControls();
-    if (sel >= static_cast<int>(m_ctrl_list->GetCount()) || sel < 0)
-    {
-        sel = -1;
-    }
-    m_ctrl_list->SetSelection(sel);
-    m_ctrl_list->Thaw();
 }
 
 void SelectionControlFrame::OnSelect(wxCommandEvent& /*evt*/)
 {
+    UpdateButtons();
     Select();
 }
 
 void SelectionControlFrame::OnListDoubleClick(wxCommandEvent& /*evt*/)
 {
-    OpenElement();
+    if (GetSelected() > 0) OpenElement();
 }
 
 void SelectionControlFrame::OnKeyDown(wxKeyEvent& evt)
 {
-    if (evt.GetKeyCode() != WXK_RETURN)
+    if (m_immediate && evt.GetEventObject() == m_ctrl_list &&
+        (evt.GetKeyCode() == WXK_RETURN || evt.GetKeyCode() == WXK_NUMPAD_ENTER) && GetSelected() > 0)
+    {
+        OpenElement();
+    }
+    else if (evt.GetKeyCode() != WXK_RETURN)
     {
         // Skip only what we did not act on, so the list still gets its own navigation
         // keys and a key we did handle is not applied twice.
@@ -154,15 +148,15 @@ void SelectionControlFrame::OnAdd(wxCommandEvent& /*evt*/)
 
 void SelectionControlFrame::OnDelete(wxCommandEvent& /*evt*/)
 {
-    Delete();
+    if (GetSelected() > 0) Delete();
 }
 
 void SelectionControlFrame::OnMoveUp(wxCommandEvent& /*evt*/)
 {
-    MoveUp();
+    if (GetSelected() > 1 && GetSelected() <= MovableCount()) MoveUp();
 }
 
 void SelectionControlFrame::OnMoveDown(wxCommandEvent& /*evt*/)
 {
-    MoveDown();
+    if (GetSelected() > 0 && GetSelected() < MovableCount()) MoveDown();
 }

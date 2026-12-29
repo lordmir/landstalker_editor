@@ -8,8 +8,7 @@
 class SelectionControlFrame : public wxWindow
 {
 public:
-	SelectionControlFrame(wxWindow* parent, ImageList* imglst);
-	virtual ~SelectionControlFrame();
+	SelectionControlFrame(wxWindow* parent, ImageList* imglst, bool immediate = false);
 
 	void SetSelected(int selected);
 	int GetSelected();
@@ -23,6 +22,7 @@ protected:
 	virtual void OpenElement() = 0;
 	virtual bool HandleKeyPress(unsigned int key, unsigned int modifiers) = 0;
 	virtual void UpdateOtherControls() {}
+	virtual int MovableCount() const { return static_cast<int>(m_ctrl_list->GetCount()); }
 	void FireEvent(const wxEventType& e);
 	void UpdateUI();
 	virtual std::wstring MakeLabel(int index) const = 0;
@@ -33,8 +33,10 @@ protected:
 	wxBitmapButton* m_ctrl_delete;
 	wxBitmapButton* m_ctrl_move_up;
 	wxBitmapButton* m_ctrl_move_down;
-	ImageList* m_imglst;
 private:
+	wxWindow* m_target;
+	bool m_immediate;
+	void UpdateButtons();
 	void OnSelect(wxCommandEvent& evt);
 	void OnListDoubleClick(wxCommandEvent& evt);
 	void OnKeyDown(wxKeyEvent& evt);

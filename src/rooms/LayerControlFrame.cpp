@@ -1,10 +1,11 @@
 #include <rooms/LayerControlFrame.h>
 #include <wx/statline.h>
 #include <array>
-#include <landstalker/misc/Utils.h>
+#include <rooms/gpu/GLCanvasInputTypes.h>
+#include <algorithm>
+#include <cmath>
 
 static const std::vector<std::string> LABELS = { "Background", "Foreground", "Sprites", "Heightmap" };
-static const std::array<double, 7> ZOOM_LEVELS = { 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0 };
 
 wxDEFINE_EVENT(EVT_ZOOM_CHANGE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_OPACITY_CHANGE, wxCommandEvent);
@@ -16,8 +17,7 @@ LayerControlFrame::LayerControlFrame(wxWindow* parent)
       m_zoom(1.0),
       m_opacities{ 0xFF, 0xFF, 0xFF, 0x80 },
       m_visibilities{ true, true, true, false },
-      m_zoom_enabled(true),
-      m_layers_enabled{ true, true, true, true }
+      m_target(parent)
 {
     wxBoxSizer* vboxsizer = new wxBoxSizer(wxVERTICAL);
     wxBoxSizer* hboxsizer = new wxBoxSizer(wxHORIZONTAL);
@@ -25,13 +25,13 @@ LayerControlFrame::LayerControlFrame(wxWindow* parent)
     vboxsizer->Add(hboxsizer, 0, wxALL | wxEXPAND);
 
     auto zoom_label = new wxStaticText(this, wxID_ANY, _("Zoom"));
-    m_zoom_slider = new wxSlider(this, 3000, 3, 0, ZOOM_LEVELS.size() - 1, wxDefaultPosition);
+    m_zoom_slider = new wxSlider(this, 3000, 1, 0, ROOM_ZOOM_STEPS.size() - 1, wxDefaultPosition);
     m_zoom_label = new wxStaticText(this, wxID_ANY, _("100%"));
     auto line = new wxStaticLine(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
     m_zoom_slider->Bind(wxEVT_SLIDER, &LayerControlFrame::OnZoomValueChanged, this, 3000);
 
     hboxsizer->Add(zoom_label, 0, wxALL, 5);
-    hboxsizer->Add(m_zoom_slider, 0, wxALIGN_CENTER_VERTICAL);
+    hboxsizer->Add(m_zoom_slider, 1, wxALIGN_CENTER_VERTICAL);
     hboxsizer->Add(m_zoom_label, 0, wxALL, 5);
     vboxsizer->Add(line, 0, wxALL | wxEXPAND, 5);
 
@@ -47,58 +47,46 @@ LayerControlFrame::LayerControlFrame(wxWindow* parent)
     {
         auto label = new wxStaticText(this, wxID_ANY, LABELS[i]);
         m_visible_ctrls.push_back(new wxCheckBox(this, i + 1000, ""));
-        m_opacity_ctrls.push_back(new wxSlider(this, i + 2000, 0xFF, 0, 0xFF, wxDefaultPosition, { 80, -1 }, wxSL_HORIZONTAL));
+        m_opacity_ctrls.push_back(new wxSlider(this, i + 2000, m_opacities[i], 0, 0xFF, wxDefaultPosition, { 80, -1 }, wxSL_HORIZONTAL));
 
-        m_visible_ctrls.back()->SetValue(true);
+        m_visible_ctrls.back()->SetValue(m_visibilities[i]);
+        m_opacity_ctrls.back()->Enable(m_visibilities[i]);
         m_visible_ctrls.back()->Bind(wxEVT_CHECKBOX, &LayerControlFrame::OnVisibilityChecked, this, 1000 + i);
         m_opacity_ctrls.back()->Bind(wxEVT_SLIDER, &LayerControlFrame::OnOpacityChanged, this, 2000 + i);
 
-        sizer->Add(label, 1, wxALL | wxEXPAND | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 5);
+        sizer->Add(label, 1, wxALL | wxALIGN_CENTER_VERTICAL, 5);
         sizer->Add(m_visible_ctrls.back(), 1, wxALL | wxALIGN_CENTER_HORIZONTAL | wxALIGN_CENTER_VERTICAL, 5);
-        sizer->Add(m_opacity_ctrls.back(), 1, wxALL | wxEXPAND | wxALIGN_CENTER_VERTICAL);
+        sizer->Add(m_opacity_ctrls.back(), 1, wxEXPAND);
     }
-    SetUI();
 }
 
-LayerControlFrame::~LayerControlFrame()
+uint8_t LayerControlFrame::GetLayerOpacity(Layer layer) const
 {
-}
-
-uint8_t LayerControlFrame::GetLayerOpacity(Layer layer)
-{
-    UpdateUI();
-    if (m_visibilities[static_cast<uint8_t>(layer)])
-    {
-        return m_opacities[static_cast<uint8_t>(layer)];
-    }
-    else
-    {
-        return false;
-    }
+    return m_visibilities[layer] ? m_opacities[layer] : 0;
 }
 
 void LayerControlFrame::SetLayerOpacity(Layer layer, uint8_t opacity)
 {
-    m_opacities[static_cast<uint8_t>(layer)] = opacity;
-    SetUI();
+    if (m_opacities[layer] == opacity) return;
+    m_opacities[layer] = opacity;
+    m_opacity_ctrls[layer]->SetValue(opacity);
 }
 
 void LayerControlFrame::SetLayerVisible(Layer layer, bool visible)
 {
-    m_visibilities[static_cast<uint8_t>(layer)] = visible;
-    SetUI();
-}
-
-double LayerControlFrame::GetZoom()
-{
-    UpdateUI();
-    return m_zoom;
+    m_visibilities[layer] = visible;
+    m_visible_ctrls[layer]->SetValue(visible);
+    m_opacity_ctrls[layer]->Enable(visible && m_visible_ctrls[layer]->IsThisEnabled());
 }
 
 void LayerControlFrame::SetZoom(double zoom)
 {
-    m_zoom = zoom;
-    SetUI();
+    const auto best = std::min_element(ROOM_ZOOM_STEPS.begin(), ROOM_ZOOM_STEPS.end(),
+        [zoom](float a, float b) { return std::abs(zoom - a) < std::abs(zoom - b); });
+    if (m_zoom == *best) return;
+    m_zoom = *best;
+    m_zoom_slider->SetValue(static_cast<int>(best - ROOM_ZOOM_STEPS.begin()));
+    m_zoom_label->SetLabelText(wxString::Format("%d%%", static_cast<int>(100 * m_zoom)));
 }
 
 void LayerControlFrame::EnableControls(bool enabled)
@@ -116,77 +104,22 @@ void LayerControlFrame::EnableLayers(bool enabled)
 {
     for (std::size_t i = 0; i < m_opacity_ctrls.size(); ++i)
     {
-        m_visible_ctrls[i]->Enable(enabled);
-        if (m_visible_ctrls[i]->IsChecked())
-        {
-            m_opacity_ctrls[i]->Enable(enabled);
-        }
-        else
-        {
-            m_opacity_ctrls[i]->Enable(false);
-        }
+        EnableLayer(static_cast<Layer>(i), enabled);
     }
 }
 
 void LayerControlFrame::EnableLayer(Layer layer, bool enabled)
 {
-    m_visible_ctrls[static_cast<int>(layer)]->Enable(enabled);
-    if (m_visible_ctrls[static_cast<int>(layer)]->IsChecked())
-    {
-        m_opacity_ctrls[static_cast<int>(layer)]->Enable(enabled);
-    }
-    else
-    {
-        m_opacity_ctrls[static_cast<int>(layer)]->Enable(false);
-    }
-}
-
-void LayerControlFrame::UpdateUI()
-{
-    m_zoom = ZOOM_LEVELS[std::clamp<int>(m_zoom_slider->GetValue(), 0, ZOOM_LEVELS.size() - 1)];
-    for (std::size_t i = 0; i < m_opacity_ctrls.size(); ++i)
-    {
-        if (m_visible_ctrls[i]->IsChecked())
-        {
-            m_opacities[i] = m_opacity_ctrls[i]->GetValue();
-            m_visibilities[i] = true;
-        }
-        else
-        {
-            m_visibilities[i] = false;
-        }
-    }
-}
-
-void LayerControlFrame::SetUI()
-{
-    int level_index = 0;
-    for (const auto& level : ZOOM_LEVELS)
-    {
-        if (m_zoom < level)
-        {
-            level_index++;
-        }
-    }
-    m_zoom_slider->SetValue(std::clamp<int>(level_index, 0, ZOOM_LEVELS.size() - 1));
-    m_zoom_label->SetLabelText(Landstalker::StrPrintf("%d%%", static_cast<int>(m_zoom * 100.0)));
-
-    for (std::size_t i = 0; i < m_opacity_ctrls.size(); ++i)
-    {
-        m_opacity_ctrls[i]->SetValue(m_opacities[i]);
-        m_opacity_ctrls[i]->Enable(m_visibilities[i]);
-        m_visible_ctrls[i]->SetValue(m_visibilities[i]);
-    }
-    Refresh();
+    m_visible_ctrls[layer]->Enable(enabled);
+    m_opacity_ctrls[layer]->Enable(enabled && m_visibilities[layer]);
 }
 
 void LayerControlFrame::OnZoomValueChanged(wxCommandEvent& /*evt*/)
 {
-    double new_zoom = ZOOM_LEVELS[std::clamp<int>(m_zoom_slider->GetValue(), 0, ZOOM_LEVELS.size() - 1)];
+    double new_zoom = ROOM_ZOOM_STEPS[std::clamp<int>(m_zoom_slider->GetValue(), 0, ROOM_ZOOM_STEPS.size() - 1)];
     if (new_zoom != m_zoom)
     {
-        m_zoom = new_zoom;
-        m_zoom_label->SetLabelText(Landstalker::StrPrintf("%d%%", static_cast<int>(m_zoom * 100.0)));
+        SetZoom(new_zoom);
         FireEvent(EVT_ZOOM_CHANGE);
     }
 }
@@ -223,9 +156,10 @@ void LayerControlFrame::OnOpacityChanged(wxCommandEvent& evt)
     }
 }
 
-void LayerControlFrame::FireEvent(const wxEventType& e, intptr_t userdata)
+void LayerControlFrame::FireEvent(const wxEventType& e, int userdata)
 {
     wxCommandEvent evt(e);
-    evt.SetClientData(reinterpret_cast<void*>(userdata));
-    wxPostEvent(this->GetParent(), evt);
+    evt.SetInt(userdata);
+    evt.SetEventObject(this);
+    m_target->GetEventHandler()->ProcessEvent(evt);
 }

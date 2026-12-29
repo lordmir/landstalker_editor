@@ -35,12 +35,10 @@ namespace
 	using Landstalker::MusicData;
 
 	constexpr std::array<const char*, MusicData::MUSIC_CHANNEL_COUNT> CHANNEL_LABELS = {
-		"FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "DAC (ch 6)", "PSG 1", "PSG 2", "PSG 3", "PSG Noise"
+		"FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "DAC", "PSG 1", "PSG 2", "PSG 3", "PSG Noise"
 	};
 
-	constexpr std::array<const char*, MusicData::SFX_OVERLAY_CHANNEL_COUNT> OVERLAY_CHANNEL_LABELS = {
-		"FM 4 (overlay)", "FM 5 (overlay)", "FM 6 (overlay)"
-	};
+	constexpr std::size_t OVERLAY_CHANNEL_OFFSET = 3; // Overlay starts on FM 4.
 
 	bool IsFullType(uint8_t type) { return type == 1; }
 
@@ -207,7 +205,7 @@ void AudioSequenceEditorFrame::BuildUI()
 		[this](bool active, const AudioTransport::Positions& rows)
 		{
 			m_type_ctrl->Enable(!active);
-			const std::size_t offset = m_visible_channels == MusicData::SFX_OVERLAY_CHANNEL_COUNT ? 3 : 0;
+			const std::size_t offset = m_visible_channels == MusicData::SFX_OVERLAY_CHANNEL_COUNT ? OVERLAY_CHANNEL_OFFSET : 0;
 			for (std::size_t ch = 0; ch < m_visible_channels; ++ch)
 				m_columns[ch]->SetPlayback(active, rows[ch + offset]);
 		});
@@ -292,7 +290,7 @@ void AudioSequenceEditorFrame::RefreshChannelLists()
 	const auto type = static_cast<uint8_t>(m_type_ctrl->GetValue());
 	const bool overlay = !IsMusic() && !IsFullType(type);
 	const auto count = IsMusic() ? m_columns.size() : ChannelCountForType(type);
-	if (!IsMusic()) m_type_note->SetLabel(overlay ? "Overlay (3 channels: FM4-6)" : "Full effect (10 channels)");
+	if (!IsMusic()) m_type_note->SetLabel(overlay ? "Overlay (3 channels)" : "Full effect (10 channels)");
 	if (count != m_visible_channels)
 	{
 		m_visible_channels = count;
@@ -303,7 +301,7 @@ void AudioSequenceEditorFrame::RefreshChannelLists()
 			col.GetBoxWindow()->Show(visible);
 			m_channels_sizer->Show(col.GetSizer(), visible, true);
 			if (!visible) continue;
-			col.SetLabel(overlay ? OVERLAY_CHANNEL_LABELS[ch] : CHANNEL_LABELS[ch]);
+			col.SetLabel(CHANNEL_LABELS[ch + (overlay ? OVERLAY_CHANNEL_OFFSET : 0)]);
 			col.SetChannelKind(overlay ? SfxOverlayChannelKind(ch) : MusicChannelKind(ch));
 		}
 	}

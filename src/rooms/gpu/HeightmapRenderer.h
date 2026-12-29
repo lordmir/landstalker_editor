@@ -14,7 +14,7 @@ public:
     void LoadRoom(uint16_t roomnum);
     void SetPreviewMap(std::shared_ptr<Landstalker::Tilemap3D> map);
     void ClearPreviewMap();
-    void Render();
+    void Render(float opacity = 1.0f);
     void RenderOverlay(float opacity);
     void BuildDepthStencil();
     void BuildEntityOcclusionStencil(
