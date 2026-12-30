@@ -71,7 +71,7 @@ wxConfig* AssemblyBuilderDialog::config_store = nullptr;
 
 AssemblyBuilderDialog::AssemblyBuilderDialog(wxWindow* parent, const wxString& dir, std::shared_ptr<Landstalker::GameData> gd, Func fn, std::shared_ptr<Landstalker::Rom> rom)
     : wxDialog(parent, wxID_ANY, "Build", wxDefaultPosition, wxSize(600, 400), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
-      m_execThread(nullptr),
+      m_output_timer(this),
       m_step(Step::IDLE),
       m_gd(gd),
       m_dir(dir),
@@ -105,8 +105,8 @@ AssemblyBuilderDialog::AssemblyBuilderDialog(wxWindow* parent, const wxString& d
     m_ok->Bind(wxEVT_BUTTON, &AssemblyBuilderDialog::OnOK, this);
     Bind(wxEVT_CLOSE_WINDOW, &AssemblyBuilderDialog::OnClose, this);
     Bind(wxEVT_END_PROCESS, &AssemblyBuilderDialog::OnProcessComplete, this);
-    Bind(wxEVT_THREAD_STDIN, &AssemblyBuilderDialog::OnThreadInput, this);
-    Bind(wxEVT_THREAD_STDERR, &AssemblyBuilderDialog::OnThreadInput, this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) { DrainOutput(false); }, m_output_timer.GetId());
+    SetEscapeId(wxID_NONE);
     CallAfter(&AssemblyBuilderDialog::OnInit);
 }
 
@@ -366,7 +366,7 @@ void AssemblyBuilderDialog::InitConfigVar(wxConfig* cfg, const wxString& path, b
     }
 }
 
-void AssemblyBuilderDialog::OnInit()
+void AssemblyBuilderDialog::OnInit() try
 {
     switch (m_fn)
     {
@@ -391,44 +391,56 @@ void AssemblyBuilderDialog::OnInit()
         MakeIdle();
         break;
     case Func::RUN:
-        m_operation_succeeded = Run();
+        m_operation_succeeded = DoRun(m_dir, false);
+        if (m_operation_succeeded)
+            EndModal(wxID_OK);
         MakeIdle();
         break;
     }
 }
 
-void AssemblyBuilderDialog::OnClose(wxCloseEvent&)
+catch (const std::exception& e)
 {
-    if (m_execThread != nullptr && m_execThread->IsRunning())
-    {
-        m_msgQueue.Post(ExecutorThread::ExitThread);
-        m_execThread->Wait();
-        delete m_execThread;
-    }
+    Abandon();
+    Log(wxString(e.what()) + "\n", *wxRED);
+    MakeIdle();
+}
 
-    Destroy();
+void AssemblyBuilderDialog::OnClose(wxCloseEvent& event)
+{
+    // Save and injection pump UI events while waiting for game data.
+    if (!m_ok->IsEnabled() && !m_process && event.CanVeto())
+    {
+        event.Veto();
+        return;
+    }
+    Abandon();
+    EndModal(wxID_CANCEL);
 }
 
 void AssemblyBuilderDialog::OnOK(wxCommandEvent&)
 {
-    EndModal(wxID_OK);
+    if (m_ok->IsEnabled())
+        EndModal(wxID_OK);
 }
 
-void AssemblyBuilderDialog::OnProcessComplete(wxProcessEvent& evt)
+void AssemblyBuilderDialog::OnProcessComplete(wxProcessEvent& evt) try
 {
-    const int exit_code = evt.GetExitCode();
-    if (!JoinThread())
+    if (!m_process || evt.GetPid() != m_process->GetPid())
     {
-        Log("Unable to collect command output.\n", *wxRED);
-        Abandon();
-        MakeIdle();
+        evt.Skip();
         return;
     }
-
-    // ExecutorThread queues its final output before JoinThread() returns. Defer
-    // the state transition so those events are appended before the failure
-    // message or the next command line, rather than appearing after them.
-    CallAfter([this, exit_code]() { HandleProcessComplete(exit_code); });
+    m_output_timer.Stop();
+    DrainOutput(true);
+    m_process.reset();
+    HandleProcessComplete(evt.GetExitCode());
+}
+catch (const std::exception& e)
+{
+    Abandon();
+    Log(wxString(e.what()) + "\n", *wxRED);
+    MakeIdle();
 }
 
 void AssemblyBuilderDialog::HandleProcessComplete(int exit_code)
@@ -447,25 +459,18 @@ void AssemblyBuilderDialog::HandleProcessComplete(int exit_code)
         MakeIdle();
         break;
     case Step::CLONE:
-        retval = DoSave();
-        if (retval)
+        if (DoSave())
         {
-            if (build_on_save)
+            if (m_fn == Func::BUILD || build_on_save)
             {
-                retval = DoBuild();
                 m_step = Step::BUILD;
+                if (DoBuild())
+                    break;
             }
             else
-            {
-                MakeIdle();
                 m_operation_succeeded = true;
-            }
         }
-        else
-        {
-            Abandon();
-            MakeIdle();
-        }
+        MakeIdle();
         break;
     case Step::BUILD:
         if (!m_build_queue.empty())
@@ -486,7 +491,6 @@ void AssemblyBuilderDialog::HandleProcessComplete(int exit_code)
             {
                 m_operation_succeeded = true;
                 DoRun(f.GetFullPath(), true);
-                m_step = Step::BUILD;
             }
             else
             {
@@ -497,11 +501,6 @@ void AssemblyBuilderDialog::HandleProcessComplete(int exit_code)
         }
         break;
     }
-}
-
-void AssemblyBuilderDialog::OnThreadInput(wxThreadEvent& evt)
-{
-    Log(evt.GetString());
 }
 
 bool AssemblyBuilderDialog::Assemble(bool post_save)
@@ -542,36 +541,6 @@ bool AssemblyBuilderDialog::Assemble(bool post_save)
     }
 }
 
-bool AssemblyBuilderDialog::Build(bool post_save)
-{
-    if (!wxDir::Exists(m_dir))
-    {
-        Log("Directory \"" + m_dir + "\" does not exist.\n", *wxRED);
-        return false;
-    }
-    auto dir = wxDir(m_dir);
-    if (!dir.IsOpened())
-    {
-        Log("Unable to write to directory \"" + m_dir + "\".\n", *wxRED);
-        return false;
-    }
-    if (post_save && !build_on_save)
-    {
-        return true;
-    }
-
-    if (dir.HasFiles() && dir.HasSubDirs())
-    {
-        m_step = Step::BUILD;
-        return DoSave() && DoBuild();
-    }
-    else
-    {
-        Log("No assembly source exists in \"" + m_dir + "\"!", *wxRED);
-        return false;
-    }
-}
-
 bool AssemblyBuilderDialog::Inject(bool post_save)
 {
     auto file = wxFileName(m_dir);
@@ -580,14 +549,10 @@ bool AssemblyBuilderDialog::Inject(bool post_save)
         Log("Unable to write to file \"" + m_dir + "\".\n", *wxRED);
         return false;
     }
-    return DoSaveToRom() && DoRun(m_dir, post_save);
-}
-
-bool AssemblyBuilderDialog::Run()
-{
-    DoRun(m_dir, false);
-    EndModal(wxID_OK);
-    return true;
+    if (!DoSaveToRom())
+        return false;
+    // Optional emulator failure does not undo a completed save.
+    return DoRun(m_dir, post_save) || post_save;
 }
 
 void AssemblyBuilderDialog::Log(const wxString& str, const wxColor& colour)
@@ -597,72 +562,51 @@ void AssemblyBuilderDialog::Log(const wxString& str, const wxColor& colour)
     m_logctrl->SetDefaultStyle(wxTextAttr(*wxBLACK));
 }
 
-bool AssemblyBuilderDialog::JoinThread()
+void AssemblyBuilderDialog::DrainOutput(bool finished)
 {
-    if (m_execThread != nullptr)
+    // Alternate both pipes and bound the work per tick so Close remains responsive.
+    wxString output;
+    auto read = [&output](wxInputStream* stream) {
+        char buffer[4096];
+        const auto count = stream->Read(buffer, sizeof(buffer)).LastRead();
+        if (count)
+            output += wxString(buffer, count);
+        return count;
+    };
+    for (int i = 0; m_process && (finished || i < 16); ++i)
     {
-        if (m_execThread->IsRunning())
-        {
-            m_msgQueue.Post(ExecutorThread::ProcessComplete);
-        }
-        m_execThread->Wait();
-        delete m_execThread;
-        m_execThread = nullptr;
-        return true;
+        size_t bytes = 0;
+        if (m_process->IsInputAvailable())
+            bytes += read(m_process->GetInputStream());
+        if (m_process->IsErrorAvailable())
+            bytes += read(m_process->GetErrorStream());
+        if (!bytes)
+            break;
     }
-    return false;
+    if (!output.empty())
+        Log(output);
 }
 
 void AssemblyBuilderDialog::Abandon()
 {
-    if (m_execThread != nullptr && m_execThread->IsRunning())
+    m_output_timer.Stop();
+    if (m_process)
     {
-        m_msgQueue.Post(ExecutorThread::ExitThread);
-        m_execThread->Wait();
-        delete m_execThread;
-        m_execThread = nullptr;
+        // A detached wxProcess deletes itself on termination.
+        const auto pid = m_process->GetPid();
+        m_process.release()->Detach();
+        if (pid > 0)
+            wxProcess::Kill(pid, wxSIGKILL, wxKILL_CHILDREN);
     }
     m_build_queue.clear();
 }
 
 bool AssemblyBuilderDialog::DoClone()
 {
-    // Create a process and and encoder thread.
-    wxProcess* process = new wxProcess(this);
-    process->Redirect();
-
-    m_msgQueue.Clear();
-    m_execThread = new ExecutorThread(this, process, m_msgQueue);
-    m_execThread->Run();
-
-    if (!m_execThread->IsRunning())
-    {
-        Log("Unable to launch thread.\n", *wxRED);
-        delete m_execThread;
-        m_execThread = nullptr;
-        return false;
-    }
-
     wxString cmd(clonecmd);
     cmd.Replace("{TAG}", clonetag, true);
     cmd.Replace("{URL}", cloneurl, true);
-    Log(cmd + "\n", *wxBLUE);
-    if (cmd.empty())
-    {
-        Log("Clone command has not been set!", *wxRED);
-        m_msgQueue.Post(ExecutorThread::ThreadMessage::ExitThread);
-        return false;
-    }
-
-    wxExecuteEnv env;
-    env.cwd = m_dir;
-    if (wxExecute(cmd, wxEXEC_ASYNC, process, &env) < 1)
-    {
-        Log("Command execution failed!", *wxRED);
-        m_msgQueue.Post(ExecutorThread::ThreadMessage::ExitThread);
-        return false;
-    }
-    return true;
+    return StartCommand(cmd);
 }
 
 static AssemblyAssets::Project AssetProject(const wxString& source, const wxString& region,
@@ -1009,48 +953,41 @@ bool AssemblyBuilderDialog::RunNextBuildCommand()
     wxString cmd = m_build_queue.front();
     m_build_queue.pop_front();
 
-    wxProcess* process = new wxProcess(this);
-    process->Redirect();
-    m_execThread = new ExecutorThread(this, process, m_msgQueue);
-    m_execThread->Run();
+    return StartCommand(cmd);
+}
 
-    if (!m_execThread->IsRunning())
+bool AssemblyBuilderDialog::StartCommand(const wxString& cmd)
+{
+    if (cmd.empty())
     {
-        Log("Unable to launch thread.\n", *wxRED);
-        delete m_execThread;
-        m_execThread = nullptr;
+        Log("Command has not been set!\n", *wxRED);
         return false;
     }
-
     Log(cmd + "\n", *wxBLUE);
-
     wxExecuteEnv env;
     env.cwd = m_dir;
-    auto old_cwd = wxGetCwd();
-    wxSetWorkingDirectory(m_dir);
-
-    if (wxExecute(cmd, wxEXEC_ASYNC, process, &env) < 1)
+    m_process = std::make_unique<wxProcess>(this);
+    m_process->Redirect();
+    if (wxExecute(cmd, wxEXEC_ASYNC | wxEXEC_MAKE_GROUP_LEADER, m_process.get(), &env) < 1)
     {
-        Log("Command execution failed.", *wxRED);
-        Abandon();
-        wxSetWorkingDirectory(old_cwd);
+        m_process.reset();
+        Log("Command execution failed.\n", *wxRED);
         return false;
     }
-    wxSetWorkingDirectory(old_cwd);
+    m_output_timer.Start(20);
     return true;
 }
 
 bool AssemblyBuilderDialog::DoFixChecksum()
 {
-    wxString originalDir = wxGetCwd();
-    wxSetWorkingDirectory(m_dir);
+    const wxFileName rom(m_dir, m_built_rom_name);
 
     Log("Fixing ROM checksum...\n", *wxBLUE);
     bool isSuccess;
-    if (wxFileName(m_built_rom_name).Exists())
+    if (rom.FileExists())
     {
-        auto r = Landstalker::Rom(m_built_rom_name.ToStdString());
-        r.writeFile(m_built_rom_name.ToStdString());
+        auto r = Landstalker::Rom(rom.GetFullPath().ToStdString());
+        r.writeFile(rom.GetFullPath().ToStdString());
 
         Log(Landstalker::StrPrintf("Done! Checksum is 0x%04X.\n", r.read_checksum()), wxColor(0, 128, 0));
         isSuccess = true;
@@ -1061,19 +998,19 @@ bool AssemblyBuilderDialog::DoFixChecksum()
         isSuccess = false;
     }
 
-    wxSetWorkingDirectory(originalDir);
     return isSuccess;
 }
 
 bool AssemblyBuilderDialog::DoRun(const wxString& fname, bool post_build)
 {
     wxString cmd = emulator;
-    if (cmd.empty())
-    {
-        return false;
-    }
     if (!post_build || run_after_build)
     {
+        if (cmd.empty())
+        {
+            Log("Emulator has not been set.\n", *wxRED);
+            return false;
+        }
         cmd << " \"" << fname << "\"";
         Log(cmd + "\n", *wxBLUE);
 
@@ -1089,8 +1026,9 @@ bool AssemblyBuilderDialog::DoRun(const wxString& fname, bool post_build)
 bool AssemblyBuilderDialog::DoSaveToRom()
 {
     bool retval = false;
-    if (m_rom == nullptr)
+    if (!m_rom || !m_gd || !m_gd->IsReady() || m_gd->IsPartiallyLoaded())
     {
+        Log("ROM injection requires a fully loaded project and base ROM.\n", *wxRED);
         return false;
     }
     std::ostringstream message, details;
@@ -1102,7 +1040,11 @@ bool AssemblyBuilderDialog::DoSaveToRom()
         {
             wxYield();
             auto progress = m_gd->GetProgress();
-            Log(Landstalker::StrPrintf("%s... (%d%% complete)\n", progress.first.c_str(), static_cast<int>(prog_value * 100.0)));
+            if (progress.second != prog_value)
+            {
+                prog_value = progress.second;
+                Log(Landstalker::StrPrintf("%s... (%d%% complete)\n", progress.first.c_str(), static_cast<int>(prog_value * 100.0)));
+            }
 
         } while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready);
         try
@@ -1137,6 +1079,7 @@ bool AssemblyBuilderDialog::DoSaveToRom()
     }
     catch (std::exception& e)
     {
+        m_gd->AbandomRomInjection();
         Log(_("Error encountered during data generation: ") + e.what(), *wxRED);
         return false;
     }
@@ -1162,9 +1105,6 @@ bool AssemblyBuilderDialog::DoSaveToRom()
     }
     message << std::endl;
     Log(message.str(), warning ? *wxRED : wxColor(0, 128, 0));
-    Refresh();
-    Update();
-    wxYieldIfNeeded();
     int answer = wxYES;
     if (warning)
     {
@@ -1178,14 +1118,16 @@ bool AssemblyBuilderDialog::DoSaveToRom()
     }
     else
     {
-        m_gd->InjectIntoRom(output);
+        if (!m_gd->InjectIntoRom(output))
+        {
+            m_gd->AbandomRomInjection();
+            Log("ROM injection failed.\n", *wxRED);
+            return false;
+        }
         output.writeFile(m_dir.ToStdString());
         Log("ROM Injection complete!\n", wxColor(0, 128, 0));
         retval = true;
     }
-    Refresh();
-    Update();
-    wxYieldIfNeeded();
     return retval;
 }
 
@@ -1197,6 +1139,7 @@ void AssemblyBuilderDialog::MakeBusy()
 
 void AssemblyBuilderDialog::MakeIdle()
 {
+    SetEscapeId(wxID_ANY);
     m_ok->Enable();
     m_ok->SetDefault();
     SetCursor(wxNullCursor);

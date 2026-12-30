@@ -351,7 +351,6 @@ void RoomViewerFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 		// the native canvas can receive mouse input.
 		m_gpuview->Disable();
 		m_gpuview->Enable();
-		m_gpuview->SetFocus();
 		SyncGpuViewControls();
 	}
 	if (m_blkctrl)
@@ -413,6 +412,9 @@ void RoomViewerFrame::SetRoomNum(uint16_t roomnum)
 		m_gpuview->SetSelectedBlockId(0);
 	}
 	UpdateFrame();
+	// Project loading also updates the hidden canvas. Only focus it on room navigation.
+	if (m_gpuview && m_gpuview->IsShownOnScreen() && !m_gpuview->HasFocus())
+		m_gpuview->SetFocus();
 }
 
 bool RoomViewerFrame::ExportBin(const std::string& path)

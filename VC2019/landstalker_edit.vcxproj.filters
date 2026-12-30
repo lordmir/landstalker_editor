@@ -213,9 +213,6 @@
     <ClCompile Include="..\src\rooms\EntityControlFrame.cpp">
       <Filter>src\Rooms\EntityEditor</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\misc\ExecutorThread.cpp">
-      <Filter>src\Miscellaneous</Filter>
-    </ClCompile>
     <ClCompile Include="..\src\misc\EquipLayoutFrame.cpp">
       <Filter>src\Miscellaneous</Filter>
     </ClCompile>
@@ -663,9 +660,6 @@
       <Filter>include\Sprites</Filter>
     </ClInclude>
     <ClInclude Include="..\src\misc\BaseDataViewModel.h">
-      <Filter>include\Miscellaneous</Filter>
-    </ClInclude>
-    <ClInclude Include="..\src\misc\ExecutorThread.h">
       <Filter>include\Miscellaneous</Filter>
     </ClInclude>
     <ClInclude Include="..\src\misc\EquipLayoutFrame.h">

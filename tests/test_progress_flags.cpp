@@ -68,8 +68,12 @@ TEST(ProgressFlags, UnloadedModelRejectsEdits)
 TEST(ProgressFlags, EditsStayWithinQuestAndByteBounds)
 {
 	const auto* root = std::getenv("LANDSTALKER_DISASM_PATH");
-	if (!root) GTEST_SKIP() << "Missing disassembly fixture";
-	auto gd = std::make_shared<Landstalker::GameData>(std::filesystem::path(root) / "landstalker_us.asm");
+	if (!root || !*root) GTEST_SKIP() << "Missing disassembly fixture";
+	const std::filesystem::path project(root);
+	if (std::filesystem::exists(project / "metadata/rom_assets.csv") &&
+		!std::filesystem::exists(project / "assets_packed"))
+		GTEST_SKIP() << "Disassembly assets have not been extracted";
+	auto gd = std::make_shared<Landstalker::GameData>(project / "landstalker_us.asm");
 	ASSERT_TRUE(gd->IsReady());
 	auto table = gd->GetScriptData()->GetProgressFlagsFuncs();
 	ASSERT_TRUE(table);

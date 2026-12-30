@@ -1,5 +1,11 @@
 #include <main/MainFrame.h>
 #include <main/AssemblyAssets.h>
+#include <landstalker/main/AssetExport.h>
+#include <landstalker/main/AssetImport.h>
+#include <wx/wfstream.h>
+#include <wx/zipstrm.h>
+#include <zlib.h>
+#include <wx/stopwatch.h>
 
 #include <fstream>
 #include <sstream>
@@ -13,6 +19,7 @@
 #include <future>
 
 #include <wx/wx.h>
+#include <wx/wupdlock.h>
 #include <wx/filename.h>
 #include <wx/aboutdlg.h>
 #include <wx/dcclient.h>
@@ -44,6 +51,9 @@ MainFrame::MainFrame(wxWindow* parent, const std::string& filename)
       m_g(nullptr)
 {
     Freeze();
+    m_mnu_save_assets = m_mnu_file->Insert(3, wxID_ANY, _("Save Assets &ZIP..."),
+        _("Export the current project as a Landstalker engine assets archive"));
+    Bind(wxEVT_MENU, &MainFrame::OnSaveAssets, this, m_mnu_save_assets->GetId());
     m_imgs = new ImageList();
     m_imgs32 = new ImageList(true);
     wxGridSizer* sizer = new wxGridSizer(1);
@@ -124,22 +134,27 @@ MainFrame::MainFrame(wxWindow* parent, const std::string& filename)
         navbar->Add(m_asset_manager, 0);
         m_panel_browser->GetSizer()->Insert(0, navbar, 0, wxLEFT | wxTOP | wxBOTTOM, 4);
         m_panel_browser->Layout();
+        m_browser->Bind(wxEVT_TREE_SEL_CHANGED, [this](wxTreeEvent& event) {
+            UpdateAssetButtons();
+            event.Skip();
+        });
         UpdateNavButtons();
         UpdateAssetButtons();
     }
 
     SetMode(Mode::NONE);
     m_mnu_save_as_asm->Enable(false);
+    m_mnu_save_assets->Enable(false);
     m_mnu_save_to_rom->Enable(false);
     m_mnu_save->Enable(false);
     m_mnu_build_asm->Enable(false);
     m_mnu_run_emu->Enable(false);
     Thaw();
+    InitConfig();
     if (!filename.empty())
     {
         OpenFile(filename.c_str());
     }
-    InitConfig();
 	this->Connect(EVT_STATUSBAR_INIT, wxCommandEventHandler(MainFrame::OnStatusBarInit), nullptr, this);
 	this->Connect(EVT_STATUSBAR_UPDATE, wxCommandEventHandler(MainFrame::OnStatusBarUpdate), nullptr, this);
 	this->Connect(EVT_STATUSBAR_CLEAR, wxCommandEventHandler(MainFrame::OnStatusBarClear), nullptr, this);
@@ -150,7 +165,7 @@ MainFrame::MainFrame(wxWindow* parent, const std::string& filename)
 	this->Connect(wxEVT_PG_CHANGED, wxPropertyGridEventHandler(MainFrame::OnPropertyChange), nullptr, this);
 	this->Connect(EVT_MENU_INIT, wxCommandEventHandler(MainFrame::OnMenuInit), nullptr, this);
 	this->Connect(EVT_MENU_CLEAR, wxCommandEventHandler(MainFrame::OnMenuClear), nullptr, this);
-	this->Connect(wxEVT_COMMAND_MENU_SELECTED, wxMenuEventHandler(MainFrame::OnMenuClick), nullptr, this);
+	this->Connect(wxEVT_COMMAND_MENU_SELECTED, wxCommandEventHandler(MainFrame::OnMenuClick), nullptr, this);
     this->Connect(wxEVT_AUI_PANE_CLOSE, wxAuiManagerEventHandler(MainFrame::OnPaneClose), nullptr, this);
     this->Connect(EVT_GO_TO_NAV_ITEM, wxCommandEventHandler(MainFrame::OnGoToNavItem), nullptr, this);
     this->Connect(EVT_RECORD_NAV_LOCATION, wxCommandEventHandler(MainFrame::OnRecordNavLocation), nullptr, this);
@@ -172,10 +187,11 @@ MainFrame::~MainFrame()
     this->Disconnect(wxEVT_PG_CHANGED, wxPropertyGridEventHandler(MainFrame::OnPropertyChange), nullptr, this);
     this->Disconnect(EVT_MENU_INIT, wxCommandEventHandler(MainFrame::OnMenuInit), nullptr, this);
     this->Disconnect(EVT_MENU_CLEAR, wxCommandEventHandler(MainFrame::OnMenuClear), nullptr, this);
-    this->Disconnect(wxEVT_COMMAND_MENU_SELECTED, wxMenuEventHandler(MainFrame::OnMenuClick), nullptr, this);
+    this->Disconnect(wxEVT_COMMAND_MENU_SELECTED, wxCommandEventHandler(MainFrame::OnMenuClick), nullptr, this);
     this->Disconnect(wxEVT_AUI_PANE_CLOSE, wxAuiManagerEventHandler(MainFrame::OnPaneClose), nullptr, this);
     this->Disconnect(EVT_GO_TO_NAV_ITEM, wxCommandEventHandler(MainFrame::OnGoToNavItem), nullptr, this);
     this->Disconnect(EVT_RECORD_NAV_LOCATION, wxCommandEventHandler(MainFrame::OnRecordNavLocation), nullptr, this);
+    this->Disconnect(EVT_RENAME_NAV_ITEM, wxCommandEventHandler(MainFrame::OnRenameNavItem), nullptr, this);
     this->Disconnect(EVT_DELETE_NAV_ITEM, wxCommandEventHandler(MainFrame::OnDeleteNavItem), nullptr, this);
     this->Disconnect(EVT_ADD_NAV_ITEM, wxCommandEventHandler(MainFrame::OnAddNavItem), nullptr, this);
     this->Disconnect(EVT_REBUILD_NAV_TREE, wxCommandEventHandler(MainFrame::OnRebuildNavTree), nullptr, this);
@@ -254,22 +270,19 @@ void MainFrame::ShowRomOpenWarning()
 void MainFrame::OpenRomFile(const wxString& path)
 {
     ShowRomOpenWarning();
+    if (CloseFiles() != ReturnCode::OK)
+        return;
     try
     {
-        if (CloseFiles() != ReturnCode::OK)
-        {
-            return;
-        }
         OpenLabelsFile(path.ToStdString());
         m_rom.load_from_file(static_cast<std::string>(path));
-        m_g = std::make_shared<Landstalker::GameData>();
+        auto game = std::make_shared<Landstalker::GameData>();
         {
-            auto future = std::async(std::launch::async, [this, &path] { return m_g->Open(m_rom); });
+            auto future = std::async(std::launch::async, [this, game] { return game->Open(m_rom); });
             auto dialog = wxProgressDialog("Opening ROM", "Reading data from ROM", 100, this);
             do
             {
-                wxYield();
-                auto progress = m_g->GetProgress();
+                auto progress = game->GetProgress();
                 dialog.Update(static_cast<int>(5.0 + progress.second * 90.0), progress.first);
 
             } while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready);
@@ -277,19 +290,21 @@ void MainFrame::OpenRomFile(const wxString& path)
             {
                 throw std::runtime_error("Error opening ROM");
             }
-            if (!m_g->IsReady())
+            if (!game->IsReady())
             {
                 throw std::runtime_error("Error opening ROM");
             }
             dialog.Update(99, "Preparing User Interface");
+            m_g = std::move(game);
             this->SetLabel("Landstalker Editor - " + m_rom.get_description());
             m_asmfile = false;
             m_built_rom = path;
             AssemblyBuilderDialog::SetProjectRegion(AssemblyAssets::Region(m_rom));
             InitUI();
+            m_filehistory->AddFileToHistory(path);
         }
     }
-    catch (const std::runtime_error& e)
+    catch (const std::exception& e)
     {
         CloseFiles(true);
         wxMessageBox(e.what());
@@ -325,20 +340,19 @@ void MainFrame::ActivateAssembly(const wxString& path, std::shared_ptr<Landstalk
 
 void MainFrame::OpenAsmFile(const wxString& path)
 {
+    if (CloseFiles() != ReturnCode::OK)
+        return;
     try
     {
-        if (CloseFiles() != ReturnCode::OK)
-        {
-            return;
-        }
         const auto project = std::filesystem::path(path.ToStdString()).parent_path();
         AssemblyBuilderDialog::SetProjectRegionFromAsm(path);
         if (!AssemblyBuilderDialog::PrepareAssemblyAssets(this, path))
             return;
         OpenLabelsFile(project.string());
         ActivateAssembly(path, LoadAssembly(this, path));
+        m_filehistory->AddFileToHistory(path);
     }
-    catch (const std::runtime_error& e)
+    catch (const std::exception& e)
     {
         CloseFiles(true);
         wxMessageBox(e.what());
@@ -347,7 +361,7 @@ void MainFrame::OpenAsmFile(const wxString& path)
 
 void MainFrame::InitUI()
 {
-    Freeze();
+    wxWindowUpdateLocker lock(this);
     m_browser->DeleteAllItems();
     m_browser->SetImageList(m_imgs);
     // The grid is about to be emptied, so first drop every editor's claim on it.
@@ -691,9 +705,16 @@ void MainFrame::InitUI()
 
     SortNavItems(m_browser->GetRootItem());
 
-    m_mnu_save_as_asm->Enable(true);
-    m_mnu_save_to_rom->Enable(true);
-    if (m_asmfile)
+    m_mnu_save_as_asm->Enable(!m_assets);
+    m_mnu_save_assets->Enable(true);
+    m_mnu_save_to_rom->Enable(!m_assets);
+    if (m_assets)
+    {
+        m_mnu_save->Enable(true);
+        m_mnu_build_asm->Enable(false);
+        m_mnu_run_emu->Enable(false);
+    }
+    else if (m_asmfile)
     {
         m_mnu_build_asm->Enable(true);
     }
@@ -701,7 +722,6 @@ void MainFrame::InitUI()
     {
         m_mnu_run_emu->Enable(true);
     }
-    Thaw();
     // Rebuilding the tree drops its selection, so the quick asset buttons go dormant
     // until something is highlighted again.
     UpdateAssetButtons();
@@ -713,8 +733,10 @@ void MainFrame::InitConfig()
     GetRoomEditor()->SetDirectionInputMode(ApplicationPreferencesDialog::LoadDirectionInputMode(m_config));
 }
 
-MainFrame::ReturnCode MainFrame::Save()
+MainFrame::ReturnCode MainFrame::Save() try
 {
+    if (m_assets)
+        return SaveAssets(m_last) ? ReturnCode::OK : ReturnCode::CANCELLED;
     if (m_last_was_asm == true)
     {
         return SaveAsAsm(m_last.ToStdString());
@@ -723,6 +745,11 @@ MainFrame::ReturnCode MainFrame::Save()
     {
         return SaveToRom(m_last.ToStdString());
     }
+}
+catch (const std::exception& e)
+{
+    wxMessageBox(wxString("Failed to save project: ") + e.what(), "Save", wxOK | wxICON_ERROR, this);
+    return ReturnCode::ERR;
 }
 
 MainFrame::ReturnCode MainFrame::SaveLabelsFile(std::string path)
@@ -743,146 +770,132 @@ MainFrame::ReturnCode MainFrame::SaveLabelsFile(std::string path)
 
 MainFrame::ReturnCode MainFrame::SaveAsAsm(std::string path)
 {
-    try
+    if (path.empty())
     {
-        if (path.empty())
+        wxDirDialog dlg(this, "Select Output Directory to Write Assembly...", "", wxDD_DEFAULT_STYLE);
+        if (dlg.ShowModal() != wxID_OK)
         {
-            wxDirDialog dlg(this, "Select Output Directory to Write Assembly...", "", wxDD_DEFAULT_STYLE);
-            if (dlg.ShowModal() != wxID_OK)
-            {
-                return ReturnCode::CANCELLED;
-            }
-            path = dlg.GetPath().ToStdString();
+            return ReturnCode::CANCELLED;
         }
-        if (m_g)
+        path = dlg.GetPath().ToStdString();
+    }
+    if (m_g)
+    {
+        // An editor can be holding an uncommitted edit (e.g. an open in-place cell editor -
+        // reaching this menu item doesn't move focus, so it never commits itself); flush
+        // everything into the game data before it is snapshotted to disk.
+        for (const auto& editor : m_editors)
         {
-            // An editor can be holding an uncommitted edit (e.g. an open in-place cell editor -
-            // reaching this menu item doesn't move focus, so it never commits itself); flush
-            // everything into the game data before it is snapshotted to disk.
-            for (const auto& editor : m_editors)
+            editor.second->CommitPendingEdits();
+        }
+        AssemblyBuilderDialog bdlg(this, path, m_g, AssemblyBuilderDialog::Func::SAVE_ASM,
+            m_asmfile ? nullptr : std::make_shared<Landstalker::Rom>(m_rom));
+        bdlg.ShowModal();
+        if (!bdlg.DidOperationSucceed())
+            return ReturnCode::ERR;
+        SaveLabelsFile(path);
+        const auto source = bdlg.GetSavedAssemblyPath();
+        if (!m_asmfile)
+        {
+            // Keep the ROM session alive until the exported project, including
+            // assembly-only script tables, has loaded successfully.
+            std::shared_ptr<Landstalker::GameData> assembly;
+            try
             {
-                editor.second->CommitPendingEdits();
+                assembly = LoadAssembly(this, source);
             }
-            AssemblyBuilderDialog bdlg(this, path, m_g, AssemblyBuilderDialog::Func::SAVE_ASM,
-                m_asmfile ? nullptr : std::make_shared<Landstalker::Rom>(m_rom));
-            bdlg.ShowModal();
-            if (!bdlg.DidOperationSucceed())
-                return ReturnCode::ERR;
-            SaveLabelsFile(path);
-            const auto source = bdlg.GetSavedAssemblyPath();
-            if (!m_asmfile)
+            catch (const std::exception& error)
             {
-                // Keep the ROM session alive until the exported project, including
-                // assembly-only script tables, has loaded successfully.
-                std::shared_ptr<Landstalker::GameData> assembly;
-                try
-                {
-                    assembly = LoadAssembly(this, source);
-                }
-                catch (const std::exception& error)
-                {
-                    wxMessageBox("The assembly was saved, but could not be opened. "
-                                 "The ROM project is still open.\n\n" + source + "\n" + error.what(),
-                                 "Unable to open saved assembly", wxOK | wxICON_ERROR, this);
-                    return ReturnCode::OK;
-                }
-                CloseFiles(true);
-                AssemblyBuilderDialog::SetProjectRegionFromAsm(source);
-                ActivateAssembly(source, std::move(assembly));
-                m_filehistory->AddFileToHistory(source);
+                wxMessageBox("The assembly was saved, but could not be opened. "
+                             "The ROM project is still open.\n\n" + source + "\n" + error.what(),
+                             "Unable to open saved assembly", wxOK | wxICON_ERROR, this);
+                return ReturnCode::OK;
             }
-            else
-            {
-                // Saving an existing assembly keeps the active editor and selection.
-                m_g->Landstalker::DataManager::Open(std::filesystem::path(path) / m_g->GetAsmFilename().filename());
-                m_last_asm = path;
-            }
-            m_last = path;
-            m_last_was_asm = true;
-            m_mnu_save->Enable(true);
+            CloseFiles(true);
+            AssemblyBuilderDialog::SetProjectRegionFromAsm(source);
+            ActivateAssembly(source, std::move(assembly));
+            m_filehistory->AddFileToHistory(source);
+        }
+        else
+        {
+            // Saving an existing assembly keeps the active editor and selection.
+            m_g->Landstalker::DataManager::Open(std::filesystem::path(path) / m_g->GetAsmFilename().filename());
+            m_last_asm = path;
+        }
+        m_last = path;
+        m_last_was_asm = true;
+        m_mnu_save->Enable(true);
 
-            const auto built = bdlg.GetBuiltRomName();
-            if (!built.empty())
+        const auto built = bdlg.GetBuiltRomName();
+        if (!built.empty())
+        {
+            wxFileName romfile(path, built);
+            if (romfile.FileExists())
             {
-                wxFileName romfile(path, built);
-                if (romfile.FileExists())
-                {
-                    m_built_rom = romfile.GetFullPath();
-                    m_mnu_run_emu->Enable(true);
-                }
+                m_built_rom = romfile.GetFullPath();
+                m_mnu_run_emu->Enable(true);
             }
         }
         return ReturnCode::OK;
-    }
-    catch (const std::exception&)
-    {
-        throw;
     }
     return ReturnCode::ERR;
 }
 
 MainFrame::ReturnCode MainFrame::SaveToRom(std::string path)
 {
-    try
+    if (m_rom.size() == 0)
     {
-        if (m_rom.size() == 0)
+        // No ROM loaded, load one in now
+        wxFileDialog fdlog(this, "Open existing ROM", "", "",
+            "ROM files (*.bin; *.md)|*.bin;*.md|"
+            "All files (*.*)|*.*",
+            wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+        if (fdlog.ShowModal() == wxID_OK)
         {
-            // No ROM loaded, load one in now
-            wxFileDialog fdlog(this, "Open existing ROM", "", "",
-                "ROM files (*.bin; *.md)|*.bin;*.md|"
-                "All files (*.*)|*.*",
-                wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-            if (fdlog.ShowModal() == wxID_OK)
-            {
-                m_rom.load_from_file(fdlog.GetPath().ToStdString());
-            }
-            else
-            {
-                return ReturnCode::CANCELLED;
-            }
+            m_rom.load_from_file(fdlog.GetPath().ToStdString());
         }
-        if (path.empty())
+        else
         {
-            wxFileDialog fdlog(this, "Save new ROM as", "", "",
-                "ROM files (*.bin; *.md)|*.bin;*.md|"
-                "All files (*.*)|*.*",
-                wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-            if (fdlog.ShowModal() != wxID_OK)
-            {
-                return ReturnCode::CANCELLED;
-            }
-            path = fdlog.GetPath().ToStdString();
+            return ReturnCode::CANCELLED;
+        }
+    }
+    if (path.empty())
+    {
+        wxFileDialog fdlog(this, "Save new ROM as", "", "",
+            "ROM files (*.bin; *.md)|*.bin;*.md|"
+            "All files (*.*)|*.*",
+            wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+        if (fdlog.ShowModal() != wxID_OK)
+        {
+            return ReturnCode::CANCELLED;
+        }
+        path = fdlog.GetPath().ToStdString();
+    }
+    if (m_g)
+    {
+        for (const auto& editor : m_editors)
+        {
+            editor.second->CommitPendingEdits();
+        }
+        auto dlg = AssemblyBuilderDialog(this, path, m_g, AssemblyBuilderDialog::Func::INJECT, std::make_shared<Landstalker::Rom>(m_rom));
+        dlg.ShowModal();
+        if (dlg.DidOperationSucceed() && wxFileName(path).Exists())
+        {
             SaveLabelsFile(path);
-        }
-        if (m_g)
-        {
-            for (const auto& editor : m_editors)
+            m_built_rom = path;
+            m_last = path;
+            m_last_was_asm = false;
+            m_mnu_run_emu->Enable(true);
+            m_mnu_save->Enable(true);
+            if (m_g->GetStringData())
             {
-                editor.second->CommitPendingEdits();
-            }
-            auto dlg = AssemblyBuilderDialog(this, path, m_g, AssemblyBuilderDialog::Func::INJECT, std::make_shared<Landstalker::Rom>(m_rom));
-            dlg.ShowModal();
-            if (dlg.DidOperationSucceed() && wxFileName(path).Exists())
-            {
-                m_last_rom = path;
-                m_built_rom = path;
-                m_last = path;
-                m_last_was_asm = false;
-                m_mnu_run_emu->Enable(true);
-                m_mnu_save->Enable(true);
-                if (m_g->GetStringData())
-                {
-                    auto charset_path = std::filesystem::path(path);
-                    charset_path.replace_filename(charset_path.stem().string() + "_charset.yaml");
-                    m_g->GetStringData()->SaveCharsets(charset_path);
-                }
+                auto charset_path = std::filesystem::path(path);
+                charset_path.replace_filename(charset_path.stem().string() + "_charset.yaml");
+                if (!m_g->GetStringData()->SaveCharsets(charset_path))
+                    throw std::runtime_error("Could not save " + charset_path.string());
             }
             return ReturnCode::OK;
         }
-    }
-    catch (const std::exception&)
-    {
-        throw;
     }
     return ReturnCode::ERR;
 }
@@ -939,23 +952,23 @@ void MainFrame::OnStatusBarClick(wxMouseEvent& event)
 void MainFrame::OnPropertiesInit(wxCommandEvent& event)
 {
 	EditorFrame* frame = static_cast<EditorFrame*>(event.GetClientData());
-    m_properties->Freeze();
-	frame->InitProperties(*this->m_properties);
-    m_properties->Thaw();
+    if (!frame || frame != m_activeEditor)
+        return;
+    wxWindowUpdateLocker lock(m_properties);
+    frame->InitProperties(*this->m_properties);
 	event.Skip();
 }
 
 void MainFrame::OnPropertiesUpdate(wxCommandEvent& event)
 {
 	EditorFrame* frame = static_cast<EditorFrame*>(event.GetClientData());
-    if (frame && m_properties->GetGrid())
+    if (frame && frame == m_activeEditor && m_properties->GetGrid())
     {
         // Freeze only the property pane. Freezing the whole frame forces a complete
         // repaint - navigation tree included - on every thaw, which showed up as the
         // browser flashing each time an editor refreshed its properties.
-        m_properties->Freeze();
+        wxWindowUpdateLocker lock(m_properties);
         frame->UpdateProperties(*this->m_properties);
-        m_properties->Thaw();
     }
 	event.Skip();
 }
@@ -963,9 +976,10 @@ void MainFrame::OnPropertiesUpdate(wxCommandEvent& event)
 void MainFrame::OnPropertiesClear(wxCommandEvent& event)
 {
 	EditorFrame* frame = static_cast<EditorFrame*>(event.GetClientData());
-    m_properties->Freeze();
-	frame->ClearProperties(*this->m_properties);
-    m_properties->Thaw();
+    if (!frame)
+        return;
+    wxWindowUpdateLocker lock(m_properties);
+    frame->ClearProperties(*this->m_properties);
 	event.Skip();
 }
 
@@ -983,26 +997,31 @@ void MainFrame::OnMenuInit(wxCommandEvent& event)
 	EditorFrame* frame = static_cast<EditorFrame*>(event.GetClientData());
     // Freeze only the editor host: the toolbars being rebuilt live inside it, and thawing
     // the whole frame repainted the navigation tree - the visible flash on editor open.
-    m_mainwin->Freeze();
-	frame->InitMenu(*this->m_menubar, *m_imgs);
-    m_mainwin->Thaw();
+    if (!frame || frame != m_activeEditor)
+        return;
+    wxWindowUpdateLocker lock(m_mainwin);
+    frame->InitMenu(*this->m_menubar, *m_imgs);
 	event.Skip();
 }
 
 void MainFrame::OnMenuClear(wxCommandEvent& event)
 {
 	EditorFrame* frame = static_cast<EditorFrame*>(event.GetClientData());
-    m_mainwin->Freeze();
-	frame->ClearMenu(*this->m_menubar);
-    m_mainwin->Thaw();
+    if (!frame)
+        return;
+    wxWindowUpdateLocker lock(m_mainwin);
+    frame->ClearMenu(*this->m_menubar);
 	event.Skip();
 }
 
-void MainFrame::OnMenuClick(wxMenuEvent& event)
+void MainFrame::OnMenuClick(wxCommandEvent& event)
 {
 	if (m_activeEditor != nullptr)
 	{
-		m_activeEditor->OnMenuClick(event);
+        // Editor callbacks use wxMenuEvent, while wxEVT_MENU delivers wxCommandEvent.
+        wxMenuEvent menuEvent(wxEVT_MENU, event.GetId());
+        menuEvent.SetEventObject(event.GetEventObject());
+        m_activeEditor->OnMenuClick(menuEvent);
 	}
 	event.Skip();
 }
@@ -1011,11 +1030,11 @@ void MainFrame::OnPaneClose(wxAuiManagerEvent& event)
 {
 	if (m_activeEditor != nullptr)
 	{
-        Freeze();
-		auto* pane = event.GetPane();
+        auto* pane = event.GetPane();
+        if (!pane)
+            return;
 		pane->Hide();
 		m_activeEditor->UpdateUI();
-        Thaw();
 	}
 	event.Skip();
 }
@@ -1028,7 +1047,9 @@ void MainFrame::OnGoToNavItem(wxCommandEvent& event)
 void MainFrame::OnRenameNavItem(wxCommandEvent& event)
 {
     std::wstring combined(event.GetString().ToStdWstring());
-    int pos = combined.find_first_of(L'\1');
+    const auto pos = combined.find(L'\1');
+    if (pos == std::wstring::npos || pos == 0 || pos + 1 == combined.size())
+        return;
     std::wstring new_path(combined.substr(0, pos));
     std::wstring old_path(combined.substr(pos + 1));
     
@@ -1388,6 +1409,8 @@ void MainFrame::ShowSpriteAssetManager(const AssetSelection& sel, AssetAction ac
 
 std::optional<wxTreeItemId> MainFrame::FindNavItem(const std::wstring& path)
 {
+    if (path.empty() || !m_browser->GetRootItem().IsOk())
+        return std::nullopt;
     std::wistringstream ss(path);
     wxTreeItemIdValue cookie;
     std::wstring name;
@@ -1421,15 +1444,16 @@ std::optional<wxTreeItemId> MainFrame::InsertNavItem(const std::wstring& path, i
     static const int CLOSED_FOLDER_ICON = m_imgs->GetIdx("closed_folder");
     static const int OPEN_FOLDER_ICON = m_imgs->GetIdx("open_folder");
 
+    if (path.empty() || !m_browser->GetRootItem().IsOk())
+        return std::nullopt;
     std::wistringstream ss(path);
     wxTreeItemIdValue cookie;
     std::wstring name;
     auto parent = m_browser->GetRootItem();
     auto child = parent;
-    if (FindNavItem(path))
+    if (auto existing = FindNavItem(path))
     {
-        // Already exists
-        return FindNavItem(path);
+        return existing;
     }
     while (std::getline(ss, name, L'/'))
     {
@@ -1563,21 +1587,34 @@ bool MainFrame::AddNavItem(const std::wstring& path, int image, const TreeNodeDa
         RevealNavItem(*item);
         ProcessSelectedBrowserItem(*item);
     }
-    return true;
+    return item.has_value();
 }
 
 bool MainFrame::DeleteNavItem(const std::wstring& path)
 {
-    if (*FindNavItem(path) == m_browser->GetSelection())
+    const auto item = FindNavItem(path);
+    if (!item)
+        return false;
+    // A sibling survives pruning empty ancestors. Never select an invalid last row.
+    wxTreeItemId next;
+    if (*item == m_browser->GetSelection())
     {
-        m_browser->SelectItem(m_browser->GetNextVisible(m_browser->GetSelection()));
+        next = m_browser->GetNextSibling(*item);
+        if (!next.IsOk())
+            next = m_browser->GetPrevSibling(*item);
     }
-    return RemoveNavItem(path);
+    if (!RemoveNavItem(path))
+        return false;
+    if (next.IsOk())
+        m_browser->SelectItem(next);
+    UpdateAssetButtons();
+    return true;
 }
 
 std::wstring MainFrame::GetNavItemParent(const std::wstring& path)
 {
-    return path.substr(0, path.find_last_of(L'/'));
+    const auto slash = path.find_last_of(L'/');
+    return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
 }
 
 std::optional<wxTreeItemId> MainFrame::ResolveNavItem(const std::wstring& path)
@@ -1644,7 +1681,7 @@ std::wstring MainFrame::GetNavItemPath(const wxTreeItemId& item)
 
 void MainFrame::OnRecordNavLocation(wxCommandEvent& event)
 {
-    if (!m_nav_navigating)
+    if (m_g && !m_nav_navigating)
     {
         PushNavHistory({ event.GetString().ToStdWstring(), event.GetInt() });
     }
@@ -1720,9 +1757,9 @@ void MainFrame::UpdateNavButtons()
 void MainFrame::ShowEditor(EditorType editor)
 {
     // Editor swapping only touches children of the editor host panel.
-    m_mainwin->Freeze();
     if (!m_editors.at(editor)->IsShown())
     {
+        wxWindowUpdateLocker lock(m_mainwin);
         m_activeEditor = m_editors.at(editor);
         for (const auto& ed : m_editors)
         {
@@ -1736,7 +1773,6 @@ void MainFrame::ShowEditor(EditorType editor)
         this->m_mainwin->GetSizer()->Add(m_activeEditor, 1, wxALL | wxEXPAND);
         this->m_mainwin->GetSizer()->Layout();
     }
-    m_mainwin->Thaw();
 }
 
 void MainFrame::HideAllEditors()
@@ -1766,7 +1802,8 @@ MainFrame::ReturnCode MainFrame::CloseFiles(bool force)
             }
         }
     }
-    Freeze();
+    wxWindowUpdateLocker lock(this);
+    m_activeEditor = nullptr;
     m_statusEditor = nullptr;
     for (const auto& editor : m_editors)
     {
@@ -1777,25 +1814,29 @@ MainFrame::ReturnCode MainFrame::CloseFiles(bool force)
         editor.second->ClearProperties(*m_properties);
     }
     m_browser->DeleteAllItems();
-    m_browser->SetImageList(m_imgs);
     m_properties->GetGrid()->Clear();
+    m_assets.reset();
     m_g.reset();
     // The visited-item history belongs to the file being closed.
     m_nav_history.clear();
     m_nav_pos = -1;
+    m_nav_navigating = false;
     UpdateNavButtons();
     SetMode(Mode::NONE);
     this->SetLabel("Landstalker Editor");
     m_mnu_save_as_asm->Enable(false);
+    m_mnu_save_assets->Enable(false);
     m_mnu_save_to_rom->Enable(false);
     m_mnu_save->Enable(false);
     m_mnu_build_asm->Enable(false);
     m_mnu_run_emu->Enable(false);
     m_last.clear();
     m_last_asm.clear();
-    m_last_rom.clear();
+    m_rom = Landstalker::Rom();
+    m_asmfile = false;
+    m_last_was_asm = false;
+    UpdateAssetButtons();
     m_built_rom.clear();
-    Thaw();
     return ReturnCode::OK;
 }
 
@@ -1806,6 +1847,19 @@ bool MainFrame::CheckForFileChanges()
         for (const auto& editor : m_editors)
         {
             editor.second->CommitPendingEdits();
+        }
+    }
+    if (m_assets)
+    {
+        try
+        {
+            wxBusyCursor cursor;
+            return m_assets->Modified(Landstalker::AssetExport(m_g, m_asmfile ? nullptr : &m_rom));
+        }
+        catch (const std::exception&)
+        {
+            // An unrepresentable edit must still trigger the save prompt.
+            return true;
         }
     }
     if (m_g && m_g->HasBeenModified())
@@ -1837,14 +1891,160 @@ bool MainFrame::CheckForFileChanges()
     return false;
 }
 
+static Landstalker::AssetImport::Files ReadAssetZip(const wxString& path)
+{
+    wxFileInputStream input(path);
+    if (!input.IsOk()) throw std::runtime_error("Could not read the ZIP file.");
+    wxZipInputStream zip(input);
+    // Bound both directory size and actual decompressed bytes. No entry is
+    // extracted to disk, including files the editor does not interpret.
+    const int count = zip.GetTotalEntries();
+    if (count < 1 || count > 65535) throw std::runtime_error("Invalid or oversized ZIP directory.");
+    Landstalker::AssetImport::Files files;
+    std::set<wxString> names;
+    std::size_t remaining = 256 * 1024 * 1024;
+    for (int i = 0; i < count; ++i)
+    {
+        std::unique_ptr<wxZipEntry> entry(zip.GetNextEntry());
+        if (!entry) throw std::runtime_error("Incomplete ZIP directory.");
+        if (entry->IsDir()) continue;
+        const auto name = entry->GetInternalName();
+        if (name.empty() || name.size() > 1024 || name.StartsWith("/") || name.Contains("\\") ||
+            name.Contains(":") || name.Contains("//") || ("/" + name + "/").Contains("/../") ||
+            ("/" + name + "/").Contains("/./") || !names.insert(name.Lower()).second)
+            throw std::runtime_error("Invalid or duplicate ZIP entry: " + name.ToStdString());
+        if (entry->GetFlags() & wxZIP_ENCRYPTED)
+            throw std::runtime_error("Encrypted ZIP entries are unsupported.");
+        const auto size = entry->GetSize();
+        if (size < 0 || size > 64 * 1024 * 1024 || static_cast<std::size_t>(size) > remaining)
+            throw std::runtime_error("Assets ZIP exceeds the import size limit.");
+        auto& data = files[name.ToStdString(wxConvUTF8)];
+        data.resize(static_cast<std::size_t>(size));
+        remaining -= data.size();
+        // miniz can store small files with a zero local size and a trailing
+        // descriptor. wxZipInputStream uses that zero as the stored length.
+        // OpenEntry positions the seekable input just after the local header.
+        if (entry->GetMethod() == wxZIP_METHOD_STORE && (entry->GetFlags() & wxZIP_SUMS_FOLLOW))
+        {
+            const auto crc = entry->GetCrc();
+            if (entry->GetCompressedSize() != size || !zip.OpenEntry(*entry) ||
+                (size && input.Read(data.data(), data.size()).LastRead() != data.size()) ||
+                crc32(0, data.data(), static_cast<uInt>(data.size())) != crc || !zip.CloseEntry())
+                throw std::runtime_error("Corrupt stored ZIP entry: " + name.ToStdString());
+            continue;
+        }
+        if (size && zip.Read(data.data(), data.size()).LastRead() != data.size())
+            throw std::runtime_error("Incomplete ZIP entry: " + name.ToStdString());
+        // Read to EOF even for empty members to check the CRC and actual size.
+        char extra;
+        if (zip.Read(&extra, 1).LastRead() || !zip.Eof() || !zip.CloseEntry())
+            throw std::runtime_error("Corrupt ZIP entry: " + name.ToStdString());
+    }
+    return files;
+}
+
+void MainFrame::OpenAssets(const wxString& path, wxString base)
+{
+    bool closed = false;
+    try
+    {
+        auto project = std::make_unique<Landstalker::AssetImport>(ReadAssetZip(path));
+        if (base.empty())
+        {
+            const wxString region = wxString::FromUTF8(project->Region());
+            wxFileDialog pick(this, _("Select matching base ROM or assembly") +
+                (region.empty() ? wxString() : " (" + region + ")"),
+                m_config->Read("/assets/base_directory", wxEmptyString), "",
+                _("Base ROM or assembly (*.bin; *.md; *.sgd; *.asm)|*.bin;*.md;*.sgd;*.asm|All files (*.*)|*.*"),
+                wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+            if (pick.ShowModal() != wxID_OK) return;
+            base = pick.GetPath();
+        }
+        const bool assembly = wxFileName(base).GetExt().CmpNoCase("asm") == 0;
+        if (!assembly)
+        {
+            using Offsets = Landstalker::RomOffsets;
+            wxFileInputStream rom(base);
+            std::string date(Offsets::BUILD_DATE_LENGTH, 0);
+            if (!rom.IsOk() || rom.GetLength() != Offsets::EXPECTED_SIZE ||
+                rom.SeekI(Offsets::BUILD_DATE_BEGIN) == wxInvalidOffset ||
+                rom.Read(date.data(), date.size()).LastRead() != date.size() ||
+                !Offsets::GetRegionFromReleaseDate(date))
+                throw std::runtime_error("Select a standard Landstalker ROM or the main assembly file.");
+            auto region = Offsets::GetRegionName(*Offsets::GetRegionFromReleaseDate(date));
+            if (!project->Region().empty() && region != project->Region())
+                throw std::runtime_error("The ROM does not match the archive region.");
+        }
+        if (CloseFiles() != ReturnCode::OK) return;
+        closed = true;
+        if (assembly)
+        {
+            AssemblyBuilderDialog::SetProjectRegionFromAsm(base);
+            if (!AssemblyBuilderDialog::PrepareAssemblyAssets(this, base)) return;
+        }
+        OpenLabelsFile((assembly ? wxFileName(base).GetPath() : base).ToStdString());
+        auto game = std::make_shared<Landstalker::GameData>();
+        {
+            wxProgressDialog dialog(_("Opening Assets ZIP"), _("Loading base project..."), 100, this);
+            auto work = std::async(std::launch::async, [&, source = base.ToStdString()] {
+                if (assembly)
+                    game->Open(std::filesystem::path(source));
+                else
+                {
+                    m_rom.load_from_file(source);
+                    game->Open(m_rom);
+                }
+                project->Apply(game, assembly ? nullptr : &m_rom);
+            });
+            while (work.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
+                dialog.Pulse(_("Loading base project and applying assets..."));
+            work.get();
+        }
+        m_config->Write("/assets/base_directory", wxFileName(base).GetPath());
+        m_g = std::move(game);
+        m_assets = std::move(project);
+        m_asmfile = assembly;
+        m_last = path;
+        SetLabel("Landstalker Editor - " + path);
+        InitUI();
+        m_filehistory->AddFileToHistory(path);
+        if (!m_assets->Preserved().empty())
+        {
+            wxString details;
+            unsigned shown = 0;
+            for (const auto& file : m_assets->Preserved())
+            {
+                if (++shown > 10) { details += "\n..."; break; }
+                details += "\n" + wxString::FromUTF8(file);
+            }
+            wxMessageBox(_("These archive changes are preserved in the ZIP but unavailable in the native editors. "
+                           "The editors show base data for those files.\n") + details,
+                         _("Archive-only assets"), wxOK | wxICON_INFORMATION, this);
+        }
+    }
+    catch (const std::exception& e)
+    {
+        if (closed) CloseFiles(true);
+        wxMessageBox(wxString::FromUTF8(e.what()), _("Unable to open assets ZIP"), wxOK | wxICON_ERROR, this);
+    }
+}
+
 void MainFrame::OpenFile(const wxString& path)
 {
+    if (!wxFileExists(path))
+    {
+        wxMessageBox("File not found: " + path, "Open project", wxOK | wxICON_ERROR, this);
+        return;
+    }
     auto path_obj = std::filesystem::path(path.ToStdString());
     auto extension = path_obj.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
         [](const unsigned char i) { return std::tolower(i); });
-    m_filehistory->AddFileToHistory(path);
-    if (extension == ".asm")
+    if (extension == ".zip")
+    {
+        OpenAssets(path);
+    }
+    else if (extension == ".asm")
     {
         OpenAsmFile(path);
     }
@@ -1872,7 +2072,8 @@ void MainFrame::OpenLabelsFile(std::string path)
 void MainFrame::OnOpen(wxCommandEvent& event)
 {
     wxFileDialog fdlog(this, "Open file", "", "",
-        "All compatible files (*.bin; *.md; landstalker*.asm)|landstalker*.asm;*.bin;*.md|"
+        "All compatible files (*.bin; *.md; landstalker*.asm; *.zip)|landstalker*.asm;*.bin;*.md;*.zip|"
+        "Landstalker assets ZIP (*.zip)|*.zip|"
         "ROM files (*.bin; *.md)|*.bin;*.md|"
         "Top-level assembler file (landstalker*.asm)|landstalker*.asm|"
         "All files (*.*)|*.*",
@@ -1882,6 +2083,94 @@ void MainFrame::OnOpen(wxCommandEvent& event)
         OpenFile(fdlog.GetPath());
     }
     event.Skip();
+}
+
+void MainFrame::OnSaveAssets(wxCommandEvent&)
+{
+    if (!m_g)
+        return;
+    wxFileDialog dialog(this, _("Save Assets ZIP"), "", "landstalker_assets.zip",
+        _("Assets archives (*.zip)|*.zip"), wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dialog.ShowModal() != wxID_OK)
+        return;
+
+    wxFileName file(dialog.GetPath());
+    if (!file.HasExt())
+    {
+        file.SetExt("zip");
+        if (file.FileExists() && wxMessageBox(file.GetFullPath() + _(" already exists. Replace it?"),
+            _("Save Assets ZIP"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+            return;
+    }
+    if (file.GetExt().CmpNoCase("zip") != 0)
+    {
+        wxMessageBox(_("Choose a file with the .zip extension."), _("Save Assets ZIP"), wxOK | wxICON_ERROR, this);
+        return;
+    }
+    try
+    {
+        SaveAssets(file.GetFullPath());
+    }
+    catch (const std::exception& e)
+    {
+        wxMessageBox(wxString::FromUTF8(e.what()), _("Unable to save assets ZIP"), wxOK | wxICON_ERROR, this);
+    }
+}
+
+bool MainFrame::SaveAssets(const wxString& path)
+{
+    for (const auto& editor : m_editors)
+        editor.second->CommitPendingEdits();
+
+    wxProgressDialog progress(_("Save Assets ZIP"), _("Exporting project assets..."), 100, this,
+        wxPD_APP_MODAL | wxPD_CAN_ABORT | wxPD_AUTO_HIDE);
+    wxStopWatch elapsed;
+    wxTempFileOutputStream file(path);
+    if (!file.IsOk())
+        throw std::runtime_error("Could not open the output file.");
+    Landstalker::AssetImport::Files snapshot;
+    struct Cancelled {};
+    try
+    {
+        wxZipOutputStream zip(file);
+        const wxDateTime timestamp(1, wxDateTime::Jan, 1980);
+        const Landstalker::AssetExport current(m_g, m_asmfile ? nullptr : &m_rom);
+        auto write = [&](const std::string& name, const std::vector<uint8_t>& data) {
+            if (elapsed.Time() >= 100)
+            {
+                if (!progress.Pulse())
+                    throw Cancelled{};
+                elapsed.Start();
+            }
+            if (!zip.PutNextEntry(wxString::FromUTF8(name), timestamp, data.size()) ||
+                (!data.empty() && zip.Write(data.data(), data.size()).LastWrite() != data.size()) ||
+                !zip.CloseEntry())
+                throw std::runtime_error("Could not write " + name);
+        };
+        if (m_assets)
+        {
+            snapshot = m_assets->Capture(current);
+            m_assets->Write(snapshot, write);
+        }
+        else
+            current.Export(write);
+        if (!zip.Close())
+            throw std::runtime_error("Could not finish the ZIP archive.");
+    }
+    catch (const Cancelled&)
+    {
+        return false; // The temporary stream discards the incomplete archive.
+    }
+    if (!file.Commit())
+        throw std::runtime_error("Could not replace the output file.");
+    if (m_assets)
+    {
+        m_assets->Saved(std::move(snapshot));
+        m_last = path;
+        SetLabel("Landstalker Editor - " + path);
+        m_filehistory->AddFileToHistory(path);
+    }
+    return true;
 }
 
 void MainFrame::OnSaveAsAsm(wxCommandEvent& event)
@@ -1997,9 +2286,12 @@ void MainFrame::RevealNavItem(const wxTreeItemId& item)
 
 void MainFrame::OnMRUFile(wxCommandEvent& event)
 {
-    wxString f(m_filehistory->GetHistoryFile(event.GetId() - wxID_FILE1));
-    if (!f.empty())
-        OpenFile(f);
+    const auto index = static_cast<size_t>(event.GetId() - wxID_FILE1);
+    if (index < m_filehistory->GetCount())
+    {
+        const wxString path = m_filehistory->GetHistoryFile(index);
+        OpenFile(path);
+    }
 }
 
 void MainFrame::SetMode(const Mode& mode)
@@ -2039,8 +2331,8 @@ void MainFrame::RefreshEditor()
         break;
     case Mode::ROOMMAP:
         // Display room map
-        GetRoomEditor()->SetRoomNum(m_seldata & 0xFFFF);
         ShowEditor(EditorType::MAP_VIEW);
+        GetRoomEditor()->SetRoomNum(m_seldata & 0xFFFF);
         break;
     case Mode::SPRITE:
         // Display sprite
@@ -2182,14 +2474,17 @@ ImageList& MainFrame::GetImageList()
 void MainFrame::OnBrowserSelect(wxTreeEvent& event)
 {
     ProcessSelectedBrowserItem(event.GetItem());
-    UpdateAssetButtons();
     event.Skip();
 }
 
 void MainFrame::ProcessSelectedBrowserItem(const wxTreeItemId& item, int data)
 {
+    if (!m_g || !item.IsOk())
+        return;
+    auto* item_data = static_cast<TreeNodeData*>(m_browser->GetItemData(item));
+    if (!item_data || item_data->GetNodeType() == TreeNodeData::Node::BASE)
+        return;
     m_selname = m_browser->GetItemText(item);
-    TreeNodeData* item_data = static_cast<TreeNodeData*>(m_browser->GetItemData(item));
     m_seldata = item_data->GetValue();
     m_extradata = data;
     switch (item_data->GetNodeType())
@@ -2293,7 +2588,7 @@ void MainFrame::ProcessSelectedBrowserItem(const wxTreeItemId& item, int data)
     }
     // Record the visit for the back/forward buttons - only real items (folders are BASE), and
     // not while a back/forward move is itself replaying a visit.
-    if (!m_nav_navigating && item_data->GetNodeType() != TreeNodeData::Node::BASE)
+    if (!m_nav_navigating)
     {
         PushNavHistory({ GetNavItemPath(item), -1 });
     }

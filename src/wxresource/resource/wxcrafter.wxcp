@@ -801,7 +801,7 @@
 											"border":	5,
 											"gbSpan":	"1,1",
 											"gbPosition":	"0,0",
-											"m_styles":	["wxTR_DEFAULT_STYLE", "wxTR_HIDE_ROOT", "wxFULL_REPAINT_ON_RESIZE"],
+											"m_styles":	["wxTR_DEFAULT_STYLE", "wxTR_HIDE_ROOT"],
 											"m_sizerFlags":	["wxALL", "wxLEFT", "wxRIGHT", "wxTOP", "wxBOTTOM", "wxEXPAND"],
 											"m_properties":	[{
 													"type":	"winid",

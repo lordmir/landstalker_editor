@@ -6,7 +6,6 @@ target_sources(${MODULE_NAME} PRIVATE
     "CodeEditorCtrl.cpp"
     "DamageConstantsFrame.cpp"
     "EquipLayoutFrame.cpp"
-    "ExecutorThread.cpp"
     "FridayAnimationFrame.cpp"
     "InputScriptDialog.cpp"
     "InputTableFrame.cpp"

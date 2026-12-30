@@ -102,7 +102,6 @@ GLCanvas::~GLCanvas() {
 void GLCanvas::SetRoomNum(uint16_t roomnum) {
     if (!m_gd || !m_gd->GetRoomData() || roomnum >= m_gd->GetRoomData()->GetRoomCount()) return;
     if (m_initialized && m_current_room == roomnum) {
-        SetFocus();
         Refresh();
         return;
     }
@@ -112,7 +111,6 @@ void GLCanvas::SetRoomNum(uint16_t roomnum) {
         return;
     }
     LoadRoom(roomnum);
-    SetFocus();
     Refresh();
 }
 

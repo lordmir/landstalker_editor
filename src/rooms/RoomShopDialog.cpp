@@ -164,15 +164,15 @@ RoomShopDialog::RoomShopDialog(wxWindow* parent, std::shared_ptr<Landstalker::Ga
 	auto* right = new wxBoxSizer(wxVERTICAL);
 
 	m_shop_panel = new wxPanel(this, wxID_ANY);
-	auto* shop_sizer = new wxFlexGridSizer(2, 3, 4);
-	shop_sizer->Add(new wxStaticText(m_shop_panel, wxID_ANY, "Markup %:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
+	auto* shop_sizer = new wxBoxSizer(wxHORIZONTAL);
+	shop_sizer->Add(new wxStaticText(m_shop_panel, wxID_ANY, "Markup %:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
 	m_markup = new wxSpinCtrlDouble(m_shop_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, -100.0, 1493.75, 0.0, 6.25);
-	shop_sizer->Add(m_markup);
-	shop_sizer->Add(new wxStaticText(m_shop_panel, wxID_ANY, "Lifestock Markup %:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
+	shop_sizer->Add(m_markup, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(16));
+	shop_sizer->Add(new wxStaticText(m_shop_panel, wxID_ANY, "Lifestock Markup %:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
 	m_lifestock_markup = new wxSpinCtrlDouble(m_shop_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, -100.0, 1493.75, 0.0, 6.25);
-	shop_sizer->Add(m_lifestock_markup, 0);
+	shop_sizer->Add(m_lifestock_markup, 0, wxALIGN_CENTER_VERTICAL);
 	m_markup->SetDigits(2);
 	m_lifestock_markup->SetDigits(2);
 	m_shop_panel->SetSizer(shop_sizer);

@@ -9,12 +9,11 @@
 #include <wx/dir.h>
 #include <wx/filename.h>
 #include <wx/filepicker.h>
-#include <wx/msgqueue.h>
-#include <wx/thread.h>
+#include <wx/timer.h>
 #include <wx/process.h>
 #include <wx/config.h>
 #include <landstalker/main/GameData.h>
-#include <misc/ExecutorThread.h>
+#include <wx/stream.h>
 
 class AssemblyBuilderDialog : public wxDialog
 {
@@ -108,16 +107,14 @@ private:
     void OnOK(wxCommandEvent& evt);
     void OnProcessComplete(wxProcessEvent& evt);
     void HandleProcessComplete(int exit_code);
-    void OnThreadInput(wxThreadEvent& evt);
+    void DrainOutput(bool finished);
 
     bool Assemble(bool post_save);
-    bool Build(bool post_save);
     bool Inject(bool post_save);
-    bool Run();
 
     void Log(const wxString& str, const wxColor& colour = *wxBLACK);
 
-    bool JoinThread();
+    bool StartCommand(const wxString& cmd);
     void Abandon();
 
     BuildSettings ResolveBuildSettings();
@@ -134,8 +131,8 @@ private:
     void MakeBusy();
     void MakeIdle();
 
-    wxThread* m_execThread;
-    wxMessageQueue<ExecutorThread::ThreadMessage> m_msgQueue;
+    wxTimer m_output_timer;
+    std::unique_ptr<wxProcess> m_process;
     wxTextCtrl* m_logctrl;
     wxButton* m_ok;
     Step m_step;
@@ -143,7 +140,6 @@ private:
     wxString m_dir;
     std::shared_ptr<Landstalker::Rom> m_rom;
     Func m_fn;
-    wxConfig* m_config;
     bool m_operation_succeeded;
     std::deque<wxString> m_build_queue;
     wxString m_built_rom_name;

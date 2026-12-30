@@ -37,7 +37,7 @@ void EditorFrame::InitStatusBar(wxStatusBar& /*status*/) const
 
 void EditorFrame::UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const
 {
-	if (status.GetFieldsCount() > evt.GetInt())
+	if (evt.GetInt() >= 0 && status.GetFieldsCount() > evt.GetInt())
 	{
 		status.SetStatusText(evt.GetString(), evt.GetInt());
 	}
@@ -103,8 +103,11 @@ void EditorFrame::ClearMenu(wxMenuBar& /*menu*/) const
 	{
 		tb.second->Hide();
 		auto* mgr = wxAuiManager::GetManager(tb.second->GetParent());
-		mgr->DetachPane(tb.second);
-		mgrs.insert(mgr);
+		if (mgr)
+		{
+			mgr->DetachPane(tb.second);
+			mgrs.insert(mgr);
+		}
 		tb.second->Destroy();
 	}
 	m_toolbars.clear();
@@ -112,7 +115,6 @@ void EditorFrame::ClearMenu(wxMenuBar& /*menu*/) const
 	{
 		mgr->Update();
 	}
-	this->GetParent()->Refresh(true);
 }
 
 void EditorFrame::OnMenuClick(wxMenuEvent&)
@@ -166,10 +168,14 @@ void EditorFrame::CheckMenuItem(int id, bool checked) const
 void EditorFrame::CheckToolbarItem(const std::string& name, int id, bool checked) const
 {
 	auto* tb = GetToolbar(name);
-	if (tb != nullptr)
+	if (tb && tb->GetToolToggled(id) != checked)
 	{
+		auto* tool = tb->FindTool(id);
+		// Selecting a radio tool also changes its neighbours.
+		if (!tool || !tool->CanBeToggled() || (tool->GetKind() == wxITEM_RADIO && !checked))
+			return;
 		tb->ToggleTool(id, checked);
-		tb->Refresh();
+		tb->Refresh(false);
 	}
 }
 
@@ -185,10 +191,10 @@ void EditorFrame::EnableMenuItem(int id, bool enabled) const
 void EditorFrame::EnableToolbarItem(const std::string& name, int id, bool enabled) const
 {
 	auto* tb = GetToolbar(name);
-	if (tb != nullptr)
+	if (tb && tb->GetToolEnabled(id) != enabled && tb->FindTool(id))
 	{
 		tb->EnableTool(id, enabled);
-		tb->Refresh();
+		tb->Refresh(false);
 	}
 }
 
@@ -219,6 +225,8 @@ void EditorFrame::SetPaneVisibility(wxWindow* pane, bool visible)
 		return;
 	}
 	auto* mgr = wxAuiManager::GetManager(pane->GetParent());
+	if (!mgr || !mgr->GetPane(pane).IsOk())
+		return;
 	auto& paneInfo = mgr->GetPane(pane);
 	bool currentlyVisible = paneInfo.IsShown();
 	if (visible != currentlyVisible)
@@ -235,43 +243,26 @@ bool EditorFrame::IsPaneVisible(wxWindow* pane) const
 		return false;
 	}
 	auto* mgr = wxAuiManager::GetManager(pane->GetParent());
-	auto& paneInfo = mgr->GetPane(pane);
-	return paneInfo.IsShown();
+	return mgr && mgr->GetPane(pane).IsOk() && mgr->GetPane(pane).IsShown();
 }
 
 void EditorFrame::InsertPane(wxWindow* pane, const wxAuiPaneInfo& insert_location, int insert_level)
 {
-	auto* mgr = wxAuiManager::GetManager(pane->GetParent());
-	mgr->InsertPane(pane, insert_location, insert_level);
+	if (pane)
+	{
+		if (auto* mgr = wxAuiManager::GetManager(pane->GetParent()))
+			mgr->InsertPane(pane, insert_location, insert_level);
+	}
 }
 
 void EditorFrame::SetToolbarVisibility(const std::string& name, bool visible)
 {
-	auto* tb = GetToolbar(name);
-	if (tb == nullptr)
-	{
-		return;
-	}
-	auto* mgr = wxAuiManager::GetManager(tb->GetParent());
-	auto& pane = mgr->GetPane(tb);
-	bool currentlyVisible = pane.IsShown();
-	if (visible != currentlyVisible)
-	{
-		pane.Show(visible);
-		mgr->Update();
-	}
+	SetPaneVisibility(GetToolbar(name), visible);
 }
 
 bool EditorFrame::IsToolbarVisible(const std::string& name) const
 {
-	auto* tb = GetToolbar(name);
-	if (tb == nullptr)
-	{
-		return false;
-	}
-	auto* mgr = wxAuiManager::GetManager(tb->GetParent());
-	auto& pane = mgr->GetPane(tb);
-	return pane.IsShown();
+	return IsPaneVisible(GetToolbar(name));
 }
 
 bool EditorFrame::ArePropsInitialised() const
@@ -308,10 +299,10 @@ wxMenuItem& EditorFrame::AddMenuItem(wxMenu& parent, int position, int id, const
 		if (position == 0)
 		{
 			auto sep = new wxMenuItem(&parent, wxID_ANY, wxEmptyString, wxEmptyString, wxITEM_SEPARATOR);
-			parent.Insert(position + 6, sep);
+			parent.Insert(position + 7, sep);
 			m_menuitems.insert({ wxID_ANY, {&parent, sep} });
 		}
-		position += 7;
+		position += 8;
 	}
 	parent.Insert(position, menuItem);
 	m_menuitems.insert({ id, {&parent, menuItem} });

@@ -49,6 +49,7 @@
 #include <arpa/inet.h>
 #endif
 
+namespace Landstalker { class AssetImport; }
 class wxImage;
 class wxBitmapButton;
 
@@ -171,7 +172,7 @@ private:
     void OnPropertyChange(wxPropertyGridEvent& event);
 	void OnMenuInit(wxCommandEvent& event);
 	void OnMenuClear(wxCommandEvent& event);
-	void OnMenuClick(wxMenuEvent& event);
+	void OnMenuClick(wxCommandEvent& event);
 	void OnPaneClose(wxAuiManagerEvent& event);
     void OnGoToNavItem(wxCommandEvent& event);
     void OnRenameNavItem(wxCommandEvent& event);
@@ -278,6 +279,12 @@ private:
     YmInstrumentEditorFrame* GetYmInstrumentEditorFrame();
     InstrumentParamsFrame* GetInstrumentParamsFrame();
 
+    void OnSaveAssets(wxCommandEvent& event);
+    bool SaveAssets(const wxString& path);
+    void OpenAssets(const wxString& path, wxString base = {});
+    std::unique_ptr<Landstalker::AssetImport> m_assets;
+    wxMenuItem* m_mnu_save_assets = nullptr;
+
     Mode m_mode;
     ImageList* m_imgs;
     ImageList* m_imgs32;
@@ -293,7 +300,6 @@ private:
     wxString m_last;
     bool m_last_was_asm = false;
     wxString m_last_asm;
-    wxString m_last_rom;
     wxString m_built_rom;
 
     std::string m_selname;

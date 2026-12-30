@@ -10,6 +10,12 @@ When you save as assembly into an empty directory, the editor clones the disasse
 
 This tool can also work with the six unedited retail ROM versions. However, the editor is far more restricted in this mode, and editing ROM files directly can be risky as there is less space available for modifications. ROM files built elsewhere (e.g. from the assembly) will not work with the editor - the editor relies on fixed addresses to find the relevant data sections, and the assembly process may reorganize sections internally - meaning the fixed ROM locations won't map to the expected data. It is always recommended to work with Assembly files instead of directly with ROMs if you are planning more complex editing.
 
+Use **File → Save Assets ZIP…** to export the current ROM or assembly project as a Landstalker engine archive. The ZIP contains a root `manifest.yaml` and editable assets such as indexed PNGs, YAML, CSV and text files. Export includes pending edits and leaves the regular Save destination and unsaved changes intact. It requires no assembler or external extraction tool.
+
+To edit an engine archive, use **File → Open** and select the ZIP. Choose the matching original ROM or top-level assembly file when prompted. Use the same revision and region that produced the archive. The base supplies data missing from the ZIP. The editor checks region and language, but cannot verify every difference between revisions.
+
+**Save** updates the ZIP. **Save Assets ZIP…** switches to a new copy. Neither saves edits to the base. Only changes represented by engine assets can be saved in this mode. Open the base directly for native-only edits or ROM builds. The editor lists archive-only changes it cannot display, preserves their contents and blocks conflicting overwrites.
+
 # Documentation / User Manual
 
 Work-in-progress documentation [here](https://github.com/lordmir/landstalker_editor/wiki).
