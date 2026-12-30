@@ -4,8 +4,8 @@
 // Do not modify this file by hand!
 //////////////////////////////////////////////////////////////////////
 
-#ifndef _LANDSTALKER_GFX_WXCRAFTER_BASE_CLASSES_H
-#define _LANDSTALKER_GFX_WXCRAFTER_BASE_CLASSES_H
+#ifndef _WXCRAFTER_H_
+#define _WXCRAFTER_H_
 
 // clang-format off
 #include <wx/settings.h>
@@ -67,6 +67,7 @@ protected:
     wxMenuItem* m_mnu_run_emu;
     wxMenuItem* m_mnu_sep1;
     wxMenu* m_mnu_recent_files;
+    wxMenuItem* m_mnu_build_options;
     wxMenuItem* m_mnu_preferences;
     wxMenuItem* m_mnu_sep2;
     wxMenuItem* m_mnu_exit;
@@ -109,6 +110,10 @@ protected:
         event.Skip();
     }
     virtual void OnRunEmulator(wxCommandEvent& event)
+    {
+        event.Skip();
+    }
+    virtual void OnBuildOptions(wxCommandEvent& event)
     {
         event.Skip();
     }
@@ -179,4 +184,4 @@ public:
     virtual ~MainFrameBaseClass();
 };
 
-#endif
+#endif // _WXCRAFTER_H_

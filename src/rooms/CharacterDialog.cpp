@@ -1,21 +1,18 @@
+#include <rooms/RoomDialogRows.h>
 #include <rooms/CharacterDialog.h>
 
 CharacterDialog::CharacterDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std::shared_ptr<Landstalker::GameData> gd)
-	: wxDialog(parent, wxID_ANY, "Characters", wxDefaultPosition, { 640, 480 }),
-	  m_gd(gd),
-	  m_imglst(imglst),
-	  m_roomnum(room)
+    : wxDialog(parent, wxID_ANY, "Characters", wxDefaultPosition, { 640, 480 }, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
 {
-	const int plus_img = m_imglst->GetIdx("plus");
-	const int minus_img = m_imglst->GetIdx("minus");
+	const int plus_img = imglst->GetIdx("plus");
+	const int minus_img = imglst->GetIdx("minus");
     wxBoxSizer* szr1 = new wxBoxSizer(wxVERTICAL);
     this->SetSizer(szr1);
 
     m_ctrl_list = new wxDataViewCtrl(this, wxID_ANY, wxDefaultPosition, wxSize(620, 420));
     szr1->Add(m_ctrl_list, 1, wxALL | wxEXPAND, 5);
 
-    m_ctrl_list->ClearColumns();
-    m_model = new RoomDialogueFlagViewModel(m_roomnum, m_gd);
+    m_model = new RoomDialogueFlagViewModel(room, gd);
     m_model->Initialise();
     m_ctrl_list->AssociateModel(m_model);
     m_model->DecRef();
@@ -31,104 +28,56 @@ CharacterDialog::CharacterDialog(wxWindow* parent, ImageList* imglst, uint16_t r
     szr3->Add(m_add, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, 5);
     szr3->Add(m_delete, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, 5);
     
-    m_button_sizer = new wxStdDialogButtonSizer();
-    szr2->Add(m_button_sizer, 0, wxALL, 5);
-
-    m_ok = new wxButton(this, wxID_OK, wxT(""), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
-    m_cancel = new wxButton(this, wxID_CANCEL, wxT(""), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
-    m_ok->SetDefault();
-    m_button_sizer->AddButton(m_ok);
-    m_button_sizer->AddButton(m_cancel);
-    m_button_sizer->Realize();
-
-    SetMinClientSize(wxSize(640, 480));
-    SetSize(wxSize(640, 480));
-    GetSizer()->Fit(this);
-    CentreOnParent(wxBOTH);
-
+    szr2->Add(CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxALL, 5);
+    GetSizer()->SetSizeHints(this);
+    CentreOnParent();
     UpdateUI();
-
-    m_ok->Connect(wxEVT_BUTTON, wxCommandEventHandler(CharacterDialog::OnOK), nullptr, this);
-    m_cancel->Connect(wxEVT_BUTTON, wxCommandEventHandler(CharacterDialog::OnCancel), nullptr, this);
-    m_add->Connect(wxEVT_BUTTON, wxCommandEventHandler(CharacterDialog::OnAdd), nullptr, this);
-    m_delete->Connect(wxEVT_BUTTON, wxCommandEventHandler(CharacterDialog::OnDelete), nullptr, this);
-    m_ctrl_list->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(CharacterDialog::OnKeyPress), nullptr, this);
+    m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { AddRow(); });
+    m_delete->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { DeleteRow(); });
+    m_delete->SetToolTip("Delete character and shift subsequent dialogue indices down");
+    m_ctrl_list->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent&) { UpdateUI(); });
+    m_ctrl_list->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& evt)
+    {
+        if (evt.HasAnyModifiers()) evt.Skip();
+        else if (evt.GetKeyCode() == WXK_INSERT) AddRow();
+        else if (evt.GetKeyCode() == WXK_DELETE) DeleteRow();
+        else evt.Skip();
+    });
 }
 
-CharacterDialog::~CharacterDialog()
+bool CharacterDialog::TransferDataFromWindow()
 {
-    m_ok->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(CharacterDialog::OnOK), nullptr, this);
-    m_cancel->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(CharacterDialog::OnCancel), nullptr, this);
-    m_add->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(CharacterDialog::OnAdd), nullptr, this);
-    m_delete->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(CharacterDialog::OnDelete), nullptr, this);
-    m_ctrl_list->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(CharacterDialog::OnKeyPress), nullptr, this);
-}
-
-void CharacterDialog::CommitAll()
-{
+    RoomDialogRows::Finish(m_ctrl_list);
+    if (!m_model->HasChanges()) return true;
+    if (!Landstalker::RoomDialogueTable::IsValidRoomCharacterList(m_model->GetData()))
+    {
+        wxMessageBox("A room can store at most 15 runs of consecutive character IDs.",
+                     "Invalid character list", wxOK | wxICON_WARNING, this);
+        return false;
+    }
     m_model->CommitData();
+    return true;
 }
 
 void CharacterDialog::UpdateUI()
 {
+    m_add->Enable(m_model->GetRowCount() < 64);
+    m_delete->Enable(RoomDialogRows::Selected(m_ctrl_list, m_model) >= 0);
 }
 
 void CharacterDialog::AddRow()
 {
-    m_model->AddRow(m_model->GetRowCount());
-    m_ctrl_list->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(m_model->GetRowCount()))));
+    RoomDialogRows::Finish(m_ctrl_list);
+    const auto row = m_model->GetRowCount();
+    if (m_model->AddRow(row)) RoomDialogRows::Select(m_ctrl_list, m_model, row);
+    UpdateUI();
 }
 
 void CharacterDialog::DeleteRow()
 {
-    if (m_ctrl_list->HasSelection())
-    {
-        unsigned int sel = reinterpret_cast<intptr_t>(m_ctrl_list->GetSelection().GetID()) - 1;
-        m_model->DeleteRow(sel);
-        if (m_model->GetRowCount() > sel)
-        {
-            m_ctrl_list->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(sel - 1))));
-        }
-        else if (m_model->GetRowCount() != 0)
-        {
-            m_ctrl_list->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(m_model->GetRowCount()))));
-        }
-    }
-}
-
-void CharacterDialog::OnOK(wxCommandEvent&)
-{
-    CommitAll();
-    EndModal(wxID_OK);
-}
-
-void CharacterDialog::OnCancel(wxCommandEvent&)
-{
-    EndModal(wxID_OK);
-}
-
-void CharacterDialog::OnAdd(wxCommandEvent& evt)
-{
-    AddRow();
-    evt.Skip();
-}
-
-void CharacterDialog::OnDelete(wxCommandEvent& evt)
-{
-    DeleteRow();
-    evt.Skip();
-}
-
-void CharacterDialog::OnKeyPress(wxKeyEvent& evt)
-{
-    switch (evt.GetKeyCode())
-    {
-    case WXK_DELETE:
-        DeleteRow();
-        break;
-    case WXK_INSERT:
-        AddRow();
-        break;
-    }
-    evt.Skip();
+    RoomDialogRows::Finish(m_ctrl_list);
+    const int row = RoomDialogRows::Selected(m_ctrl_list, m_model);
+    if (row < 0 || !m_model->DeleteRow(row)) return;
+    RoomDialogRows::Select(m_ctrl_list, m_model, std::min(row, static_cast<int>(m_model->GetRowCount()) - 1));
+    UpdateUI();
 }

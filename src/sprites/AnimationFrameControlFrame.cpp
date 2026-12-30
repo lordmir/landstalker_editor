@@ -89,12 +89,16 @@ std::wstring AnimationFrameControlFrame::MakeLabel(int index) const
 {
 	if (m_gd)
 	{
-		return m_gd->GetSpriteData()->GetSpriteFrameDisplayName(m_sprite_id, m_frames.at(index).ToStdString());
+		return m_gd->GetSpriteData()->GetSpriteAnimationFrameDisplayName(m_sprite_id, m_anim_id, index, m_frames.at(index).ToStdString());
 	}
 	return m_frames.at(index).ToStdWstring();
 }
 
-bool AnimationFrameControlFrame::HandleKeyPress(unsigned int /*key*/, unsigned int /*modifiers*/)
+bool AnimationFrameControlFrame::HandleKeyPress(unsigned int key, unsigned int modifiers)
 {
+	if (modifiers != wxMOD_NONE) return false;
+	if (key == WXK_DELETE) Delete();
+	else if (key == WXK_INSERT) Add();
+	else return false;
 	return true;
 }

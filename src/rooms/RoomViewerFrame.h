@@ -2,6 +2,7 @@
 #define _ROOM_VIEWER_FRAME_H_
 
 #include <memory>
+#include <vector>
 
 #include <landstalker/main/GameData.h>
 #include <main/EditorFrame.h>
@@ -9,12 +10,12 @@
 #include <rooms/EntityControlFrame.h>
 #include <rooms/WarpControlFrame.h>
 #include <rooms/TileSwapControlFrame.h>
-#include <rooms/HeightmapEditorCtrl.h>
 #include <blockset/BlocksetEditorCtrl.h>
-#include <rooms/Map3DEditor.h>
 #include <rooms/TileSwapDialog.h>
+#include <rooms/gpu/GLCanvasInputTypes.h>
 
-class RoomViewerCtrl;
+class GLCanvas;
+class EntityPropertiesWindow;
 
 namespace RoomEdit
 {
@@ -36,6 +37,7 @@ public:
 
 	RoomEdit::Mode GetMode() const { return m_mode; }
 	void SetMode(RoomEdit::Mode mode);
+	void SetDirectionInputMode(GLCanvasDirectionInputMode mode);
 	void UpdateFrame();
 
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
@@ -52,37 +54,44 @@ public:
 	bool ExportPng(const std::string& path);
 	bool ExportAllRoomsTmx(const std::string& dir);
 	bool ExportRoomTmx(const std::string& tmx_path, const std::string& bs_path, uint16_t roomnum);
+	bool ExportRoomMetadata(const std::string& path, uint16_t roomnum);
+	bool ExportAllRoomMetadata(const std::string& dir);
+	bool ImportRoomMetadata(const std::string& path, uint16_t roomnum);
 	bool ImportBin(const std::string& path);
 	bool ImportCsv(const std::array<std::string, 3>& paths);
 	bool ImportTmx(const std::string& paths, uint16_t roomnum);
 	bool ImportAllTmx(const std::string& dir);
 
 	bool HandleKeyDown(unsigned int key, unsigned int modifiers);
-	bool HandleKeyUp(unsigned int key, unsigned int modifiers);
 
+	void ShowRoomActions(int room);
+	void ShowRoomShop(int room);
 	void ShowFlagDialog();
 	void ShowChestsDialog();
 	void ShowCharDialog();
 	void ShowTileswapDialog(bool force = false, TileSwapDialog::PageType type = TileSwapDialog::PageType::SWAPS, int row = -1);
 	void ShowErrorDialog();
+	void ShowMapManagerDialog();
+	void ShowRoomManagerDialog();
+	void ShowTilesetManagerDialog();
+	void ShowBlocksetManagerDialog();
 private:
+	// Applies the outcome of a manager dialog: refreshes the view if it changed anything,
+	// and navigates to the room the user double-clicked.
+	void ApplyManagerDialogResult(bool changed, int room_to_open);
 	virtual void InitStatusBar(wxStatusBar& status) const;
 	virtual void UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const;
 	virtual void InitProperties(wxPropertyGridManager& props) const;
+	void RefreshObjectLists();
+	void SyncObjectSelection();
+	bool IsCurrentObjectEvent(const wxCommandEvent& evt) const;
 	void RefreshLists() const;
 	virtual void UpdateProperties(wxPropertyGridManager& props) const;
 	void RefreshProperties(wxPropertyGridManager& props) const;
 	virtual void OnPropertyChange(wxPropertyGridEvent& evt);
 	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
 	virtual void OnMenuClick(wxMenuEvent& evt);
-
-	void OnTmClear();
-	void OnTmDeleteRow();
-	void OnTmDeleteColumn();
-	void OnTmInsertRowBefore();
-	void OnTmInsertRowAfter();
-	void OnTmInsertColumnBefore();
-	void OnTmInsertColumnAfter();
+	virtual void OnStatusBarClick(wxStatusBar& status, int field);
 
 	void OnExportBin();
 	void OnExportCsv();
@@ -91,6 +100,9 @@ private:
 	void OnExportAllTmx();
 	void OnExportRoomTmx();
 	void OnExportAllRoomsTmx();
+	void OnExportRoomMetadata();
+	void OnExportAllRoomMetadata();
+	void OnImportRoomMetadata();
 	void OnExportPng();
 	void OnImportBin();
 	void OnImportCsv();
@@ -99,7 +111,6 @@ private:
 	void UpdateUI() const;
 
 	void OnKeyDown(wxKeyEvent& evt);
-	void OnKeyUp(wxKeyEvent& evt);
 	void OnZoomChange(wxCommandEvent& evt);
 	void OnOpacityChange(wxCommandEvent& evt);
 
@@ -115,6 +126,8 @@ private:
 	void OnWarpSelect(wxCommandEvent& evt);
 	void OnWarpOpenProperties(wxCommandEvent& evt);
 	void OnWarpAdd(wxCommandEvent& evt);
+	void OnWarpMove(wxCommandEvent& evt);
+	void RefreshWarpList();
 	void OnWarpDelete(wxCommandEvent& evt);
 
 	void TileSwapRefresh();
@@ -133,52 +146,56 @@ private:
 	void OnDoorMoveDown(wxCommandEvent& evt);
 	void OnDoorProperties(wxCommandEvent& evt);
 
-	void OnHeightmapUpdate(wxCommandEvent& evt);
-	void OnHeightmapMove(wxCommandEvent& evt);
-	void OnHeightmapSelect(wxCommandEvent& evt);
 	void OnHMTypeSelect(wxCommandEvent& evt);
 	void OnHMZoom(wxCommandEvent& evt);
 
 	void OnBlockSelect(wxCommandEvent& evt);
-	void OnMapUpdate(wxCommandEvent& evt);
-	void OnMapCellSelect(wxCommandEvent& evt);
+	void OnGpuEditorModeChange(wxCommandEvent& evt);
+	void OnOpenRoomActions(wxCommandEvent& evt);
+	void OnOpenRoomShop(wxCommandEvent& evt);
+	void OnGpuLayerOpacityChange(wxCommandEvent& evt);
+	void OnGpuLayerBlockSelect(wxCommandEvent& evt);
+	void OnGpuHeightmapTargetChange(wxCommandEvent& evt);
 
 	void OnSize(wxSizeEvent& evt);
-	void OnTabChange(wxAuiNotebookEvent& evt);
 
-	void FireUpdateStatusEvent(const std::string& data, int pane = 0);
 	void FireRenameNavItemEvent(const std::wstring& old_name, const std::wstring& new_name);
 	void FireEvent(const wxEventType& e);
 	void FireEvent(const wxEventType& e, const std::string& userdata);
 	void FireEvent(const wxEventType& e, int userdata);
 
-	void SetPaneSizes();
+	void SyncGpuViewControls();
+	void SyncGpuViewLayerControls();
+	bool IsGpuViewSelected() const;
+	void SetGpuEditorMode(RoomEdit::Mode mode);
+	void SyncFrameModeFromGpuView();
+	std::vector<Landstalker::Entity> GetRoomEntities() const;
+	std::vector<Landstalker::WarpList::Warp> GetRoomWarps() const;
+	std::vector<std::string> GetRoomErrors() const;
+	void UpdateEntityProperties(int entity);
+	void UpdateWarpProperties(int warp);
 
 	RoomEdit::Mode m_mode;
 	mutable wxAuiManager m_mgr;
-	mutable wxAuiNotebook* m_nb;
 	std::string m_title;
-	RoomViewerCtrl* m_roomview;
-	HeightmapEditorCtrl* m_hmedit;
-	Map3DEditor* m_bgedit;
-	Map3DEditor* m_fgedit;
+	GLCanvas* m_gpuview;
+	GLCanvasDirectionInputMode m_direction_input_mode;
 	LayerControlFrame* m_layerctrl;
 	EntityControlFrame* m_entityctrl;
 	WarpControlFrame* m_warpctrl;
 	TileSwapControlFrame* m_swapctrl;
 	BlocksetEditorCtrl* m_blkctrl;
+	// Cached entity properties dialog - expensive to construct, so created once per loaded
+	// game and reused across opens (see UpdateEntityProperties). Destroyed on game data change.
+	EntityPropertiesWindow* m_entity_dialog = nullptr;
 
 	std::shared_ptr<Landstalker::GameData> m_g;
 	uint16_t m_roomnum;
-	double m_zoom;
 
-	bool m_layerctrl_visible;
-	bool m_entityctrl_visible;
-	bool m_warpctrl_visible;
-	bool m_swapctrl_visible;
-	bool m_blkctrl_visible;
+	// Cached summary text for status bar field 4, recomputed in UpdateFrame() from
+	// GetRoomErrors() rather than on every status bar refresh.
+	std::string m_room_error_status;
 
-	mutable bool m_sizes_set;
 	mutable bool m_reset_props;
 	mutable wxPGChoices m_palettes;
 	mutable wxPGChoices m_bgms;
@@ -191,5 +208,8 @@ private:
 
 	wxDECLARE_EVENT_TABLE();
 };
+
+wxDECLARE_EVENT(EVT_ENTITY_UPDATE, wxCommandEvent);
+wxDECLARE_EVENT(EVT_WARP_UPDATE, wxCommandEvent);
 
 #endif // _ROOM_VIEWER_FRAME_H_

@@ -1,5 +1,5 @@
-#ifndef _SPRITEEDITORFRAME_H_
-#define _SPRITEEDITORFRAME_H_
+#ifndef _SPRITE_EDITOR_FRAME_H_
+#define _SPRITE_EDITOR_FRAME_H_
 
 #include <wx/wx.h>
 #include <wx/progdlg.h>
@@ -13,9 +13,9 @@
 #include <landstalker/palettes/Palette.h>
 #include <sprites/SpriteFrameEditorCtrl.h>
 #include <sprites/EntityViewerCtrl.h>
+#include <sprites/SpriteManagerDialog.h>
 #include <main/EditorFrame.h>
 #include <palettes/PaletteEditor.h>
-#include <tileset/TileEditor.h>
 #include <sprites/SubspriteControlFrame.h>
 #include <sprites/FrameControlFrame.h>
 #include <sprites/AnimationControlFrame.h>
@@ -27,47 +27,57 @@ class SpriteEditorFrame : public EditorFrame
 {
 public:
 	SpriteEditorFrame(wxWindow* parent, ImageList* imglst);
-	~SpriteEditorFrame();
+	~SpriteEditorFrame() override;
 
 	bool Open(uint8_t spr, int frame = -1, int anim = -1, int ent = -1);
 	bool OpenFrame(uint8_t spr, int frame = -1, int anim = -1, int ent = -1, bool fullUpdate = true);
-	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
-	virtual void ClearGameData();
+	void SetGameData(std::shared_ptr<Landstalker::GameData> gd) override;
+	void ClearGameData() override;
 
 	void SetActivePalette(const std::string& name);
 	void SetActivePalette(const std::vector<std::string>& names);
 	void Redraw() const;
 	void RedrawTiles(int index = -1) const;
 	void Update();
+	// Raises the current sprite's reserved tile count to fit the current frame when it grew past it.
+	void EnsureMaxTileCount();
+	// Repacks the current frame's subsprites into the minimum-waste arrangement (toolbar action).
+	void OnOptimiseSubsprites();
 
 	bool Save();
 	bool SaveAs(wxString filename, bool compressed = false);
 	const std::string& GetFilename() const;
 
-	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
-	virtual void ClearMenu(wxMenuBar& menu) const override;
+	void InitMenu(wxMenuBar& menu, ImageList& ilist) const override;
+	void ClearMenu(wxMenuBar& menu) const override;
 
 	void ExportFrm(const std::string& filename) const;
 	void ExportTiles(const std::string& filename) const;
 	void ExportVdpSpritemap(const std::string& filename) const;
 	void ExportPng(const std::string& filename) const;
-	void ExportPngAnimation(const std::string& filename) const;
-	void ExportAllPngAnimation(const std::string& dir);
 	void ExportPropertiesYaml(const std::string& dir);
+	void ExportAllSpritesheets(const std::string& dir);
 	void ImportFrm(const std::string& filename);
 	void ImportTiles(const std::string& filename);
 	void ImportVdpSpritemap(const std::string& filename);
 private:
-	virtual void InitProperties(wxPropertyGridManager& props) const;
+	void InitProperties(wxPropertyGridManager& props) const override;
 	void RefreshLists() const;
-	virtual void UpdateProperties(wxPropertyGridManager& props) const;
+	void UpdateProperties(wxPropertyGridManager& props) const override;
 	void RefreshProperties(wxPropertyGridManager& props) const;
-	virtual void OnPropertyChange(wxPropertyGridEvent& evt);
-	void UpdateUI() const;
+	void OnPropertyChange(wxPropertyGridEvent& evt) override;
+	void UpdateUI() const override;
+	// Refreshes only the undo/redo enable state, and only when it changed - cheap enough to
+	// call once per painted pixel during a stroke, unlike the full UpdateUI.
+	void UpdateUndoRedoUI() const;
+	void RefreshAfterUndoRedo();
+	void SelectDrawTool(SpriteFrameEditorCtrl::Tool tool);
 
 	void OnKeyDown(wxKeyEvent& evt);
-	virtual void OnMenuClick(wxMenuEvent& evt);
-	void ProcessEvent(int id);
+	void OnMenuClick(wxMenuEvent& evt) override;
+	void RunCommand(int id);
+	void ApplyImport(const Landstalker::SpriteFrame& frame);
+	void ShowSpriteManagerDialog();
 
 	std::string ShowFrameDialog(const std::string& prompt, const std::string& title);
 
@@ -97,37 +107,38 @@ private:
 	void OnTileHovered(wxCommandEvent& evt);
 	void OnTileSelected(wxCommandEvent& evt);
 	void OnTileChanged(wxCommandEvent& evt);
-	void OnTileEditRequested(wxCommandEvent& evt);
 	void OnButtonClicked(wxCommandEvent& evt);
 	void OnPaletteColourSelect(wxCommandEvent& evt);
 	void OnPaletteColourHover(wxCommandEvent& evt);
-	void OnTilePixelHover(wxCommandEvent& evt);
+	void OnColourPicked(wxCommandEvent& evt);
 
 	void OnExportFrm();
 	void OnExportTiles();
 	void OnExportVdpSpritemap();
 	void OnExportPng();
-	void OnExportPngAnimation();
-	void OnExportAllPngAnimation();
+	void OnExportAllSpritesheets();
 	void OnExportPropertiesYaml();
 	void OnImportFrm();
 	void OnImportTiles();
 	void OnImportVdpSpritemap();
+	void OnImportSpriteMetadata();
+	void OnImportSpriteSheetNew();
+	void OnImportSpriteSheetCurrent();
+	void RebuildTreeAndOpenSprite(int id);
 
-	void InitStatusBar(wxStatusBar& status) const;
-	virtual void UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const;
+	void RefreshStatusBar(wxStatusBar& status) const;
+	void InitStatusBar(wxStatusBar& status) const override;
+	void UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const override;
 	void FireRenameNavItemEvent(const std::wstring& old_name, const std::wstring& new_name);
 
 	SpriteFrameEditorCtrl* m_spriteeditor = nullptr;
 	EntityViewerCtrl* m_preview = nullptr;
 	PaletteEditor* m_paledit = nullptr;
-	TileEditor* m_tileedit = nullptr;
 	FrameControlFrame* m_framectrl = nullptr;
 	SubspriteControlFrame* m_subspritectrl = nullptr;
 	AnimationControlFrame* m_animctrl = nullptr;
 	AnimationFrameControlFrame* m_animframectrl = nullptr;
 	mutable wxAuiManager m_mgr;
-	std::string m_title;
 
 	mutable wxPGChoices m_hi_palettes;
 	mutable wxPGChoices m_lo_palettes;
@@ -141,21 +152,23 @@ private:
 	std::shared_ptr<Landstalker::SpriteFrameEntry> m_sprite;
 	std::shared_ptr<Landstalker::Palette> m_palette;
 
-	wxStatusBar* m_statusbar = nullptr;
 	mutable wxSlider* m_zoomslider = nullptr;
 	mutable wxSlider* m_speedslider = nullptr;
-	wxToolBar* m_toolbar = nullptr;
 	mutable bool m_reset_props = false;
 	std::string m_filename;
 	int m_frame = -1;
 	int m_anim = -1;
-	int m_zoom = 1;
-	int m_speed = 2;
-	mutable bool m_status_init = false;
+	mutable bool m_last_can_undo = false;
+	mutable bool m_last_can_redo = false;
 
-	std::string m_name;
+
+	// Low/high palette names the sprite-sheet import dialog chose. A dialog-imported sprite has no
+	// entity to derive a palette from, so while this sprite (m_forced_palette_sprite) is open every
+	// frame is shown with these palettes, surviving frame/animation navigation.
+	int m_forced_palette_sprite = -1;
+	std::vector<std::string> m_forced_palette_names;
 
 	wxDECLARE_EVENT_TABLE();
 };
 
-#endif //_SPRITEEDITORFRAME_H_
+#endif // _SPRITE_EDITOR_FRAME_H_

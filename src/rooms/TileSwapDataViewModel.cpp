@@ -14,6 +14,11 @@ void TileSwapDataViewModel::Initialise()
 	Reset(GetRowCount());
 }
 
+bool TileSwapDataViewModel::HasChanges() const
+{
+	return m_swaps != m_gd->GetRoomData()->GetTileSwaps(m_roomnum);
+}
+
 void TileSwapDataViewModel::CommitData()
 {
 	m_gd->GetRoomData()->SetTileSwaps(m_roomnum, m_swaps);
@@ -80,9 +85,9 @@ wxArrayString TileSwapDataViewModel::GetColumnChoices(unsigned int col) const
 	return choices;
 }
 
-wxString TileSwapDataViewModel::GetColumnType(unsigned int /*col*/) const
+wxString TileSwapDataViewModel::GetColumnType(unsigned int col) const
 {
-	return "long";
+	return col == 1 ? "bool" : "long";
 }
 
 void TileSwapDataViewModel::GetValueByRow(wxVariant& variant, unsigned int row, unsigned int col) const
@@ -155,7 +160,7 @@ bool TileSwapDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int
 		switch (col)
 		{
 		case 0:
-			m_swaps[row].trigger = std::clamp<uint8_t>(variant.GetLong(), 0, 0x1F);
+			m_swaps[row].trigger = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 0, 0x1F));
 			updated = true;
 			break;
 		case 1:
@@ -167,51 +172,51 @@ bool TileSwapDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int
 			updated = true;
 			break;
 		case 3:
-			m_swaps[row].map.src_x = std::clamp<uint8_t>(variant.GetLong(), 0, 0x3F);
+			m_swaps[row].map.src_x = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 0, 0x3F));
 			updated = true;
 			break;
 		case 4:
-			m_swaps[row].map.src_y = std::clamp<uint8_t>(variant.GetLong(), 0, 0x3F);
+			m_swaps[row].map.src_y = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 0, 0x3F));
 			updated = true;
 			break;
 		case 5:
-			m_swaps[row].map.dst_x = std::clamp<uint8_t>(variant.GetLong(), 0, 0x3F);
+			m_swaps[row].map.dst_x = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 0, 0x3F));
 			updated = true;
 			break;
 		case 6:
-			m_swaps[row].map.dst_y = std::clamp<uint8_t>(variant.GetLong(), 0, 0x3F);
+			m_swaps[row].map.dst_y = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 0, 0x3F));
 			updated = true;
 			break;
 		case 7:
-			m_swaps[row].map.width = std::clamp<uint8_t>(variant.GetLong(), 1, 0x40);
+			m_swaps[row].map.width = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 1, 0x40));
 			updated = true;
 			break;
 		case 8:
-			m_swaps[row].map.height = std::clamp<uint8_t>(variant.GetLong(), 1, 0x40);
+			m_swaps[row].map.height = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 1, 0x40));
 			updated = true;
 			break;
 		case 9:
-			m_swaps[row].heightmap.src_x = std::clamp<uint8_t>(variant.GetLong(), 0, 0x3F);
+			m_swaps[row].heightmap.src_x = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 0, 0x3F));
 			updated = true;
 			break;
 		case 10:
-			m_swaps[row].heightmap.src_y = std::clamp<uint8_t>(variant.GetLong(), 0, 0x3F);
+			m_swaps[row].heightmap.src_y = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 0, 0x3F));
 			updated = true;
 			break;
 		case 11:
-			m_swaps[row].heightmap.dst_x = std::clamp<uint8_t>(variant.GetLong(), 0, 0x3F);
+			m_swaps[row].heightmap.dst_x = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 0, 0x3F));
 			updated = true;
 			break;
 		case 12:
-			m_swaps[row].heightmap.dst_y = std::clamp<uint8_t>(variant.GetLong(), 0, 0x3F);
+			m_swaps[row].heightmap.dst_y = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 0, 0x3F));
 			updated = true;
 			break;
 		case 13:
-			m_swaps[row].heightmap.width = std::clamp<uint8_t>(variant.GetLong(), 1, 0x40);
+			m_swaps[row].heightmap.width = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 1, 0x40));
 			updated = true;
 			break;
 		case 14:
-			m_swaps[row].heightmap.height = std::clamp<uint8_t>(variant.GetLong(), 1, 0x40);
+			m_swaps[row].heightmap.height = static_cast<uint8_t>(std::clamp<long>(variant.GetLong(), 1, 0x40));
 			updated = true;
 			break;
 		default:
@@ -264,6 +269,8 @@ bool TileSwapDataViewModel::SwapRows(unsigned int r1, unsigned int r2)
 	if (r1 < m_swaps.size() && r2 < m_swaps.size() && r1 != r2)
 	{
 		std::swap(m_swaps[r1], m_swaps[r2]);
+		RowChanged(r1);
+		RowChanged(r2);
 		return true;
 	}
 	return false;

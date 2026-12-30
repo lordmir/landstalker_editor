@@ -7,10 +7,6 @@ DataViewCtrlPaletteModel::DataViewCtrlPaletteModel(const std::vector<std::shared
 {
 }
 
-DataViewCtrlPaletteModel::~DataViewCtrlPaletteModel()
-{
-}
-
 wxString DataViewCtrlPaletteModel::GetColumnType(unsigned int col) const
 {
 	if (col == static_cast<int>(Col::NAME))
@@ -41,6 +37,15 @@ int DataViewCtrlPaletteModel::GetColumnMaxElements() const
 	return max;
 }
 
+std::shared_ptr<Landstalker::PaletteEntry> DataViewCtrlPaletteModel::GetPaletteEntry(unsigned int row) const
+{
+	if (row >= m_palettes.size())
+	{
+		return nullptr;
+	}
+	return m_palettes[row];
+}
+
 void DataViewCtrlPaletteModel::GetValueByRow(wxVariant& variant, unsigned int row, unsigned int col) const
 {
 	if (col == static_cast<int>(Col::NAME))
@@ -63,23 +68,8 @@ void DataViewCtrlPaletteModel::GetValueByRow(wxVariant& variant, unsigned int ro
 	}
 }
 
-bool DataViewCtrlPaletteModel::GetAttrByRow(unsigned int /*row*/, unsigned int /*col*/, wxDataViewItemAttr& /*attr*/) const
+bool DataViewCtrlPaletteModel::SetValueByRow(const wxVariant&, unsigned int, unsigned int)
 {
-	return false;
-}
-
-bool DataViewCtrlPaletteModel::SetValueByRow(const wxVariant& /*variant*/, unsigned int row, unsigned int col)
-{
-	if (col == static_cast<int>(Col::NAME))
-	{
-		return false;
-	}
-	else if (col == static_cast<int>(Col::PALETTE))
-	{
-		if (row < m_palettes.size())
-		{
-			return true;
-		}
-	}
-	return false;
+    // The colour dialog edits the palette directly. Rows cannot be replaced through the view.
+    return false;
 }

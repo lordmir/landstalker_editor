@@ -25,10 +25,24 @@ public:
         SCRIPT_FUNCTIONS,
         PROGRESS_FLAGS,
         CHARACTER_SFX,
+        ROOM_CONSTANTS,
         ROM_DATA,
         CHARSET,
         INVENTORY_LAYOUT,
-        FRIDAY_ANIMATION
+        EQUIP_LAYOUT,
+        INPUT_TABLE,
+        FRIDAY_ANIMATION,
+        DAMAGE_CONSTANTS,
+        CUTSCENE_ACTIONS,
+        TRIGGER_ACTIONS,
+        ROOM_ACTIONS,
+        ITEM_USE,
+        AUDIO_SAMPLES,
+        MUSIC_TRACK,
+        SFX_ENTRY,
+        AUDIO_BANK_MAPPING,
+        YM_INSTRUMENTS,
+        INSTRUMENT_PARAMS
     };
     TreeNodeData(Node nodeType = Node::BASE, std::size_t value = 0, int img = -1, bool no_delete = true)
         : m_nodeType(nodeType), m_value(value), m_img(img), m_no_delete(no_delete) {}

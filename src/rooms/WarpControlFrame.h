@@ -12,12 +12,12 @@ class WarpControlFrame : public SelectionControlFrame
 {
 public:
 	WarpControlFrame(RoomViewerFrame* parent, ImageList* imglst);
-	virtual ~WarpControlFrame();
 
 	void SetWarps(const std::vector<Landstalker::WarpList::Warp>& entities);
 	void ResetWarps();
 	virtual int GetMaxSelection() const;
 protected:
+	int MovableCount() const override;
 	virtual void Select();
 	virtual void Add();
 	virtual void Delete();

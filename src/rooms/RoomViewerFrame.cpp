@@ -1,19 +1,34 @@
 #include <rooms/RoomViewerFrame.h>
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
-#include <sstream>
 #include <wx/busyinfo.h>
 #include <wx/dir.h>
 #include <wx/progdlg.h>
+#include <main/ImageBufferWx.h>
 #include <rooms/FlagDialog.h>
 #include <rooms/ChestDialog.h>
 #include <rooms/CharacterDialog.h>
+#include <rooms/RoomActionDialog.h>
+#include <rooms/RoomShopDialog.h>
+#include <rooms/EntityPropertiesWindow.h>
+#include <rooms/MapFileIo.h>
+#include <rooms/MapManagerDialog.h>
 #include <rooms/RoomErrorDialog.h>
+#include <rooms/RoomManagerDialog.h>
+#include <rooms/BlocksetManagerDialog.h>
+#include <rooms/TilesetManagerDialog.h>
 #include <rooms/TileSwapDialog.h>
+#include <rooms/WarpPropertyWindow.h>
 #include <landstalker/misc/Labels.h>
 #include <landstalker/3d_maps/MapToTmx.h>
 #include <landstalker/3d_maps/RoomToTmx.h>
-#include <rooms/RoomViewerCtrl.h>
+#include <landstalker/3d_maps/RoomToYaml.h>
+#include <rooms/gpu/GLCanvas.h>
+
+wxDEFINE_EVENT(EVT_ENTITY_UPDATE, wxCommandEvent);
+wxDEFINE_EVENT(EVT_WARP_UPDATE, wxCommandEvent);
 
 enum MENU_IDS
 {
@@ -25,12 +40,21 @@ enum MENU_IDS
 	ID_FILE_EXPORT_PNG,
 	ID_FILE_EXPORT_ROOM_TMX,
 	ID_FILE_EXPORT_ALL_ROOMS_TMX,
+	ID_FILE_EXPORT_ROOM_METADATA,
+	ID_FILE_EXPORT_ALL_ROOM_METADATA,
 	ID_FILE_SEP1,
+	ID_FILE_IMPORT_ROOM_METADATA,
 	ID_FILE_IMPORT_BIN,
 	ID_FILE_IMPORT_CSV,
 	ID_FILE_IMPORT_TMX,
 	ID_FILE_IMPORT_ALL_TMX,
 	ID_EDIT,
+	ID_EDIT_ROOMS,
+	ID_EDIT_MAPS,
+	ID_EDIT_SHOPS,
+	ID_EDIT_ACTIONS,
+	ID_EDIT_TILESETS,
+	ID_EDIT_BLOCKSETS,
 	ID_EDIT_ENTITY_PROPERTIES,
 	ID_EDIT_FLAGS,
 	ID_EDIT_CHESTS,
@@ -43,12 +67,17 @@ enum MENU_IDS
 	ID_TOOLS_SWAPS,
 	ID_TOOLS_BLOCKS,
 	ID_VIEW,
+	ID_VIEW_ROOM,
+	ID_VIEW_HEIGHTMAP,
+	ID_VIEW_BACKGROUND,
+	ID_VIEW_FOREGROUND,
+	ID_VIEW_SEP1,
 	ID_VIEW_ALPHA,
 	ID_VIEW_ENTITIES,
 	ID_VIEW_ENTITY_HITBOX,
 	ID_VIEW_WARPS,
 	ID_VIEW_SWAPS,
-	ID_VIEW_SEP1,
+	ID_VIEW_SEP2,
 	ID_VIEW_ERRORS
 };
 
@@ -70,6 +99,10 @@ enum TOOL_IDS
 	TOOL_SHOW_TILESWAPS,
 	TOOL_SHOW_SELECTION_PROPERTIES,
 	TOOL_SHOW_ERRORS,
+	TOOL_SHOW_SHOP,
+	TOOL_SHOW_ROOM_ACTIONS,
+	TOOL_UNDO,
+	TOOL_REDO,
 	HM_INSERT_ROW_BEFORE,
 	HM_INSERT_ROW_AFTER,
 	HM_DELETE_ROW,
@@ -93,12 +126,26 @@ enum TOOL_IDS
 	TM_DELETE_ROW,
 	TM_INSERT_COLUMN_BEFORE,
 	TM_INSERT_COLUMN_AFTER,
-	TM_DELETE_COLUMN
+	TM_DELETE_COLUMN,
+	TM_TOGGLE_PRIORITY_HIGHLIGHT,
+	MODE_ROOM,
+	MODE_HEIGHTMAP,
+	MODE_BACKGROUND,
+	MODE_FOREGROUND,
+	TOOL_SELECT,
+	TOOL_DRAW,
+	TOOL_LINE,
+	TOOL_FILLED_RECT,
+	TOOL_OUTLINE_RECT,
+	TOOL_FILLED_CIRCLE,
+	TOOL_OUTLINE_CIRCLE,
+	TOOL_FLOODFILL,
+	TOOL_STAMP,
+	TOOL_CLEAR
 };
 
 wxBEGIN_EVENT_TABLE(RoomViewerFrame, wxWindow)
 EVT_KEY_DOWN(RoomViewerFrame::OnKeyDown)
-EVT_KEY_UP(RoomViewerFrame::OnKeyUp)
 EVT_COMMAND(wxID_ANY, EVT_ZOOM_CHANGE, RoomViewerFrame::OnZoomChange)
 EVT_COMMAND(wxID_ANY, EVT_OPACITY_CHANGE, RoomViewerFrame::OnOpacityChange)
 EVT_COMMAND(wxID_ANY, EVT_ENTITY_UPDATE, RoomViewerFrame::OnEntityUpdate)
@@ -113,12 +160,15 @@ EVT_COMMAND(wxID_ANY, EVT_WARP_SELECT, RoomViewerFrame::OnWarpSelect)
 EVT_COMMAND(wxID_ANY, EVT_WARP_OPEN_PROPERTIES, RoomViewerFrame::OnWarpOpenProperties)
 EVT_COMMAND(wxID_ANY, EVT_WARP_ADD, RoomViewerFrame::OnWarpAdd)
 EVT_COMMAND(wxID_ANY, EVT_WARP_DELETE, RoomViewerFrame::OnWarpDelete)
-EVT_COMMAND(wxID_ANY, EVT_HEIGHTMAP_UPDATE, RoomViewerFrame::OnHeightmapUpdate)
-EVT_COMMAND(wxID_ANY, EVT_HEIGHTMAP_MOVE, RoomViewerFrame::OnHeightmapMove)
-EVT_COMMAND(wxID_ANY, EVT_HEIGHTMAP_CELL_SELECTED, RoomViewerFrame::OnHeightmapSelect)
+EVT_COMMAND(wxID_ANY, EVT_WARP_MOVE_UP, RoomViewerFrame::OnWarpMove)
+EVT_COMMAND(wxID_ANY, EVT_WARP_MOVE_DOWN, RoomViewerFrame::OnWarpMove)
 EVT_COMMAND(wxID_ANY, EVT_BLOCK_SELECT, RoomViewerFrame::OnBlockSelect)
-EVT_COMMAND(wxID_ANY, EVT_MAPLAYER_UPDATE, RoomViewerFrame::OnMapUpdate)
-EVT_COMMAND(wxID_ANY, EVT_MAPLAYER_CELL_SELECT, RoomViewerFrame::OnMapCellSelect)
+EVT_COMMAND(wxID_ANY, EVT_GPU_EDITOR_MODE_CHANGE, RoomViewerFrame::OnGpuEditorModeChange)
+EVT_COMMAND(wxID_ANY, EVT_GPU_OPEN_ROOM_ACTIONS, RoomViewerFrame::OnOpenRoomActions)
+EVT_COMMAND(wxID_ANY, EVT_GPU_OPEN_ROOM_SHOP, RoomViewerFrame::OnOpenRoomShop)
+EVT_COMMAND(wxID_ANY, EVT_GPU_LAYER_OPACITY_CHANGE, RoomViewerFrame::OnGpuLayerOpacityChange)
+EVT_COMMAND(wxID_ANY, EVT_GPU_LAYER_BLOCK_SELECT, RoomViewerFrame::OnGpuLayerBlockSelect)
+EVT_COMMAND(wxID_ANY, EVT_GPU_HEIGHTMAP_TARGET_CHANGE, RoomViewerFrame::OnGpuHeightmapTargetChange)
 EVT_COMMAND(wxID_ANY, EVT_TILESWAP_UPDATE, RoomViewerFrame::OnSwapUpdate)
 EVT_COMMAND(wxID_ANY, EVT_TILESWAP_SELECT, RoomViewerFrame::OnSwapSelect)
 EVT_COMMAND(wxID_ANY, EVT_TILESWAP_ADD, RoomViewerFrame::OnSwapAdd)
@@ -135,21 +185,57 @@ EVT_COMMAND(wxID_ANY, EVT_DOOR_MOVE_DOWN, RoomViewerFrame::OnDoorMoveDown)
 EVT_COMMAND(wxID_ANY, EVT_DOOR_OPEN_PROPERTIES, RoomViewerFrame::OnDoorProperties)
 EVT_SLIDER(HM_ZOOM, RoomViewerFrame::OnHMZoom)
 EVT_CHOICE(HM_TYPE_DROPDOWN, RoomViewerFrame::OnHMTypeSelect)
-EVT_AUINOTEBOOK_PAGE_CHANGED(wxID_ANY, RoomViewerFrame::OnTabChange)
 EVT_SIZE(RoomViewerFrame::OnSize)
 wxEND_EVENT_TABLE()
 
 using namespace Landstalker;
 
+namespace
+{
+float LayerOpacityToFloat(uint8_t opacity)
+{
+	return static_cast<float>(opacity) / 255.0f;
+}
+
+GLCanvas::EditorMode ToGpuEditorMode(RoomEdit::Mode mode)
+{
+	switch (mode)
+	{
+	case RoomEdit::Mode::HEIGHTMAP:
+		return GLCanvas::EditorMode::Heightmap;
+	case RoomEdit::Mode::BACKGROUND:
+		return GLCanvas::EditorMode::BackgroundLayer;
+	case RoomEdit::Mode::FOREGROUND:
+		return GLCanvas::EditorMode::ForegroundLayer;
+	case RoomEdit::Mode::NORMAL:
+	default:
+		return GLCanvas::EditorMode::Room;
+	}
+}
+
+RoomEdit::Mode ToRoomEditMode(GLCanvas::EditorMode mode)
+{
+	switch (mode)
+	{
+	case GLCanvas::EditorMode::Heightmap:
+		return RoomEdit::Mode::HEIGHTMAP;
+	case GLCanvas::EditorMode::BackgroundLayer:
+		return RoomEdit::Mode::BACKGROUND;
+	case GLCanvas::EditorMode::ForegroundLayer:
+		return RoomEdit::Mode::FOREGROUND;
+	case GLCanvas::EditorMode::Room:
+	default:
+		return RoomEdit::Mode::NORMAL;
+	}
+}
+}
+
 RoomViewerFrame::RoomViewerFrame(wxWindow* parent, ImageList* imglst)
 	: EditorFrame(parent, wxID_ANY, imglst),
 	  m_mode(RoomEdit::Mode::NORMAL),
-	  m_nb(nullptr),
 	  m_title(""),
-	  m_roomview(nullptr),
-	  m_hmedit(nullptr),
-	  m_bgedit(nullptr),
-	  m_fgedit(nullptr),
+	  m_gpuview(nullptr),
+	  m_direction_input_mode(GLCanvasDirectionInputMode::UpIsNorthEast),
 	  m_layerctrl(nullptr),
 	  m_entityctrl(nullptr),
 	  m_warpctrl(nullptr),
@@ -157,13 +243,6 @@ RoomViewerFrame::RoomViewerFrame(wxWindow* parent, ImageList* imglst)
 	  m_blkctrl(nullptr),
 	  m_g(nullptr),
 	  m_roomnum(0),
-	  m_zoom(1.0),
-	  m_layerctrl_visible(true),
-	  m_entityctrl_visible(true),
-	  m_warpctrl_visible(true),
-	  m_swapctrl_visible(true),
-	  m_blkctrl_visible(true),
-	  m_sizes_set(false),
 	  m_reset_props(false)
 {
 	m_mgr.SetManagedWindow(this);
@@ -183,95 +262,96 @@ RoomViewerFrame::RoomViewerFrame(wxWindow* parent, ImageList* imglst)
 		.BestSize(220, 200).FloatingSize(220, 200).Caption("Swaps"));
 	m_mgr.AddPane(m_blkctrl, wxAuiPaneInfo().Bottom().Layer(1).Movable(true).Resizable(true).MinSize(400, 200)
 		.BestSize(800, 300).FloatingSize(400, 400).Caption("Blocks"));
-	m_nb = new wxAuiNotebook(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_NB_TAB_SPLIT);
-	m_nb->Freeze();
-	m_roomview = new RoomViewerCtrl(m_nb, this);
-	m_hmedit = new HeightmapEditorCtrl(m_nb, this);
-	m_bgedit = new Map3DEditor(m_nb, this, Landstalker::Tilemap3D::Layer::BG);
-	m_fgedit = new Map3DEditor(m_nb, this, Landstalker::Tilemap3D::Layer::FG);
-	m_nb->AddPage(m_roomview, "Room", true);
-	m_nb->AddPage(m_hmedit, "Heightmap");
-	m_nb->AddPage(m_bgedit, "Background");
-	m_nb->AddPage(m_fgedit, "Foreground");
-	m_nb->Thaw();
-	m_mgr.AddPane(m_nb, wxAuiPaneInfo().CenterPane());
 
 	// tell the manager to "commit" all the changes just made
 	m_mgr.Update();
 	UpdateUI();
 
-	m_roomview->SetZoom(m_layerctrl->GetZoom());
-	m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::BACKGROUND1, m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::BG1));
-	m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::BACKGROUND2, m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::BG2));
-	m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::BG_SPRITES, m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::SPRITES));
-	m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::FOREGROUND, m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::FG));
-	m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::FG_SPRITES, m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::SPRITES));
-	m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::HEIGHTMAP, m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::HM));
-	this->Connect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_roomview->Connect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_entityctrl->Connect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_warpctrl->Connect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_swapctrl->Connect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_hmedit->Connect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_bgedit->Connect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_fgedit->Connect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_blkctrl->Connect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
+	Bind(wxEVT_CHAR, &RoomViewerFrame::OnKeyDown, this);
+	m_blkctrl->Bind(wxEVT_CHAR, &RoomViewerFrame::OnKeyDown, this);
 }
 
 RoomViewerFrame::~RoomViewerFrame()
 {
-	this->Disconnect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-
-	m_roomview->Disconnect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_entityctrl->Disconnect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_warpctrl->Disconnect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_swapctrl->Disconnect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_hmedit->Disconnect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_bgedit->Disconnect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_fgedit->Disconnect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
-	m_blkctrl->Disconnect(wxEVT_CHAR, wxKeyEventHandler(RoomViewerFrame::OnKeyDown), nullptr, this);
+	m_mgr.UnInit();
 }
 
 void RoomViewerFrame::SetMode(RoomEdit::Mode mode)
 {
+	if (m_mode == mode)
+	{
+		return;
+	}
 	m_mode = mode;
 	m_swapctrl->SetMode(m_mode);
-	UpdateUI();
 	UpdateFrame();
+}
+
+void RoomViewerFrame::SetDirectionInputMode(GLCanvasDirectionInputMode mode)
+{
+	m_direction_input_mode = mode;
+	if (m_gpuview != nullptr)
+	{
+		m_gpuview->SetDirectionInputMode(mode);
+	}
 }
 
 void RoomViewerFrame::UpdateFrame()
 {
-	m_layerctrl->EnableLayers(m_mode == RoomEdit::Mode::NORMAL);
-	m_blkctrl->OpenRoom(m_roomnum);
-	m_roomview->SetRoomNum(m_roomnum);
-	m_hmedit->SetRoomNum(m_roomnum);
-	m_bgedit->SetRoomNum(m_roomnum);
-	m_fgedit->SetRoomNum(m_roomnum);
-	TileSwapRefresh();
-	UpdateUI();
+	m_layerctrl->EnableZoom(m_g != nullptr);
+	m_layerctrl->EnableLayers(m_g && m_mode == RoomEdit::Mode::NORMAL);
+	m_entityctrl->Enable(m_g != nullptr);
+	m_warpctrl->Enable(m_g != nullptr);
+	m_swapctrl->Enable(m_g != nullptr);
+	if (m_g)
+	{
+		const auto selected = m_blkctrl->GetBlockSelection();
+		if (m_blkctrl->OpenRoom(m_roomnum))
+		{
+			m_blkctrl->SetBlockSelection(selected < m_blkctrl->GetBlockmapSize() ? selected : 0, false);
+		}
+		else
+		{
+			m_blkctrl->ClearGameData();
+			m_blkctrl->SetGameData(m_g);
+		}
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->SetRoomNum(m_roomnum);
+	}
+	RefreshObjectLists();
+	const auto errors = GetRoomErrors();
+	m_room_error_status = errors.empty() ? "" : StrPrintf(
+		"⚠ %zu Error%s", errors.size(), errors.size() == 1 ? "" : "s");
 	FireEvent(EVT_STATUSBAR_UPDATE);
 	FireEvent(EVT_PROPERTIES_UPDATE);
 }
 
 void RoomViewerFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	if (!gd || !gd->GetRoomData() || !gd->GetRoomData()->GetRoomCount())
+	{
+		ClearGameData();
+		return;
+	}
+	if (m_g && gd != m_g) ClearGameData();
+	if (m_roomnum >= gd->GetRoomData()->GetRoomCount()) m_roomnum = 0;
 	m_g = gd;
-	if (m_roomview)
+	if (m_gpuview == nullptr)
 	{
-		m_roomview->SetGameData(gd);
-	}
-	if (m_hmedit)
-	{
-		m_hmedit->SetGameData(gd);
-	}
-	if (m_bgedit)
-	{
-		m_bgedit->SetGameData(gd);
-	}
-	if (m_fgedit)
-	{
-		m_fgedit->SetGameData(gd);
+		m_gpuview = new GLCanvas(this, gd);
+		m_gpuview->SetDirectionInputMode(m_direction_input_mode);
+		m_mgr.AddPane(m_gpuview, wxAuiPaneInfo().CenterPane().PaneBorder(false));
+		m_mgr.Update();
+		// The room page can be logically disabled while its contents are being
+		// created. On MSW, wxGLCanvas then inherits WS_DISABLED from the parent,
+		// but its wx-level enabled flag remains true and is not resynchronized
+		// when the page becomes active. Cycle the local state after attachment so
+		// the native canvas can receive mouse input.
+		m_gpuview->Disable();
+		m_gpuview->Enable();
+		SyncGpuViewControls();
 	}
 	if (m_blkctrl)
 	{
@@ -282,27 +362,24 @@ void RoomViewerFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 		m_swapctrl->SetGameData(gd);
 	}
 	m_mode = RoomEdit::Mode::NORMAL;
+	m_swapctrl->SetMode(m_mode);
 	UpdateFrame();
 }
 
 void RoomViewerFrame::ClearGameData()
 {
 	m_g = nullptr;
-	if (m_roomview)
+	if (m_entity_dialog != nullptr)
 	{
-		m_roomview->ClearGameData();
+		m_entity_dialog->Destroy();
+		m_entity_dialog = nullptr;
 	}
-	if (m_hmedit)
+	if (m_gpuview != nullptr)
 	{
-		m_hmedit->ClearGameData();
-	}
-	if (m_bgedit)
-	{
-		m_bgedit->ClearGameData();
-	}
-	if (m_fgedit)
-	{
-		m_fgedit->ClearGameData();
+		m_mgr.DetachPane(m_gpuview);
+		m_gpuview->Destroy();
+		m_gpuview = nullptr;
+		m_mgr.Update();
 	}
 	if (m_blkctrl)
 	{
@@ -313,6 +390,7 @@ void RoomViewerFrame::ClearGameData()
 		m_swapctrl->ClearGameData();
 	}
 	m_mode = RoomEdit::Mode::NORMAL;
+	m_swapctrl->SetMode(m_mode);
 	UpdateFrame();
 }
 
@@ -320,10 +398,7 @@ void RoomViewerFrame::SetRoomNum(uint16_t roomnum)
 {
 	if (m_g != nullptr)
 	{
-		m_nb->SetPageText(0, m_g->GetRoomData()->GetRoom(roomnum)->GetDisplayName());
-		m_nb->SetPageText(1, wxString("Heightmap: ") + m_g->GetRoomData()->GetRoom(roomnum)->map);
-		m_nb->SetPageText(2, wxString("Background: ") + m_g->GetRoomData()->GetRoom(roomnum)->map);
-		m_nb->SetPageText(3, wxString("Foreground: ") + m_g->GetRoomData()->GetRoom(roomnum)->map);
+		if (roomnum >= m_g->GetRoomData()->GetRoomCount()) return;
 		m_g->GetRoomData()->CleanupChests(*m_g);
 	}
 	if (m_roomnum != roomnum)
@@ -331,88 +406,50 @@ void RoomViewerFrame::SetRoomNum(uint16_t roomnum)
 		m_reset_props = true;
 	}
 	m_roomnum = roomnum;
-	m_blkctrl->SetBlockSelection(0);
-	m_bgedit->SetSelectedBlock(0);
-	m_fgedit->SetSelectedBlock(0);
-	m_bgedit->SetSelectedCell({ -1,-1 });
-	m_fgedit->SetSelectedCell({ -1,-1 });
-	UpdateUI();
+	m_blkctrl->SetBlockSelection(0, false);
+	if (m_gpuview)
+	{
+		m_gpuview->SetSelectedBlockId(0);
+	}
 	UpdateFrame();
+	// Project loading also updates the hidden canvas. Only focus it on room navigation.
+	if (m_gpuview && m_gpuview->IsShownOnScreen() && !m_gpuview->HasFocus())
+		m_gpuview->SetFocus();
 }
 
 bool RoomViewerFrame::ExportBin(const std::string& path)
 {
-	auto data = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
-	WriteBytes(*data->GetBytes(), path);
-	return true;
+	return MapFileIo::ExportCmp(path, m_g->GetRoomData()->GetMapForRoom(m_roomnum));
 }
 
 bool RoomViewerFrame::ExportCsv(const std::array<std::string, 3>& paths)
 {
-	auto data = m_g->GetRoomData()->GetMapForRoom(m_roomnum)->GetData();
-	std::ofstream bg(paths[0], std::ios::out | std::ios::trunc);
-	std::ofstream fg(paths[1], std::ios::out | std::ios::trunc);
-	std::ofstream hm(paths[2], std::ios::out | std::ios::trunc);
-
-
-	for (int i = 0; i < data->GetWidth() * data->GetHeight(); ++i)
-	{
-		fg << StrPrintf("%04X", data->GetBlock(i, Tilemap3D::Layer::FG).value);
-		bg << StrPrintf("%04X", data->GetBlock(i, Tilemap3D::Layer::BG).value);
-		if ((i + 1) % data->GetWidth() == 0)
-		{
-			fg << std::endl;
-			bg << std::endl;
-		}
-		else
-		{
-			fg << ",";
-			bg << ",";
-		}
-	}
-	hm << StrPrintf("%02X", data->GetLeft()) << "," << StrPrintf("%02X",data->GetTop()) << std::endl;
-	for (int i = 0; i < data->GetHeightmapHeight(); ++i)
-		for (int j = 0; j < data->GetHeightmapWidth(); ++j)
-		{
-			hm << StrPrintf("%X%X%02X", data->GetCellProps({ j, i }), data->GetHeight({ j, i }), data->GetCellType({j, i}));
-			if ((j + 1) % data->GetHeightmapWidth() == 0)
-			{
-				hm << std::endl;
-			}
-			else
-			{
-				hm << ",";
-			}
-		}
-
-	return true;
+	return MapFileIo::ExportCsv(paths, *m_g->GetRoomData()->GetMapForRoom(m_roomnum)->GetData());
 }
 
 bool RoomViewerFrame::ExportAllCsv(const std::string& dir)
 {
-	wxSetWorkingDirectory(dir);
-
 	auto dialog = wxProgressDialog("Export", "Exporting Maps", m_g->GetRoomData()->GetRoomCount(), this);
 	std::set<std::string> exported;
 
 	for (std::size_t i = 0; i < m_g->GetRoomData()->GetRoomCount(); ++i)
 	{
-		m_roomnum = i;
-		
-		auto rd = m_g->GetRoomData()->GetRoom(m_roomnum);
+		auto rd = m_g->GetRoomData()->GetRoom(i);
+		if (!rd) return false;
 		if (exported.find(rd->map) != exported.cend())
 		{
 			continue;
 		}
 		dialog.Update(i, "Exporting " + rd->map + "...");
-		wxYield();
 
 		const std::string background = rd->map + "_background.csv";
 		const std::string heightmap =  rd->map + "_heightmap.csv";
 		const std::string foreground = rd->map + "_foreground.csv";
 		
 		std::array<std::string, 3> paths = {background, foreground, heightmap};
-		ExportCsv(paths);
+		for (auto& path : paths) path = (std::filesystem::path(dir) / path).string();
+		const auto map = m_g->GetRoomData()->GetMapForRoom(i);
+		if (!map || !map->GetData() || !MapFileIo::ExportCsv(paths, *map->GetData())) return false;
 		exported.insert(rd->map);
 	}
 
@@ -421,35 +458,8 @@ bool RoomViewerFrame::ExportAllCsv(const std::string& dir)
 
 bool RoomViewerFrame::ExportTmx(const std::string& tmx_path, const std::string& bs_path, uint16_t roomnum)
 {
-	auto map = m_g->GetRoomData()->GetMapForRoom(roomnum)->GetData();
-	auto blocksets = m_g->GetRoomData()->GetCombinedBlocksetForRoom(roomnum);
-	auto palette = std::vector<std::shared_ptr<Palette>>{ m_g->GetRoomData()->GetPaletteForRoom(roomnum)->GetData() };
-	auto tileset = m_g->GetRoomData()->GetTilesetForRoom(roomnum)->GetData();
-
-	const int width = 16;
-	const int height = 64;
-	int blockwidth = MapBlock::GetBlockWidth() * tileset->GetTileWidth();
-	int blockheight = MapBlock::GetBlockHeight() * tileset->GetTileHeight();
-	int pixelwidth = blockwidth * width;
-	int pixelheight = blockheight * height;
-	ImageBufferWx buf(pixelwidth, pixelheight);
-	std::size_t i = 0;
-	for (int y = 0; y < pixelheight; y += blockheight)
-	{
-		for (int x = 0; x < pixelwidth; x += blockwidth, ++i)
-		{
-			if (i < blocksets->size())
-			{
-				buf.InsertBlock(x, y, 0, blocksets->at(i), *tileset);
-			}
-			else
-			{
-				break;
-			}
-		}
-	}
-	buf.WritePNG(bs_path, { palette }, true);
-	return MapToTmx::ExportToTmx(tmx_path, *m_g->GetRoomData()->GetMapForRoom(roomnum)->GetData(), bs_path);
+	MapFileIo::RenderBlocksetPng(bs_path, m_g, roomnum);
+	return MapFileIo::ExportTmx(tmx_path, *m_g->GetRoomData()->GetMapForRoom(roomnum)->GetData(), bs_path);
 }
 
 bool RoomViewerFrame::ExportAllTmx(const std::string& dir)
@@ -483,35 +493,7 @@ bool RoomViewerFrame::ExportAllTmx(const std::string& dir)
 
 bool RoomViewerFrame::ExportRoomTmx(const std::string& tmx_path, const std::string& bs_path, uint16_t roomnum)
 {
-	auto map = m_g->GetRoomData()->GetMapForRoom(roomnum)->GetData();
-	auto blocksets = m_g->GetRoomData()->GetCombinedBlocksetForRoom(roomnum);
-	auto palette = std::vector<std::shared_ptr<Palette>>{ m_g->GetRoomData()->GetPaletteForRoom(roomnum)->GetData() };
-	auto tileset = m_g->GetRoomData()->GetTilesetForRoom(roomnum)->GetData();
-
-	const int width = 16;
-	const int height = 64;
-	int blockwidth = MapBlock::GetBlockWidth() * tileset->GetTileWidth();
-	int blockheight = MapBlock::GetBlockHeight() * tileset->GetTileHeight();
-	int pixelwidth = blockwidth * width;
-	int pixelheight = blockheight * height;
-	ImageBufferWx buf(pixelwidth, pixelheight);
-	std::size_t i = 0;
-	for (int y = 0; y < pixelheight; y += blockheight)
-	{
-		for (int x = 0; x < pixelwidth; x += blockwidth, ++i)
-		{
-			if (i < blocksets->size())
-			{
-				buf.InsertBlock(x, y, 0, blocksets->at(i), *tileset);
-			}
-			else
-			{
-				break;
-			}
-		}
-	}
-	buf.WritePNG(bs_path, { palette }, true);
-
+	MapFileIo::RenderBlocksetPng(bs_path, m_g, roomnum);
 	return RoomToTmx::ExportToTmx(tmx_path, roomnum, m_g, bs_path);
 }
 
@@ -539,6 +521,54 @@ bool RoomViewerFrame::ExportAllRoomsTmx(const std::string& dir)
 	return true;
 }
 
+bool RoomViewerFrame::ExportRoomMetadata(const std::string& path, uint16_t roomnum)
+{
+	if (!m_g || roomnum >= m_g->GetRoomData()->GetRoomCount())
+	{
+		return false;
+	}
+
+	return RoomToYaml::ExportToYaml(path, roomnum, m_g);
+}
+
+bool RoomViewerFrame::ExportAllRoomMetadata(const std::string& dir)
+{
+	if (!m_g)
+	{
+		return false;
+	}
+
+	const std::filesystem::path output_dir(dir);
+	std::error_code error;
+	std::filesystem::create_directories(output_dir, error);
+	if (error)
+	{
+		return false;
+	}
+
+	auto dialog = wxProgressDialog("Export", "Exporting Room Metadata", m_g->GetRoomData()->GetRoomCount(), this);
+	for (std::size_t i = 0; i < m_g->GetRoomData()->GetRoomCount(); ++i)
+	{
+		const auto room = m_g->GetRoomData()->GetRoom(i);
+		dialog.Update(i, Landstalker::StrWPrintf("Exporting %s...", room->GetDisplayName().c_str()));
+		wxYield();
+		if (!ExportRoomMetadata((output_dir / (room->name + ".yaml")).string(), static_cast<uint16_t>(i)))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool RoomViewerFrame::ImportRoomMetadata(const std::string& path, uint16_t roomnum)
+{
+	if (!m_g || roomnum >= m_g->GetRoomData()->GetRoomCount())
+	{
+		return false;
+	}
+	return RoomToYaml::ImportFromYaml(path, RoomToYaml::RoomKey{ roomnum }, m_g);
+}
+
 bool RoomViewerFrame::ExportPng(const std::string& path)
 {
 	auto map = m_g->GetRoomData()->GetMapForRoom(m_roomnum)->GetData();
@@ -553,24 +583,34 @@ bool RoomViewerFrame::ExportPng(const std::string& path)
 
 	buf.Insert3DMapLayer(0, 0, 0, Tilemap3D::Layer::BG, map, tileset, blockset);
 	buf.Insert3DMapLayer(0, 0, 0, Tilemap3D::Layer::FG, map, tileset, blockset);
-	return buf.WritePNG(path, palette, m_roomview->GetAlpha());
+	return buf.WritePNG(path, palette, m_gpuview != nullptr && m_gpuview->GetAlpha());
 }
 
 bool RoomViewerFrame::ImportBin(const std::string& path)
 {
-	auto bytes = ReadBytes(path);
-	auto data = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
-	data->GetData()->Decode(bytes.data());
+	auto data = m_g->GetRoomData()->GetMapForRoom(m_roomnum)->GetData();
+	if (!MapFileIo::ImportCmp(path, *data))
+	{
+		return false;
+	}
 	UpdateFrame();
 	return true;
 }
 
 bool RoomViewerFrame::ImportTmx(const std::string& paths, uint16_t roomnum)
 {
+	auto current_map = m_g->GetRoomData()->GetMapForRoom(roomnum)->GetData();
+	auto validation_map = *current_map;
+	if (!MapToTmx::ImportFromTmx(paths, validation_map))
+	{
+		return false;
+	}
+	if (!RoomToTmx::ImportFromTmx(paths, RoomToYaml::RoomKey{ roomnum }, m_g))
+	{
+		return false;
+	}
 	auto map = m_g->GetRoomData()->GetMapForRoom(roomnum)->GetData();
-	auto retval = MapToTmx::ImportFromTmx(paths, *map);
-	UpdateFrame();
-	return retval;
+	return MapToTmx::ImportFromTmx(paths, *map);
 }
 
 bool RoomViewerFrame::ImportAllTmx(const std::string& dir)
@@ -604,93 +644,9 @@ bool RoomViewerFrame::ImportAllTmx(const std::string& dir)
 bool RoomViewerFrame::ImportCsv(const std::array<std::string, 3>& paths)
 {
 	auto data = m_g->GetRoomData()->GetMapForRoom(m_roomnum)->GetData();
-	std::ifstream bg(paths[0], std::ios::in);
-	std::ifstream fg(paths[1], std::ios::in);
-	std::ifstream hm(paths[2], std::ios::in);
-	
-	std::size_t w, h, t, l, hw, hh;
-	std::vector<std::vector<uint16_t>> foreground, background, heightmap;
-
-	auto read_csv = [](auto& iss, auto& data)
-	{
-		std::string row;
-		std::string cell;
-		while (std::getline(iss, row))
-		{
-			data.push_back(std::vector<uint16_t>());
-			std::istringstream rss(row);
-			while (std::getline(rss, cell, ','))
-			{
-				data.back().push_back(std::stoi(cell, nullptr, 16));
-			}
-		}
-	};
-	
-	read_csv(fg, foreground);
-	read_csv(bg, background);
-	read_csv(hm, heightmap);
-
-	if (heightmap.size() < 2 || heightmap.front().size() != 2)
+	if (!MapFileIo::ImportCsv(paths, *data))
 	{
 		return false;
-	}
-	if (foreground.size() == 0 || foreground.front().size() == 0)
-	{
-		return false;
-	}
-	if (background.size() == 0 || background.front().size() == 0)
-	{
-		return false;
-	}
-	w = foreground.front().size();
-	h = foreground.size();
-	hw = heightmap[1].size();
-	hh = heightmap.size() - 1;
-	l = heightmap[0][0];
-	t = heightmap[0][1];
-
-	if (background.size() != h)
-	{
-		return false;
-	}
-
-	for (std::size_t i = 0; i < h; ++i)
-	{
-		if (background[i].size() != w || foreground[i].size() != w)
-		{
-			return false;
-		}
-	}
-	for (std::size_t i = 1; i <= hh; ++i)
-	{
-		if (heightmap[i].size() != hw)
-		{
-			return false;
-		}
-	}
-
-	data->Resize(w, h);
-	data->ResizeHeightmap(hw, hh);
-	data->SetLeft(l);
-	data->SetTop(t);
-	
-	int i = 0;
-	for (std::size_t y = 0; y < h; ++y)
-	{
-		for (std::size_t x = 0; x < w; ++x)
-		{
-			data->SetBlock(background[y][x], i, Tilemap3D::Layer::BG);
-			data->SetBlock(foreground[y][x], i++, Tilemap3D::Layer::FG);
-		}
-	}
-	for (int y = 0; y < static_cast<int>(hh); ++y)
-	{
-		for (int x = 0; x < static_cast<int>(hw); ++x)
-		{
-			data->SetCellProps({ x, y }, (heightmap[y + 1][x] >> 12) & 0xF);
-			data->SetHeight({ x, y }, (heightmap[y + 1][x] >> 8) & 0xF);
-			data->SetCellType({ x, y }, heightmap[y + 1][x] & 0xFF);
-		}
 	}
 	UpdateFrame();
 	return true;
@@ -698,67 +654,69 @@ bool RoomViewerFrame::ImportCsv(const std::array<std::string, 3>& paths)
 
 bool RoomViewerFrame::HandleKeyDown(unsigned int key, unsigned int modifiers)
 {
-	if (m_mode == RoomEdit::Mode::NORMAL && m_roomview != nullptr)
+	if (m_gpuview && (modifiers & wxMOD_CONTROL) != 0 && (modifiers & wxMOD_ALT) == 0)
 	{
-		return m_roomview->HandleKeyDown(key, modifiers);
+		if (key == 'Z')
+		{
+			m_gpuview->Undo();
+			UpdateUI();
+			return true;
+		}
+		if (key == 'Y')
+		{
+			m_gpuview->Redo();
+			UpdateUI();
+			return true;
+		}
 	}
-	else if (m_mode == RoomEdit::Mode::HEIGHTMAP && m_hmedit != nullptr)
+	// The entity, warp and tile swap panes route their key presses here, and clicking a row
+	// in one of them takes focus off the canvas. Insert adds an object to the room, which is
+	// what the user is asking for whichever pane they happen to be in, so pass it on. Only
+	// this key: everything else - arrows, Tab, Delete, Home/End - belongs to the list, and
+	// forwarding it would move the camera or edit the room while the user navigates.
+	if (m_gpuview && key == WXK_INSERT)
 	{
-		return m_hmedit->HandleKeyDown(key, modifiers);
-	}
-	else if (m_mode == RoomEdit::Mode::FOREGROUND && m_fgedit != nullptr)
-	{
-		return m_fgedit->HandleKeyDown(key, modifiers);
-	}
-	else if (m_mode == RoomEdit::Mode::BACKGROUND && m_bgedit != nullptr)
-	{
-		return m_bgedit->HandleKeyDown(key, modifiers);
-	}
-	return false;
-}
-
-bool RoomViewerFrame::HandleKeyUp(unsigned int key, unsigned int modifiers)
-{
-	if (m_mode == RoomEdit::Mode::NORMAL && m_roomview != nullptr)
-	{
-		return m_roomview->HandleKeyUp(key, modifiers);
-	}
-	else if (m_mode == RoomEdit::Mode::HEIGHTMAP && m_hmedit != nullptr)
-	{
-		return m_hmedit->HandleKeyUp(key, modifiers);
-	}
-	else if (m_mode == RoomEdit::Mode::FOREGROUND && m_fgedit != nullptr)
-	{
-		return m_fgedit->HandleKeyUp(key, modifiers);
-	}
-	else if (m_mode == RoomEdit::Mode::BACKGROUND && m_bgedit != nullptr)
-	{
-		return m_bgedit->HandleKeyUp(key, modifiers);
+		wxKeyEvent forwarded(wxEVT_KEY_DOWN);
+		forwarded.m_keyCode = static_cast<int>(key);
+		forwarded.SetControlDown((modifiers & wxMOD_CONTROL) != 0);
+		forwarded.SetShiftDown((modifiers & wxMOD_SHIFT) != 0);
+		forwarded.SetAltDown((modifiers & wxMOD_ALT) != 0);
+		return m_gpuview->HandleKeyDown(forwarded);
 	}
 	return false;
 }
 
 void RoomViewerFrame::ShowFlagDialog()
 {
+	if (!m_g || !m_g->GetRoomData() || m_roomnum >= m_g->GetRoomData()->GetRoomCount() ||
+		!m_g->GetSpriteData() || !m_g->GetStringData() || !m_g->GetScriptData()) return;
+	if (m_gpuview) m_gpuview->CommitPendingEdits();
 	FlagDialog dlg(this, GetImageList(), m_roomnum, m_g);
-	dlg.ShowModal();
-	UpdateFrame();
+	if (dlg.ShowModal() == wxID_OK && dlg.HasChanges()) UpdateFrame();
 }
 
 void RoomViewerFrame::ShowChestsDialog()
 {
-	ChestDialog dlg(this, GetImageList(), m_roomnum, m_g);
+	if (!m_g || !m_g->GetRoomData() || m_roomnum >= m_g->GetRoomData()->GetRoomCount() ||
+		!m_g->GetSpriteData() || !m_g->GetStringData() || !m_g->GetScriptData()) return;
+	if (m_gpuview) m_gpuview->CommitPendingEdits();
+	ChestDialog dlg(this, m_roomnum, m_g);
 	dlg.ShowModal();
 }
 
 void RoomViewerFrame::ShowCharDialog()
 {
+	if (!m_g || !m_g->GetRoomData() || m_roomnum >= m_g->GetRoomData()->GetRoomCount() ||
+		!m_g->GetSpriteData() || !m_g->GetStringData() || !m_g->GetScriptData()) return;
+	if (m_gpuview) m_gpuview->CommitPendingEdits();
 	CharacterDialog dlg(this, GetImageList(), m_roomnum, m_g);
 	dlg.ShowModal();
 }
 
 void RoomViewerFrame::ShowTileswapDialog(bool force, TileSwapDialog::PageType page, int row)
 {
+	if (!m_g) return;
+	if (m_gpuview) m_gpuview->CommitPendingEdits();
 	TileSwapDialog dlg(this, GetImageList(), m_roomnum, m_g);
 	if (force)
 	{
@@ -766,39 +724,63 @@ void RoomViewerFrame::ShowTileswapDialog(bool force, TileSwapDialog::PageType pa
 		dlg.SelectRow(row);
 	}
 
-	dlg.ShowModal();
-	FireEvent(EVT_TILESWAP_UPDATE);
-	if (dlg.GetLastPage() == TileSwapDialog::PageType::SWAPS)
+	if (dlg.ShowModal() != wxID_OK) return;
+	if (dlg.HasChanges())
 	{
-		FireEvent(EVT_TILESWAP_SELECT, dlg.GetLastSelected());
+		if (m_gpuview) m_gpuview->CaptureObjectUndoState();
+		dlg.CommitAll();
+		if (m_gpuview) m_gpuview->ReloadCurrentRoomFromGameData();
+		TileSwapRefresh();
 	}
-	else if (dlg.GetLastPage() == TileSwapDialog::PageType::DOORS)
-	{
-		FireEvent(EVT_DOOR_SELECT, dlg.GetLastSelected());
-	}
+	const bool swaps = dlg.GetLastPage() == TileSwapDialog::PageType::SWAPS;
+	m_swapctrl->SetPage(swaps ? TileSwapControlFrame::ID::TILESWAP : TileSwapControlFrame::ID::DOOR);
+	wxCommandEvent selection;
+	selection.SetClientData(this);
+	selection.SetInt(dlg.GetLastSelected());
+	if (swaps) OnSwapSelect(selection);
+	else OnDoorSelect(selection);
 }
 
 void RoomViewerFrame::ShowErrorDialog()
 {
-	RoomErrorDialog dlg(this, m_roomview->GetErrors());
+	RoomErrorDialog dlg(this, GetRoomErrors());
 	dlg.ShowModal();
 }
 
 void RoomViewerFrame::InitStatusBar(wxStatusBar& status) const
 {
-	status.SetFieldsCount(3);
-	status.SetStatusText("", 0);
-	status.SetStatusText("", 1);
-	status.SetStatusText("", 1);
+	status.SetFieldsCount(5);
+	// Mode/room, hovered cell, selected cell(s), render stats, room errors.
+	const int widths[] = { -2, -1, -1, -3, -1 };
+	status.SetStatusWidths(5, widths);
+	for (int field = 0; field < 5; ++field)
+	{
+		status.SetStatusText("", field);
+	}
 }
 
 void RoomViewerFrame::UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const
 {
-	if (status.GetFieldsCount() != 3)
+	if (status.GetFieldsCount() != 5)
 	{
 		return;
 	}
-	EditorFrame::UpdateStatusBar(status, evt);
+	if (!evt.GetString().empty())
+	{
+		EditorFrame::UpdateStatusBar(status, evt);
+	}
+	// Field 4 isn't carried by the event - it's refreshed from the cached room-error
+	// summary (recomputed once per edit in UpdateFrame) whenever any status event
+	// arrives, rather than requiring a dedicated event of its own.
+	status.SetStatusText(wxString::FromUTF8(m_room_error_status), 4);
+}
+
+void RoomViewerFrame::OnStatusBarClick(wxStatusBar&, int field)
+{
+	if (field == 4 && !m_room_error_status.empty())
+	{
+		ShowErrorDialog();
+	}
 }
 
 void RoomViewerFrame::InitProperties(wxPropertyGridManager& props) const
@@ -847,16 +829,22 @@ void RoomViewerFrame::InitProperties(wxPropertyGridManager& props) const
 		auto tree_prop = new wxBoolProperty("Has Tree", "HasTree", m_g->GetRoomData()->IsTree(m_roomnum));
 		tree_prop->SetAttribute("UseCheckbox", 1);
 		props.Append(tree_prop);
-		auto shop_prop = new wxBoolProperty("Is Shop/Church/Inn", "IsShop", m_g->GetRoomData()->IsShop(m_roomnum));
+		auto shop_prop = new wxBoolProperty("Enable Shop Script Events", "IsShop", m_g->GetRoomData()->IsShop(m_roomnum));
 		shop_prop->SetAttribute("UseCheckbox", 1);
 		props.Append(shop_prop);
 		auto ls_prop = new wxBoolProperty("Lifestock For Sale", "LifestockSale", m_g->GetRoomData()->HasLifestockSaleFlag(m_roomnum));
 		ls_prop->SetAttribute("UseCheckbox", 1);
 		props.Append(ls_prop);
-		props.Append(new wxIntProperty("Lifestock Sale Flag", "LifestockFlag", m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum)));
+		const auto flags = RoomShopSettings::SaleFlags();
+		wxArrayInt values;
+		values.Add(0xFFFF);
+		for (std::size_t i = 1; i < flags.size(); ++i) values.Add(static_cast<int>(i - 1));
+		props.Append(new wxEnumProperty("Lifestock Sale Flag", "LifestockFlag", flags, values, 0xFFFF));
 		props.Append(new wxEnumProperty("Save Location String", "SLS", m_menustrings));
 		props.Append(new wxEnumProperty("Island Location String", "ILS", m_menustrings));
-		props.Append(new wxIntProperty("Island Position", "ILP", -1));
+		auto* position = props.Append(new wxIntProperty("Island Position", "ILP", 0));
+		position->SetAttribute(wxPG_ATTR_MIN, 0);
+		position->SetAttribute(wxPG_ATTR_MAX, 254);
 		EditorFrame::InitProperties(props);
 		RefreshProperties(props);
 	}
@@ -900,9 +888,9 @@ void RoomViewerFrame::RefreshLists() const
 		}
 	}
 	m_maps.Clear();
-	for (const auto& map : m_g->GetRoomData()->GetMaps())
+	for (const auto& map : m_g->GetRoomData()->GetMapOrder())
 	{
-		m_maps.Add(map.first);
+		m_maps.Add(map);
 	}
 	m_rooms.Clear();
 	m_rooms.Add("<NONE>");
@@ -910,16 +898,7 @@ void RoomViewerFrame::RefreshLists() const
 	{
 		m_rooms.Add(wxString(room->GetDisplayName()));
 	}
-	m_menustrings.Clear();
-	m_menustrings.Add("<NONE>");
-	for (unsigned int i = 0; i < m_g->GetStringData()->GetItemNameCount(); ++i)
-	{
-		m_menustrings.Add(m_g->GetStringData()->GetItemName(i));
-	}
-	for (unsigned int i = 0; i < m_g->GetStringData()->GetMenuStrCount(); ++i)
-	{
-		m_menustrings.Add(m_g->GetStringData()->GetMenuStr(i));
-	}
+	m_menustrings = wxPGChoices(RoomShopSettings::Locations(*m_g->GetStringData()));
 }
 
 void RoomViewerFrame::UpdateProperties(wxPropertyGridManager& props) const
@@ -944,6 +923,7 @@ void RoomViewerFrame::RefreshProperties(wxPropertyGridManager& props) const
 		props.GetGrid()->Freeze();
 		props.GetGrid()->GetProperty("PBT")->SetChoices(m_pri_blocksets);
 		props.GetGrid()->GetProperty("SBT")->SetChoices(m_sec_blocksets);
+		props.GetGrid()->GetProperty("M")->SetChoices(m_maps);
 
 		const auto rd = m_g->GetRoomData()->GetRoom(m_roomnum);
 		auto tm = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
@@ -972,15 +952,24 @@ void RoomViewerFrame::RefreshProperties(wxPropertyGridManager& props) const
 		props.GetGrid()->GetProperty("FD")->SetChoiceSelection(fall);
 		props.GetGrid()->GetProperty("CD")->SetChoiceSelection(climb);
 		props.GetGrid()->SetPropertyValue("VF", m_g->GetStringData()->GetRoomVisitFlag(m_roomnum));
-		int save_loc = m_g->GetStringData()->GetSaveLocation(m_roomnum);
-		save_loc = save_loc == 0xFF ? 0 : save_loc + 1;
-		int map_loc = m_g->GetStringData()->GetMapLocation(m_roomnum);
-		map_loc = map_loc == 0xFF ? 0 : map_loc + 1;
-		props.GetGrid()->GetProperty("SLS")->SetChoiceSelection(save_loc);
-		props.GetGrid()->GetProperty("ILS")->SetChoiceSelection(map_loc);
+		const auto save_loc = m_g->GetStringData()->GetSaveLocation(m_roomnum);
+		const auto map_loc = m_g->GetStringData()->GetMapLocation(m_roomnum);
+		auto update_location = [&](const wxString& key, int location)
+		{
+			auto* property = props.GetGrid()->GetProperty(key);
+			if (property->GetChoices().GetLabels() != m_menustrings.GetLabels())
+				property->SetChoices(m_menustrings);
+			const int selection = location == 0xFF ? 0 : location + 1;
+			if (selection < static_cast<int>(m_menustrings.GetCount()))
+				property->SetChoiceSelection(selection);
+			else
+				property->SetValueToUnspecified();
+		};
+		update_location("SLS", save_loc);
+		update_location("ILS", map_loc);
 		props.GetGrid()->SetPropertyValue("IsShop", m_g->GetRoomData()->IsShop(m_roomnum));
 		props.GetGrid()->SetPropertyValue("HasTree", m_g->GetRoomData()->IsTree(m_roomnum));
-		if (map_loc == 0)
+		if (map_loc == 0xFF)
 		{
 			props.GetGrid()->GetProperty("ILP")->Enable(false);
 			props.GetGrid()->SetPropertyValue("ILP", 0);
@@ -1015,18 +1004,12 @@ void RoomViewerFrame::RefreshProperties(wxPropertyGridManager& props) const
 			props.GetGrid()->SetPropertyValue("LanternFlag", 0xFFFF);
 			props.GetGrid()->SetPropertyValue("LanternRoom", false);
 		}
-		if (m_g->GetRoomData()->HasLifestockSaleFlag(m_roomnum))
-		{
-			props.GetGrid()->GetProperty("LifestockFlag")->Enable(true);
-			props.GetGrid()->SetPropertyValue("LifestockFlag", m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum));
-			props.GetGrid()->SetPropertyValue("LifestockSale", true);
-		}
-		else
-		{
-			props.GetGrid()->GetProperty("LifestockFlag")->Enable(false);
-			props.GetGrid()->SetPropertyValue("LifestockFlag", 0xFFFF);
-			props.GetGrid()->SetPropertyValue("LifestockSale", false);
-		}
+		const auto flag = m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum);
+		auto* flag_property = props.GetGrid()->GetProperty("LifestockFlag");
+		if (flag_property->GetChoices().Index(flag) == wxNOT_FOUND)
+			flag_property->AddChoice(Landstalker::ScriptData::GetFlagDisplayName(flag), flag);
+		props.GetGrid()->SetPropertyValue("LifestockFlag", static_cast<int>(flag));
+		props.GetGrid()->SetPropertyValue("LifestockSale", flag != 0xFFFF);
 		props.GetGrid()->Thaw();
 	}
 }
@@ -1038,7 +1021,12 @@ void RoomViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	wxPGProperty* property = evt.GetProperty();
 	if (property == nullptr)
 	{
+		ctrl->GetGrid()->Thaw();
 		return;
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->CommitPendingEdits();
 	}
 	const auto rd = m_g->GetRoomData()->GetRoom(m_roomnum);
 	auto tm = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
@@ -1046,12 +1034,16 @@ void RoomViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	const wxString& name = property->GetName();
 	if (name == "Name")
 	{
-		const std::wstring new_name = property->GetValueAsString().ToStdWstring();
-		if (Labels::IsValid(new_name))
+		const auto new_name = Labels::NormalizePath(property->GetValueAsString().ToStdWstring());
+		if (new_name && *new_name == rd->GetDisplayName())
 		{
-			FireRenameNavItemEvent(new_name, rd->GetDisplayName());
-			m_nb->SetPageText(0, new_name);
-			Labels::Update(Labels::C_ROOMS, m_roomnum, new_name);
+			property->SetValueFromString(*new_name);
+		}
+		else if (new_name && Labels::IsValid(*new_name, Labels::C_ROOMS, m_roomnum))
+		{
+			FireRenameNavItemEvent(*new_name, rd->GetDisplayName());
+			Labels::Update(Labels::C_ROOMS, m_roomnum, *new_name);
+			property->SetValueFromString(*new_name);
 		}
 		else
 		{
@@ -1209,8 +1201,7 @@ void RoomViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	}
 	else if (name == "SLS")
 	{
-		bool enabled = property->GetChoiceSelection() != 0;
-		uint8_t string = enabled ? property->GetChoiceSelection() - 1 : 0xFF;
+		const uint8_t string = property->GetChoiceSelection() > 0 ? property->GetChoiceSelection() - 1 : 0xFF;
 		if (m_g->GetStringData()->GetSaveLocation(m_roomnum) != string)
 		{
 			m_g->GetStringData()->SetSaveLocation(m_roomnum, string);
@@ -1218,12 +1209,10 @@ void RoomViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	}
 	else if (name == "ILS")
 	{
-		bool enabled = property->GetChoiceSelection() != 0;
-		uint8_t string = enabled ? property->GetChoiceSelection() - 1 : 0xFF;
-		auto position = enabled ? m_g->GetStringData()->GetMapPosition(m_roomnum) : 0xFF;
+		const uint8_t string = property->GetChoiceSelection() > 0 ? property->GetChoiceSelection() - 1 : 0xFF;
 		if (m_g->GetStringData()->GetMapLocation(m_roomnum) != string)
 		{
-			m_g->GetStringData()->SetMapLocation(m_roomnum, string, position);
+			RoomShopSettings::SetMapString(*m_g->GetStringData(), m_roomnum, string);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
 	}
@@ -1270,12 +1259,11 @@ void RoomViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	}
 	else if (name == "LifestockFlag")
 	{
-		uint16_t flag = property->GetValuePlain().GetLong() & 0xFFFF;
-		if (flag != 0xFFFF &&
-			m_g->GetRoomData()->HasLifestockSaleFlag(m_roomnum) &&
-			m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum) != flag)
+		const auto flag = static_cast<uint16_t>(property->GetValuePlain().GetLong());
+		if (m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum) != flag)
 		{
 			m_g->GetRoomData()->SetLifestockSaleFlag(m_roomnum, flag);
+			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
 	}
 	else if (name == "LanternRoom")
@@ -1342,6 +1330,12 @@ void RoomViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 		}
 	}
 	ctrl->GetGrid()->Thaw();
+	if (m_gpuview)
+	{
+		m_gpuview->ReloadCurrentRoomFromGameData();
+	}
+	FireEvent(EVT_PROPERTIES_UPDATE);
+	FireEvent(EVT_STATUSBAR_UPDATE);
 }
 
 void RoomViewerFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
@@ -1358,26 +1352,41 @@ void RoomViewerFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	AddMenuItem(fileMenu, 5, ID_FILE_EXPORT_PNG, "Export Map as PNG...");
 	AddMenuItem(fileMenu, 7, ID_FILE_EXPORT_ROOM_TMX, "Export Room as Tiled TMX...");
 	AddMenuItem(fileMenu, 8, ID_FILE_EXPORT_ALL_ROOMS_TMX, "Export All Rooms as Tiled TMX...");
-	AddMenuItem(fileMenu, 9, ID_FILE_SEP1, "", wxITEM_SEPARATOR);
-	AddMenuItem(fileMenu, 10, ID_FILE_IMPORT_BIN, "Import Map from Binary...");
-	AddMenuItem(fileMenu, 11, ID_FILE_IMPORT_CSV, "Import Map from CSV...");
-	AddMenuItem(fileMenu, 12, ID_FILE_IMPORT_ALL_TMX, "Import All Maps from Tiled TMX...");
+	AddMenuItem(fileMenu, 9, ID_FILE_EXPORT_ROOM_METADATA, "Export Room Metadata...");
+	AddMenuItem(fileMenu, 10, ID_FILE_EXPORT_ALL_ROOM_METADATA, "Export All Room Metadata...");
+	AddMenuItem(fileMenu, 11, ID_FILE_SEP1, "", wxITEM_SEPARATOR);
+	AddMenuItem(fileMenu, 12, ID_FILE_IMPORT_ROOM_METADATA, "Import Room Metadata...");
+	AddMenuItem(fileMenu, 13, ID_FILE_IMPORT_BIN, "Import Map from Binary...");
+	AddMenuItem(fileMenu, 14, ID_FILE_IMPORT_CSV, "Import Map from CSV...");
+	AddMenuItem(fileMenu, 15, ID_FILE_IMPORT_TMX, "Import Room from Tiled TMX...");
+	AddMenuItem(fileMenu, 16, ID_FILE_IMPORT_ALL_TMX, "Import All Maps from Tiled TMX...");
 
 	auto& editMenu = AddMenu(menu, 1, ID_EDIT, "Edit");
-	AddMenuItem(editMenu, 0, ID_EDIT_ENTITY_PROPERTIES, "Selection Properties...");
-	AddMenuItem(editMenu, 1, ID_EDIT_FLAGS, "Flags...");
-	AddMenuItem(editMenu, 2, ID_EDIT_CHESTS, "Chests...");
-	AddMenuItem(editMenu, 3, ID_EDIT_DIALOGUE, "Dialogue...");
-	AddMenuItem(editMenu, 4, ID_EDIT_TILESWAPS, "Tile Swaps...");
+	AddMenuItem(editMenu, 0, ID_EDIT_ROOMS, "Rooms...\tF10");
+	AddMenuItem(editMenu, 1, ID_EDIT_MAPS, "Maps...\tF9");
+	AddMenuItem(editMenu, 2, ID_EDIT_SHOPS, "Shops...\tF8");
+	AddMenuItem(editMenu, 3, ID_EDIT_ACTIONS, "Actions...\tF7");
+	AddMenuItem(editMenu, 4, ID_EDIT_TILESETS, "Tilesets...");
+	AddMenuItem(editMenu, 5, ID_EDIT_BLOCKSETS, "Blocksets...");
+	AddMenuItem(editMenu, 6, ID_EDIT_ENTITY_PROPERTIES, "Selection Properties...");
+	AddMenuItem(editMenu, 7, ID_EDIT_FLAGS, "Flags...");
+	AddMenuItem(editMenu, 8, ID_EDIT_CHESTS, "Chests...");
+	AddMenuItem(editMenu, 9, ID_EDIT_DIALOGUE, "Dialogue...");
+	AddMenuItem(editMenu, 10, ID_EDIT_TILESWAPS, "Tile Swaps...");
 
 	auto& viewMenu = AddMenu(menu, 2, ID_VIEW, "View");
-	AddMenuItem(viewMenu, 0, ID_VIEW_ALPHA, "Toggle Alpha", wxITEM_CHECK);
-	AddMenuItem(viewMenu, 1, ID_VIEW_ENTITIES, "Show Entities", wxITEM_CHECK);
-	AddMenuItem(viewMenu, 2, ID_VIEW_ENTITY_HITBOX, "Show Entity Hitboxes", wxITEM_CHECK);
-	AddMenuItem(viewMenu, 3, ID_VIEW_WARPS, "Show Warps", wxITEM_CHECK);
-	AddMenuItem(viewMenu, 4, ID_VIEW_SWAPS, "Show Tile Swaps / Doors", wxITEM_CHECK);
-	AddMenuItem(viewMenu, 5, ID_VIEW_SEP1, "", wxITEM_SEPARATOR);
-	AddMenuItem(viewMenu, 6, ID_VIEW_ERRORS, "Errors...");
+	AddMenuItem(viewMenu, 0, ID_VIEW_ROOM, "Room Edit Mode", wxITEM_RADIO);
+	AddMenuItem(viewMenu, 1, ID_VIEW_HEIGHTMAP, "Heightmap Edit Mode", wxITEM_RADIO);
+	AddMenuItem(viewMenu, 2, ID_VIEW_BACKGROUND, "Background Edit Mode", wxITEM_RADIO);
+	AddMenuItem(viewMenu, 3, ID_VIEW_FOREGROUND, "Foreground Edit Mode", wxITEM_RADIO);
+	AddMenuItem(viewMenu, 4, ID_VIEW_SEP1, "", wxITEM_SEPARATOR);
+	AddMenuItem(viewMenu, 5, ID_VIEW_ALPHA, "Toggle Alpha", wxITEM_CHECK);
+	AddMenuItem(viewMenu, 6, ID_VIEW_ENTITIES, "Show Entities", wxITEM_CHECK);
+	AddMenuItem(viewMenu, 7, ID_VIEW_ENTITY_HITBOX, "Show Entity Hitboxes", wxITEM_CHECK);
+	AddMenuItem(viewMenu, 8, ID_VIEW_WARPS, "Show Warps", wxITEM_CHECK);
+	AddMenuItem(viewMenu, 9, ID_VIEW_SWAPS, "Show Tile Swaps / Doors", wxITEM_CHECK);
+	AddMenuItem(viewMenu, 10, ID_VIEW_SEP2, "", wxITEM_SEPARATOR);
+	AddMenuItem(viewMenu, 11, ID_VIEW_ERRORS, "Errors...");
 
 	auto& toolsMenu = AddMenu(menu, 3, ID_TOOLS, "Tools");
 	AddMenuItem(toolsMenu, 0, ID_TOOLS_LAYERS, "Layers", wxITEM_CHECK);
@@ -1399,12 +1408,22 @@ void RoomViewerFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	main_tb->AddTool(TOOL_SHOW_DIALOGUE, "Dialogue", ilist.GetImage("dialogue"), "Dialogue Editor");
 	main_tb->AddTool(TOOL_SHOW_TILESWAPS, "Tile Swaps", ilist.GetImage("swap"), "Tile Swap Editor");
 	main_tb->AddTool(TOOL_SHOW_SELECTION_PROPERTIES, "Selection Properties", ilist.GetImage("properties"), "Selection Properties");
+	main_tb->AddTool(TOOL_SHOW_SHOP, "Shop", ilist.GetImage("dollar"), "Shop Editor");
+	main_tb->AddTool(TOOL_SHOW_ROOM_ACTIONS, "Room Actions", ilist.GetImage("lightning"), "Room Actions Editor");
 	main_tb->AddSeparator();
 	main_tb->AddTool(TOOL_SHOW_LAYERS_PANE, "Layers Pane", ilist.GetImage("layers"), "Layers Pane", wxITEM_CHECK);
 	main_tb->AddTool(TOOL_SHOW_ENTITIES_PANE, "Entities Pane", ilist.GetImage("epanel"), "Entities Pane", wxITEM_CHECK);
 	main_tb->AddTool(TOOL_SHOW_WARPS_PANE, "Warps Pane", ilist.GetImage("wpanel"), "Warps Pane", wxITEM_CHECK);
 	main_tb->AddTool(TOOL_SHOW_TILESWAP_PANE, "Tile Swap / Doors Pane", ilist.GetImage("spanel"), "Tile Swap / Doors Pane", wxITEM_CHECK);
 	main_tb->AddTool(TOOL_SHOW_BLOCKS_PANE, "Blocks Pane", ilist.GetImage("big_tiles"), "Blocks Pane", wxITEM_CHECK);
+	main_tb->AddSeparator();
+	main_tb->AddTool(MODE_ROOM, "Room Edit Mode", ilist.GetImage("room"), "Room Edit Mode", wxITEM_CHECK);
+	main_tb->AddTool(MODE_HEIGHTMAP, "Heightmap Edit Mode", ilist.GetImage("heightmap"), "Heightmap Edit Mode", wxITEM_CHECK);
+	main_tb->AddTool(MODE_BACKGROUND, "Background Edit Mode", ilist.GetImage("map_bg_active"), "Background Edit Mode", wxITEM_CHECK);
+	main_tb->AddTool(MODE_FOREGROUND, "Foreground Edit Mode", ilist.GetImage("map_fg_active"), "Foreground Edit Mode", wxITEM_CHECK);
+	main_tb->AddSeparator();
+	main_tb->AddTool(TOOL_UNDO, "Undo", ilist.GetImage("undo"), "Undo", wxITEM_NORMAL);
+	main_tb->AddTool(TOOL_REDO, "Redo", ilist.GetImage("redo"), "Redo", wxITEM_NORMAL);
 	main_tb->AddSeparator();
 	main_tb->AddTool(TOOL_SHOW_ERRORS, "Show Errors", ilist.GetImage("warning"), "Show Errors");
 	AddToolbar(m_mgr, *main_tb, "Main", "Main Tools", wxAuiPaneInfo().ToolbarPane().Top().Row(1).Position(1));
@@ -1458,11 +1477,11 @@ void RoomViewerFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	celltypes.Add("[2D] NW Ice");
 	celltypes.Add("[2E] Health Restore");
 	celltypes.Add("[2F] ???");
-	celltypes.Add("???");
+	for (unsigned i = 0x30; i <= 0xff; ++i) celltypes.Add(wxString::Format("[%02X] Unknown", i));
 	wxAuiToolBar* hm_tb = new wxAuiToolBar(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_DEFAULT_STYLE | wxAUI_TB_HORIZONTAL);
 	auto hmcell = new wxChoice(hm_tb, HM_TYPE_DROPDOWN, wxDefaultPosition, wxDefaultSize, celltypes);
 	hmcell->SetSelection(0);
-	auto hmzoom = new wxSlider(hm_tb, HM_ZOOM, 2, 1, 5);
+	auto hmzoom = new wxSlider(hm_tb, HM_ZOOM, 0, 0, 4);
 	hm_tb->SetToolBitmapSize(wxSize(16, 16));
 	hm_tb->AddTool(HM_INSERT_ROW_BEFORE, "Insert Row Before", ilist.GetImage("hm_insert_se"), "Insert Row Before", wxITEM_NORMAL);
 	hm_tb->AddTool(HM_INSERT_ROW_AFTER, "Insert Row After", ilist.GetImage("hm_insert_nw"), "Insert Row After", wxITEM_NORMAL);
@@ -1483,7 +1502,7 @@ void RoomViewerFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	hm_tb->AddTool(HM_NUDGE_HM_SE, "Nudge Heightmap South East", ilist.GetImage("hm_nudge_se"), "Nudge Heightmap South East");
 	hm_tb->AddTool(HM_NUDGE_HM_SW, "Nudge Heightmap South West", ilist.GetImage("hm_nudge_sw"), "Nudge Heightmap South West");
 	hm_tb->AddSeparator();
-	hm_tb->AddControl(hmzoom, "Zoom");
+	hm_tb->AddControl(hmzoom, "Z Height");
 	AddToolbar(m_mgr, *hm_tb, "Heightmap", "Heightmap Tools", wxAuiPaneInfo().ToolbarPane().Top().Row(1).Position(2));
 
 	wxAuiToolBar* tm_tb = new wxAuiToolBar(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_DEFAULT_STYLE | wxAUI_TB_HORIZONTAL);
@@ -1494,7 +1513,22 @@ void RoomViewerFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	tm_tb->AddTool(TM_INSERT_COLUMN_BEFORE, "Insert Column Before", ilist.GetImage("map_insert_sw"), "Insert Column Before", wxITEM_NORMAL);
 	tm_tb->AddTool(TM_INSERT_COLUMN_AFTER, "Insert Column After", ilist.GetImage("map_insert_ne"), "Insert Column After", wxITEM_NORMAL);
 	tm_tb->AddTool(TM_DELETE_COLUMN, "Delete Column", ilist.GetImage("map_delete_nwse"), "Delete Column", wxITEM_NORMAL);
+	tm_tb->AddSeparator();
+	tm_tb->AddTool(TM_TOGGLE_PRIORITY_HIGHLIGHT, "Highlight Priority Tiles", ilist.GetImage("priority"), "Highlight Priority Tiles", wxITEM_CHECK);
 	AddToolbar(m_mgr, *tm_tb, "Tilemap", "Tilemap Tools", wxAuiPaneInfo().ToolbarPane().Top().Row(1).Position(3));
+
+	wxAuiToolBar* tools_tb = new wxAuiToolBar(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_DEFAULT_STYLE | wxAUI_TB_VERTICAL);
+	tools_tb->AddTool(TOOL_SELECT, "Select Cells", ilist.GetImage("selblock"), "Select Cells", wxITEM_CHECK);
+	tools_tb->AddTool(TOOL_DRAW, "Draw Cell", ilist.GetImage("pencil"), "Draw Cell", wxITEM_CHECK);
+	tools_tb->AddTool(TOOL_LINE, "Draw Line", ilist.GetImage("line"), "Draw Line", wxITEM_CHECK);
+	tools_tb->AddTool(TOOL_FILLED_RECT, "Draw Filled Rectangle", ilist.GetImage("rect_filled"), "Draw Filled Rectangle", wxITEM_CHECK);
+	tools_tb->AddTool(TOOL_OUTLINE_RECT, "Draw Outlined Rectangle", ilist.GetImage("rect_outline"), "Draw Outlined Rectangle", wxITEM_CHECK);
+	tools_tb->AddTool(TOOL_FILLED_CIRCLE, "Draw Filled Circle", ilist.GetImage("circle_filled"), "Draw Filled Circle", wxITEM_CHECK);
+	tools_tb->AddTool(TOOL_OUTLINE_CIRCLE, "Draw Outlined Circle", ilist.GetImage("circle_outline"), "Draw Outlined Circle", wxITEM_CHECK);
+	tools_tb->AddTool(TOOL_FLOODFILL, "Fill", ilist.GetImage("fill"), "Fill", wxITEM_CHECK);
+	tools_tb->AddTool(TOOL_STAMP, "Stamp", ilist.GetImage("stamp"), "Stamp", wxITEM_CHECK);
+	tools_tb->AddTool(TOOL_CLEAR, "Clear", ilist.GetImage("delete"), "Clear", wxITEM_NORMAL);
+	AddToolbar(m_mgr, *tools_tb, "Drawing Tools", "Drawing Tools", wxAuiPaneInfo().ToolbarPane().Left().Row(1).Position(1));
 
 	UpdateUI();
 
@@ -1532,6 +1566,15 @@ void RoomViewerFrame::OnMenuClick(wxMenuEvent& evt)
 		case ID_FILE_EXPORT_ALL_ROOMS_TMX:
 			OnExportAllRoomsTmx();
 			break;
+		case ID_FILE_EXPORT_ROOM_METADATA:
+			OnExportRoomMetadata();
+			break;
+		case ID_FILE_EXPORT_ALL_ROOM_METADATA:
+			OnExportAllRoomMetadata();
+			break;
+		case ID_FILE_IMPORT_ROOM_METADATA:
+			OnImportRoomMetadata();
+			break;
 		case ID_FILE_IMPORT_BIN:
 			OnImportBin();
 			break;
@@ -1544,25 +1587,56 @@ void RoomViewerFrame::OnMenuClick(wxMenuEvent& evt)
 		case ID_FILE_IMPORT_ALL_TMX:
 			OnImportAllTmx();
 			break;
+		case ID_VIEW_ROOM:
+		case MODE_ROOM:
+			SetGpuEditorMode(RoomEdit::Mode::NORMAL);
+			break;
+		case ID_VIEW_HEIGHTMAP:
+		case MODE_HEIGHTMAP:
+			SetGpuEditorMode(RoomEdit::Mode::HEIGHTMAP);
+			break;
+		case ID_VIEW_BACKGROUND:
+		case MODE_BACKGROUND:
+			SetGpuEditorMode(RoomEdit::Mode::BACKGROUND);
+			break;
+		case ID_VIEW_FOREGROUND:
+		case MODE_FOREGROUND:
+			SetGpuEditorMode(RoomEdit::Mode::FOREGROUND);
+			break;
 		case ID_VIEW_ALPHA:
 		case TOOL_TOGGLE_ALPHA:
-			m_roomview->SetAlpha(!m_roomview->GetAlpha());
+			if (m_gpuview)
+			{
+				m_gpuview->SetAlpha(!m_gpuview->GetAlpha());
+			}
 			break;
 		case ID_VIEW_ENTITIES:
 		case TOOL_TOGGLE_ENTITIES:
-			m_roomview->SetEntitiesVisible(!m_roomview->GetEntitiesVisible());
+			if (m_gpuview)
+			{
+				m_gpuview->SetEntitiesVisible(!m_gpuview->GetEntitiesVisible());
+			}
 			break;
 		case ID_VIEW_ENTITY_HITBOX:
 		case TOOL_TOGGLE_ENTITY_HITBOX:
-			m_roomview->SetEntitiesHitboxVisible(!m_roomview->GetEntitiesHitboxVisible());
+			if (m_gpuview)
+			{
+				m_gpuview->SetEntitiesHitboxVisible(!m_gpuview->GetEntitiesHitboxVisible());
+			}
 			break;
 		case ID_VIEW_WARPS:
 		case TOOL_TOGGLE_WARPS:
-			m_roomview->SetWarpsVisible(!m_roomview->GetWarpsVisible());
+			if (m_gpuview)
+			{
+				m_gpuview->SetWarpsVisible(!m_gpuview->GetWarpsVisible());
+			}
 			break;
 		case ID_VIEW_SWAPS:
 		case TOOL_TOGGLE_SWAPS:
-			m_roomview->SetTileSwapsVisible(!m_roomview->GetTileSwapsVisible());
+			if (m_gpuview)
+			{
+				m_gpuview->SetTileSwapsVisible(!m_gpuview->GetTileSwapsVisible());
+			}
 			break;
 		case ID_TOOLS_LAYERS:
 		case TOOL_SHOW_LAYERS_PANE:
@@ -1584,25 +1658,52 @@ void RoomViewerFrame::OnMenuClick(wxMenuEvent& evt)
 		case TOOL_SHOW_BLOCKS_PANE:
 			SetPaneVisibility(m_blkctrl, !IsPaneVisible(m_blkctrl));
 			break;
+		case ID_EDIT_ROOMS:
+			ShowRoomManagerDialog();
+			break;
+		case ID_EDIT_MAPS:
+			ShowMapManagerDialog();
+			break;
+		case ID_EDIT_BLOCKSETS:
+			ShowBlocksetManagerDialog();
+			break;
+		case ID_EDIT_TILESETS:
+			ShowTilesetManagerDialog();
+			break;
 		case ID_EDIT_ENTITY_PROPERTIES:
 		case TOOL_SHOW_SELECTION_PROPERTIES:
-			if (m_roomview->IsEntitySelected())
+		{
+			const int selected_entity = m_gpuview ? m_gpuview->GetSelectedEntityIndex() : -1;
+			const int selected_warp = m_gpuview ? m_gpuview->GetSelectedWarpIndex() : -1;
+			const int selected_swap = m_gpuview ? m_gpuview->GetSelectedTileSwapIndex() : -1;
+			const int selected_door = m_gpuview ? m_gpuview->GetSelectedDoorIndex() : -1;
+
+			if (selected_entity > 0)
 			{
-				m_roomview->UpdateEntityProperties(m_roomview->GetSelectedEntityIndex());
+				UpdateEntityProperties(selected_entity);
 			}
-			else if (m_roomview->IsWarpSelected())
+			else if (selected_warp > 0)
 			{
-				m_roomview->UpdateWarpProperties(m_roomview->GetSelectedWarpIndex());
+				UpdateWarpProperties(selected_warp);
 			}
-			else if (m_roomview->IsTileSwapSelected())
+			else if (selected_swap > 0)
 			{
-				ShowTileswapDialog(true, TileSwapDialog::PageType::SWAPS, m_roomview->GetSelectedTileSwapIndex());
+				ShowTileswapDialog(true, TileSwapDialog::PageType::SWAPS, selected_swap);
+				if (m_gpuview)
+				{
+					m_gpuview->SelectTileSwapByIndex(selected_swap);
+				}
 			}
-			else if (m_roomview->IsDoorSelected())
+			else if (selected_door > 0)
 			{
-				ShowTileswapDialog(true, TileSwapDialog::PageType::DOORS, m_roomview->GetSelectedDoorIndex());
+				ShowTileswapDialog(true, TileSwapDialog::PageType::DOORS, selected_door);
+				if (m_gpuview)
+				{
+					m_gpuview->SelectDoorByIndex(selected_door);
+				}
 			}
 			break;
+		}
 		case ID_EDIT_FLAGS:
 		case TOOL_SHOW_FLAGS:
 			ShowFlagDialog();
@@ -1623,71 +1724,126 @@ void RoomViewerFrame::OnMenuClick(wxMenuEvent& evt)
 		case TOOL_SHOW_ERRORS:
 			ShowErrorDialog();
 			break;
+		case ID_EDIT_SHOPS:
+		case TOOL_SHOW_SHOP:
+			ShowRoomShop(m_roomnum);
+			break;
+		case ID_EDIT_ACTIONS:
+		case TOOL_SHOW_ROOM_ACTIONS:
+			ShowRoomActions(m_roomnum);
+			break;
+		case TOOL_UNDO:
+			if (m_gpuview) m_gpuview->Undo();
+			break;
+		case TOOL_REDO:
+			if (m_gpuview) m_gpuview->Redo();
+			break;
 		case HM_INSERT_ROW_BEFORE:
-			m_hmedit->InsertRowBelow();
+			if (IsGpuViewSelected()) m_gpuview->InsertSelectedHeightmapRowBefore();
 			break;
 		case HM_INSERT_ROW_AFTER:
-			m_hmedit->InsertRowAbove();
+			if (IsGpuViewSelected()) m_gpuview->InsertSelectedHeightmapRowAfter();
 			break;
 		case HM_DELETE_ROW:
-			m_hmedit->DeleteRow();
+			if (IsGpuViewSelected()) m_gpuview->DeleteSelectedHeightmapRow();
 			break;
 		case HM_INSERT_COLUMN_BEFORE:
-			m_hmedit->InsertColumnLeft();
+			if (IsGpuViewSelected()) m_gpuview->InsertSelectedHeightmapColumnBefore();
 			break;
 		case HM_INSERT_COLUMN_AFTER:
-			m_hmedit->InsertColumnRight();
+			if (IsGpuViewSelected()) m_gpuview->InsertSelectedHeightmapColumnAfter();
 			break;
 		case HM_DELETE_COLUMN:
-			m_hmedit->DeleteColumn();
+			if (IsGpuViewSelected()) m_gpuview->DeleteSelectedHeightmapColumn();
 			break;
 		case HM_TOGGLE_PLAYER:
-			m_hmedit->ToggleSelectedPlayerPassable();
+			if (IsGpuViewSelected()) m_gpuview->ToggleSelectedHeightmapPlayerPassable();
 			break;
 		case HM_TOGGLE_NPC:
-			m_hmedit->ToggleSelectedNPCPassable();
+			if (IsGpuViewSelected()) m_gpuview->ToggleSelectedHeightmapNpcPassable();
 			break;
 		case HM_TOGGLE_RAFT:
-			m_hmedit->ToggleSelectedRaftTrack();
+			if (IsGpuViewSelected()) m_gpuview->ToggleSelectedHeightmapRaftTrack();
 			break;
 		case HM_INCREASE_HEIGHT:
-			m_hmedit->IncreaseHeight();
+			if (IsGpuViewSelected()) m_gpuview->AdjustSelectedHeightmapHeight(1);
 			break;
 		case HM_DECREASE_HEIGHT:
-			m_hmedit->DecreaseSelectedHeight();
+			if (IsGpuViewSelected()) m_gpuview->AdjustSelectedHeightmapHeight(-1);
 			break;
 		case HM_NUDGE_HM_NE:
-			m_hmedit->NudgeHeightmapDown();
+			if (IsGpuViewSelected()) m_gpuview->NudgeHeightmap(0, 1);
 			break;
 		case HM_NUDGE_HM_NW:
-			m_hmedit->NudgeHeightmapRight();
+			if (IsGpuViewSelected()) m_gpuview->NudgeHeightmap(1, 0);
 			break;
 		case HM_NUDGE_HM_SE:
-			m_hmedit->NudgeHeightmapLeft();
+			if (IsGpuViewSelected()) m_gpuview->NudgeHeightmap(-1, 0);
 			break;
 		case HM_NUDGE_HM_SW:
-			m_hmedit->NudgeHeightmapUp();
+			if (IsGpuViewSelected()) m_gpuview->NudgeHeightmap(0, -1);
 			break;
 		case TM_CLEAR:
-			OnTmClear();
+			if (IsGpuViewSelected()) m_gpuview->ClearCurrentTilemap();
 			break;
 		case TM_DELETE_COLUMN:
-			OnTmDeleteColumn();
+			if (IsGpuViewSelected()) m_gpuview->DeleteSelectedTilemapColumn();
 			break;
 		case TM_DELETE_ROW:
-			OnTmDeleteRow();
+			if (IsGpuViewSelected()) m_gpuview->DeleteSelectedTilemapRow();
 			break;
 		case TM_INSERT_COLUMN_BEFORE:
-			OnTmInsertColumnBefore();
+			if (IsGpuViewSelected()) m_gpuview->InsertSelectedTilemapColumnBefore();
 			break;
 		case TM_INSERT_COLUMN_AFTER:
-			OnTmInsertColumnAfter();
+			if (IsGpuViewSelected()) m_gpuview->InsertSelectedTilemapColumnAfter();
 			break;
 		case TM_INSERT_ROW_BEFORE:
-			OnTmInsertRowBefore();
+			if (IsGpuViewSelected()) m_gpuview->InsertSelectedTilemapRowBefore();
 			break;
 		case TM_INSERT_ROW_AFTER:
-			OnTmInsertRowAfter();
+			if (IsGpuViewSelected()) m_gpuview->InsertSelectedTilemapRowAfter();
+			break;
+		case TM_TOGGLE_PRIORITY_HIGHLIGHT:
+			if (IsGpuViewSelected()) m_gpuview->ToggleLayerPriorityHighlight();
+			break;
+		case TOOL_SELECT:
+			if (m_gpuview) m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::Select);
+			break;
+		case TOOL_DRAW:
+			if (m_gpuview) m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::Draw);
+			break;
+		case TOOL_LINE:
+			if (m_gpuview) m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::Line);
+			break;
+		case TOOL_FILLED_RECT:
+			if (m_gpuview) m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::FilledRect);
+			break;
+		case TOOL_OUTLINE_RECT:
+			if (m_gpuview) m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::OutlineRect);
+			break;
+		case TOOL_FILLED_CIRCLE:
+			if (m_gpuview) m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::FilledCircle);
+			break;
+		case TOOL_OUTLINE_CIRCLE:
+			if (m_gpuview) m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::OutlineCircle);
+			break;
+		case TOOL_FLOODFILL:
+			if (m_gpuview) m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::FloodFill);
+			break;
+		case TOOL_STAMP:
+			if (m_gpuview) m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::Stamp);
+			break;
+		case TOOL_CLEAR:
+			if (m_gpuview && (m_gpuview->GetEditorMode() == GLCanvas::EditorMode::BackgroundLayer ||
+			                  m_gpuview->GetEditorMode() == GLCanvas::EditorMode::ForegroundLayer))
+			{
+				m_gpuview->ClearSelectedLayerCells();
+			}
+			else if (m_gpuview)
+			{
+				m_gpuview->ClearSelectedHeightmapCells();
+			}
 			break;
 		case HM_TYPE_DROPDOWN:
 		case HM_ZOOM:
@@ -1696,85 +1852,6 @@ void RoomViewerFrame::OnMenuClick(wxMenuEvent& evt)
 			wxMessageBox(wxString::Format("Unrecognised Event %d", evt.GetId()));
 		}
 		UpdateUI();
-	}
-}
-
-void RoomViewerFrame::OnTmClear()
-{
-	auto map = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
-	map->GetData()->ClearTilemap();
-	UpdateFrame();
-}
-
-void RoomViewerFrame::OnTmDeleteRow()
-{
-	if (m_bgedit->IsCellSelected())
-	{
-		auto sel = m_bgedit->GetSelectedCell();
-		auto map = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
-		map->GetData()->DeleteTilemapRow(sel.first);
-		UpdateFrame();
-	}
-}
-
-void RoomViewerFrame::OnTmDeleteColumn()
-{
-	if (m_bgedit->IsCellSelected())
-	{
-		auto sel = m_bgedit->GetSelectedCell();
-		auto map = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
-		map->GetData()->DeleteTilemapColumn(sel.second);
-		UpdateFrame();
-	}
-}
-
-void RoomViewerFrame::OnTmInsertRowBefore()
-{
-	if (m_bgedit->IsCellSelected())
-	{
-		auto sel = m_bgedit->GetSelectedCell();
-		auto map = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
-		map->GetData()->InsertTilemapRow(sel.first);
-		++sel.first;
-		m_bgedit->SetSelectedCell(sel);
-		m_fgedit->SetSelectedCell(sel);
-		UpdateFrame();
-	}
-}
-
-void RoomViewerFrame::OnTmInsertRowAfter()
-{
-	if (m_bgedit->IsCellSelected())
-	{
-		auto sel = m_bgedit->GetSelectedCell();
-		auto map = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
-		map->GetData()->InsertTilemapRow(sel.first + 1);
-		UpdateFrame();
-	}
-}
-
-void RoomViewerFrame::OnTmInsertColumnBefore()
-{
-	if (m_bgedit->IsCellSelected())
-	{
-		auto sel = m_bgedit->GetSelectedCell();
-		auto map = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
-		map->GetData()->InsertTilemapColumn(sel.second);
-		++sel.second;
-		m_bgedit->SetSelectedCell(sel);
-		m_fgedit->SetSelectedCell(sel);
-		UpdateFrame();
-	}
-}
-
-void RoomViewerFrame::OnTmInsertColumnAfter()
-{
-	if (m_bgedit->IsCellSelected())
-	{
-		auto sel = m_bgedit->GetSelectedCell();
-		auto map = m_g->GetRoomData()->GetMapForRoom(m_roomnum);
-		map->GetData()->InsertTilemapColumn(sel.second + 1);
-		UpdateFrame();
 	}
 }
 
@@ -1875,6 +1952,93 @@ void RoomViewerFrame::OnExportAllRoomsTmx()
 	}
 }
 
+void RoomViewerFrame::OnExportRoomMetadata()
+{
+	const auto room = m_g->GetRoomData()->GetRoom(m_roomnum);
+	const wxString default_file = room->name + ".yaml";
+	wxFileDialog fd(this, _("Export Room Metadata"), "", default_file,
+		"YAML Files (*.yml, *.yaml)|*.yml;*.yaml|All Files (*.*)|*.*",
+		wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+	if (fd.ShowModal() != wxID_CANCEL)
+	{
+		try
+		{
+			if (!ExportRoomMetadata(fd.GetPath().ToStdString(), m_roomnum))
+			{
+				wxMessageBox("Unable to write room metadata.", "Export Error", wxOK | wxICON_ERROR, this);
+			}
+		}
+		catch (const std::exception& e)
+		{
+			wxMessageBox("Unable to export room metadata:\n" + wxString::FromUTF8(e.what()),
+				"Export Error", wxOK | wxICON_ERROR, this);
+		}
+	}
+}
+
+void RoomViewerFrame::OnExportAllRoomMetadata()
+{
+	wxDirDialog dd(this, "Select Room Metadata Output Directory");
+	if (dd.ShowModal() != wxID_CANCEL)
+	{
+		try
+		{
+			if (!ExportAllRoomMetadata(dd.GetPath().ToStdString()))
+			{
+				wxMessageBox("Unable to write all room metadata.", "Export Error", wxOK | wxICON_ERROR, this);
+			}
+		}
+		catch (const std::exception& e)
+		{
+			wxMessageBox("Unable to export all room metadata:\n" + wxString::FromUTF8(e.what()),
+				"Export Error", wxOK | wxICON_ERROR, this);
+		}
+	}
+}
+
+void RoomViewerFrame::OnImportRoomMetadata()
+{
+	const auto room = m_g->GetRoomData()->GetRoom(m_roomnum);
+	const auto old_display_name = room->GetDisplayName();
+	wxFileDialog fd(this, _("Import Room Metadata"), "", room->name + ".yaml",
+		"YAML Files (*.yml, *.yaml)|*.yml;*.yaml|All Files (*.*)|*.*",
+		wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+	if (fd.ShowModal() == wxID_CANCEL)
+	{
+		return;
+	}
+
+	try
+	{
+		if (m_gpuview)
+		{
+			m_gpuview->CommitPendingEdits();
+		}
+		if (!ImportRoomMetadata(fd.GetPath().ToStdString(), m_roomnum))
+		{
+			wxMessageBox("Unable to read room metadata.", "Import Error", wxOK | wxICON_ERROR, this);
+			return;
+		}
+
+		const auto new_display_name = m_g->GetRoomData()->GetRoom(m_roomnum)->GetDisplayName();
+		if (new_display_name != old_display_name)
+		{
+			FireRenameNavItemEvent(new_display_name, old_display_name);
+		}
+		if (m_gpuview)
+		{
+			m_gpuview->ReloadCurrentRoomFromGameData();
+		}
+		m_reset_props = true;
+		UpdateFrame();
+	}
+	catch (const std::exception& e)
+	{
+		wxMessageBox("Unable to import room metadata:\n" + wxString::FromUTF8(e.what()),
+			"Import Error", wxOK | wxICON_ERROR, this);
+	}
+}
+
 void RoomViewerFrame::OnExportPng()
 {
 	auto rd = m_g->GetRoomData()->GetRoom(m_roomnum);
@@ -1889,10 +2053,13 @@ void RoomViewerFrame::OnExportPng()
 void RoomViewerFrame::OnImportBin()
 {
 	wxFileDialog fd(this, _("Import Map From Binary"), "", "", "Room Map (*.cmp)|*.cmp|All Files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_CANCEL)
 	{
-		std::string path = fd.GetPath().ToStdString();
-		ImportBin(path);
+		return;
+	}
+	if (!ImportBin(fd.GetPath().ToStdString()))
+	{
+		wxMessageBox("Unable to read map data from the selected file.", "Import Error", wxOK | wxICON_ERROR, this);
 	}
 	UpdateFrame();
 }
@@ -1900,34 +2067,63 @@ void RoomViewerFrame::OnImportBin()
 void RoomViewerFrame::OnImportCsv()
 {
 	std::array<std::string, 3> filenames;
-	wxFileDialog fd(this, _("Import Background Layer"), "", "", "CSV File (*.csv)|*.csv|All Files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	const std::array<wxString, 3> titles = { _("Import Background Layer"), _("Import Foreground Layer"), _("Import Heightmap Data") };
+	for (std::size_t i = 0; i < filenames.size(); ++i)
 	{
-		filenames[0] = fd.GetPath().ToStdString();
+		wxFileDialog fd(this, titles[i], "", "", "CSV File (*.csv)|*.csv|All Files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+		if (fd.ShowModal() == wxID_CANCEL)
+		{
+			return;
+		}
+		filenames[i] = fd.GetPath().ToStdString();
 	}
-	fd.Create(this, _("Import Foreground Layer"), "", "", "CSV File (*.csv)|*.csv|All Files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (!ImportCsv(filenames))
 	{
-		filenames[1] = fd.GetPath().ToStdString();
+		wxMessageBox("Unable to read map data from the selected files.", "Import Error", wxOK | wxICON_ERROR, this);
 	}
-	fd.Create(this, _("Import Heightmap Data"), "", "", "CSV File (*.csv)|*.csv|All Files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
-	{
-		filenames[2] = fd.GetPath().ToStdString();
-	}
-	ImportCsv(filenames);
 	UpdateFrame();
 }
 
 void RoomViewerFrame::OnImportTmx()
 {
-	wxFileDialog fd(this, _("Import Map From Tiled TMX"), "", "", "Tiled TMX Tilemap (*.tmx)|*.tmx|All Files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	const auto room = m_g->GetRoomData()->GetRoom(m_roomnum);
+	const auto old_display_name = room->GetDisplayName();
+	wxFileDialog fd(this, _("Import Room From Tiled TMX"), "", room->name + ".tmx",
+		"Tiled TMX Tilemap (*.tmx)|*.tmx|All Files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+	if (fd.ShowModal() == wxID_CANCEL)
 	{
-		std::string path = fd.GetPath().ToStdString();
-		ImportTmx(path, m_roomnum);
+		return;
 	}
-	UpdateFrame();
+
+	try
+	{
+		if (m_gpuview)
+		{
+			m_gpuview->CommitPendingEdits();
+		}
+		if (!ImportTmx(fd.GetPath().ToStdString(), m_roomnum))
+		{
+			wxMessageBox("Unable to read room TMX.", "Import Error", wxOK | wxICON_ERROR, this);
+			return;
+		}
+
+		const auto new_display_name = m_g->GetRoomData()->GetRoom(m_roomnum)->GetDisplayName();
+		if (new_display_name != old_display_name)
+		{
+			FireRenameNavItemEvent(new_display_name, old_display_name);
+		}
+		if (m_gpuview)
+		{
+			m_gpuview->ReloadCurrentRoomFromGameData();
+		}
+		m_reset_props = true;
+		UpdateFrame();
+	}
+	catch (const std::exception& e)
+	{
+		wxMessageBox("Unable to import room TMX:\n" + wxString::FromUTF8(e.what()),
+			"Import Error", wxOK | wxICON_ERROR, this);
+	}
 }
 
 void RoomViewerFrame::OnImportAllTmx()
@@ -1939,6 +2135,249 @@ void RoomViewerFrame::OnImportAllTmx()
 	}
 }
 
+void RoomViewerFrame::ShowMapManagerDialog()
+{
+	if (!m_g)
+	{
+		return;
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->CommitPendingEdits();
+	}
+	MapManagerDialog dlg(this, m_g, m_roomnum);
+	dlg.ShowModal();
+	ApplyManagerDialogResult(dlg.HasChanges(), dlg.GetRoomToOpen());
+}
+
+void RoomViewerFrame::ShowTilesetManagerDialog()
+{
+	if (!m_g)
+	{
+		return;
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->CommitPendingEdits();
+	}
+	// Open on the tileset the current room draws with, so the dialog lands somewhere
+	// relevant rather than on slot zero.
+	const auto tileset = m_roomnum < m_g->GetRoomData()->GetRoomCount()
+		? m_g->GetRoomData()->GetTilesetForRoom(m_roomnum) : nullptr;
+	TilesetManagerDialog dlg(this, m_g, tileset ? tileset->GetName() : std::string());
+	dlg.ShowModal();
+
+	const auto to_open = dlg.GetTilesetToOpen();
+	if (!dlg.HasChanges() && to_open.empty())
+	{
+		return;
+	}
+	std::wstring path;
+	if (!to_open.empty())
+	{
+		const std::wstring name(to_open.cbegin(), to_open.cend());
+		if (dlg.IsTilesetToOpenAnimated())
+		{
+			// Animations are nested under the tileset they belong to.
+			const auto anim = m_g->GetRoomData()->GetAnimatedTileset(to_open);
+			const auto parent = anim
+				? m_g->GetRoomData()->GetTileset(static_cast<uint8_t>(anim->GetIndex().first))
+				: nullptr;
+			if (parent)
+			{
+				const auto parent_name = parent->GetName();
+				path = L"Tilesets/" + std::wstring(parent_name.cbegin(), parent_name.cend()) + L"/" + name;
+			}
+		}
+		else
+		{
+			path = L"Tilesets/" + name;
+		}
+	}
+
+	if (!dlg.HasChanges())
+	{
+		// Nothing moved, so the tree is still correct - just follow the double-click.
+		wxCommandEvent evt(EVT_GO_TO_NAV_ITEM);
+		evt.SetString(wxString(path));
+		evt.SetInt(m_roomnum);
+		evt.SetClientData(this);
+		wxPostEvent(this, evt);
+		return;
+	}
+
+	// Adding, deleting, renaming or moving a tileset changes the name and number of entries
+	// under both Tilesets and Blocksets, which the editor cannot patch one at a time, so the
+	// tree is rebuilt from the game data.
+	if (m_gpuview)
+	{
+		m_gpuview->ReloadCurrentRoomFromGameData();
+	}
+	wxCommandEvent evt(EVT_REBUILD_NAV_TREE);
+	evt.SetInt(m_roomnum);
+	evt.SetString(wxString(path));
+	evt.SetClientData(this);
+	wxPostEvent(this, evt);
+}
+
+void RoomViewerFrame::ShowBlocksetManagerDialog()
+{
+	if (!m_g)
+	{
+		return;
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->CommitPendingEdits();
+	}
+	// Open on the alternate the current room selects, so the dialog lands on what is being
+	// drawn rather than on the first tileset's base.
+	std::string select;
+	if (m_roomnum < m_g->GetRoomData()->GetRoomCount())
+	{
+		const auto room = m_g->GetRoomData()->GetRoom(m_roomnum);
+		const auto entry = m_g->GetRoomData()->GetBlockset(room->tileset, room->pri_blockset,
+			static_cast<uint8_t>(room->sec_blockset + 1));
+		if (entry)
+		{
+			select = entry->GetName();
+		}
+	}
+
+	BlocksetManagerDialog dlg(this, m_g, select);
+	dlg.ShowModal();
+	const auto target = dlg.GetBlocksetToOpen();
+	wxString path;
+	if (!target.empty())
+	{
+		const auto data = m_g->GetRoomData();
+		const auto entry = data->GetBlockset(target);
+		if (entry)
+		{
+			const auto parent = data->GetTileset(entry->GetTileset());
+			path = "Blocksets/" + wxString::FromUTF8(parent->GetName()) + "/" + wxString::FromUTF8(target);
+		}
+	}
+	if (!dlg.HasChanges() && path.empty())
+	{
+		return;
+	}
+	if (dlg.HasChanges() && m_gpuview)
+	{
+		m_gpuview->ReloadCurrentRoomFromGameData();
+	}
+	wxCommandEvent evt(dlg.HasChanges() ? EVT_REBUILD_NAV_TREE : EVT_GO_TO_NAV_ITEM);
+	evt.SetString(path);
+	evt.SetInt(m_roomnum);
+	evt.SetClientData(this);
+	wxPostEvent(this, evt);
+}
+
+void RoomViewerFrame::ShowRoomManagerDialog()
+{
+	if (!m_g)
+	{
+		return;
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->CommitPendingEdits();
+	}
+	const auto& rooms = m_g->GetRoomData()->GetRoomlist();
+	const auto current = m_roomnum < rooms.size() ? rooms[m_roomnum] : nullptr;
+	RoomManagerDialog dlg(this, m_g, m_roomnum);
+	dlg.ShowModal();
+	if (!dlg.HasChanges())
+	{
+		// The room list is untouched, so the navigation tree is still correct; there may
+		// still be a double-clicked room to open.
+		ApplyManagerDialogResult(false, dlg.GetRoomToOpen());
+		return;
+	}
+
+	// Adding, deleting, renaming or moving a room changes the name and number of tree
+	// entries the editor cannot patch one at a time - deleting room 5 renumbers every
+	// room above it - so the tree is rebuilt from the game data instead. Pick the room to
+	// land on first: the one the user double-clicked, else the one already open, clamped
+	// in case it was the room that just went.
+	const auto room_count = static_cast<int>(m_g->GetRoomData()->GetRoomCount());
+	int room = dlg.GetRoomToOpen();
+	if (room < 0)
+	{
+		// Surviving room objects retain their identity across renumbering.
+		room = current && current->index < rooms.size() && rooms[current->index] == current
+			? current->index : m_roomnum;
+	}
+	room = room_count == 0 ? -1 : std::min(room, room_count - 1);
+
+	wxCommandEvent evt(EVT_REBUILD_NAV_TREE);
+	evt.SetInt(room);
+	evt.SetClientData(this);
+	wxPostEvent(this, evt);
+}
+
+void RoomViewerFrame::ApplyManagerDialogResult(bool changed, int room_to_open)
+{
+	if (changed)
+	{
+		if (m_gpuview)
+		{
+			m_gpuview->ReloadCurrentRoomFromGameData();
+		}
+		m_reset_props = true;
+		UpdateFrame();
+	}
+
+	if (room_to_open >= 0 && room_to_open < static_cast<int>(m_g->GetRoomData()->GetRoomCount()))
+	{
+		SetRoomNum(static_cast<uint16_t>(room_to_open));
+		// Keep the navigation tree's selection in step with the room we just opened.
+		wxCommandEvent evt(EVT_GO_TO_NAV_ITEM);
+		evt.SetString(wxString(L"Rooms/") + m_g->GetRoomData()->GetRoom(room_to_open)->GetDisplayName());
+		evt.SetInt(room_to_open);
+		evt.SetClientData(this);
+		wxPostEvent(this, evt);
+	}
+}
+
+bool RoomViewerFrame::IsGpuViewSelected() const
+{
+	return m_gpuview != nullptr;
+}
+
+void RoomViewerFrame::SetGpuEditorMode(RoomEdit::Mode mode)
+{
+	if (m_gpuview == nullptr)
+	{
+		SetMode(mode);
+		return;
+	}
+
+	m_gpuview->SetEditorMode(ToGpuEditorMode(mode));
+	m_gpuview->SetFocus();
+	m_mode = mode;
+	m_swapctrl->SetMode(m_mode);
+	m_layerctrl->EnableLayers(m_mode == RoomEdit::Mode::NORMAL);
+	UpdateUI();
+	FireEvent(EVT_STATUSBAR_UPDATE);
+	FireEvent(EVT_PROPERTIES_UPDATE);
+}
+
+void RoomViewerFrame::SyncFrameModeFromGpuView()
+{
+	if (m_gpuview == nullptr)
+	{
+		return;
+	}
+
+	m_mode = ToRoomEditMode(m_gpuview->GetEditorMode());
+	m_gpuview->SetFocus();
+	m_swapctrl->SetMode(m_mode);
+	m_layerctrl->EnableLayers(m_mode == RoomEdit::Mode::NORMAL);
+	UpdateUI();
+	FireEvent(EVT_STATUSBAR_UPDATE);
+	FireEvent(EVT_PROPERTIES_UPDATE);
+}
 
 void RoomViewerFrame::UpdateUI() const
 {
@@ -1951,7 +2390,13 @@ void RoomViewerFrame::UpdateUI() const
 		hmzoom = static_cast<wxSlider*>(tb->FindControl(HM_ZOOM));
 	}
 
+	EnableMenuItem(ID_EDIT_MAPS, m_g != nullptr);
+	EnableMenuItem(ID_EDIT_TILESETS, m_g != nullptr);
+	EnableMenuItem(ID_EDIT_BLOCKSETS, m_g != nullptr);
+
 	EnableMenuItem(ID_TOOLS_LAYERS, true);
+	EnableToolbarItem("Main", TOOL_UNDO, m_gpuview != nullptr && m_gpuview->CanUndo());
+	EnableToolbarItem("Main", TOOL_REDO, m_gpuview != nullptr && m_gpuview->CanRedo());
 	EnableToolbarItem("Main", TOOL_SHOW_LAYERS_PANE, true);
 	CheckMenuItem(ID_TOOLS_LAYERS, IsPaneVisible(m_layerctrl));
 	CheckToolbarItem("Main", TOOL_SHOW_LAYERS_PANE, IsPaneVisible(m_layerctrl));
@@ -1976,34 +2421,73 @@ void RoomViewerFrame::UpdateUI() const
 	CheckMenuItem(ID_TOOLS_BLOCKS, IsPaneVisible(m_blkctrl));
 	CheckToolbarItem("Main", TOOL_SHOW_BLOCKS_PANE, IsPaneVisible(m_blkctrl));
 
+	const bool gpu_selected = IsGpuViewSelected();
+	const RoomEdit::Mode active_mode = gpu_selected ? ToRoomEditMode(m_gpuview->GetEditorMode()) : m_mode;
+	const bool drawing_tools_enabled = gpu_selected && active_mode != RoomEdit::Mode::NORMAL;
+	CheckMenuItem(ID_VIEW_ROOM, active_mode == RoomEdit::Mode::NORMAL);
+	CheckToolbarItem("Main", MODE_ROOM, active_mode == RoomEdit::Mode::NORMAL);
+	CheckMenuItem(ID_VIEW_HEIGHTMAP, active_mode == RoomEdit::Mode::HEIGHTMAP);
+	CheckToolbarItem("Main", MODE_HEIGHTMAP, active_mode == RoomEdit::Mode::HEIGHTMAP);
+	CheckMenuItem(ID_VIEW_BACKGROUND, active_mode == RoomEdit::Mode::BACKGROUND);
+	CheckToolbarItem("Main", MODE_BACKGROUND, active_mode == RoomEdit::Mode::BACKGROUND);
+	CheckMenuItem(ID_VIEW_FOREGROUND, active_mode == RoomEdit::Mode::FOREGROUND);
+	CheckToolbarItem("Main", MODE_FOREGROUND, active_mode == RoomEdit::Mode::FOREGROUND);
+	CheckToolbarItem("Drawing Tools", TOOL_SELECT, m_gpuview == nullptr || m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::Select);
+	CheckToolbarItem("Drawing Tools", TOOL_DRAW, m_gpuview != nullptr && m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::Draw);
+	CheckToolbarItem("Drawing Tools", TOOL_LINE, m_gpuview != nullptr && m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::Line);
+	CheckToolbarItem("Drawing Tools", TOOL_FILLED_RECT, m_gpuview != nullptr && m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::FilledRect);
+	CheckToolbarItem("Drawing Tools", TOOL_OUTLINE_RECT, m_gpuview != nullptr && m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::OutlineRect);
+	CheckToolbarItem("Drawing Tools", TOOL_FILLED_CIRCLE, m_gpuview != nullptr && m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::FilledCircle);
+	CheckToolbarItem("Drawing Tools", TOOL_OUTLINE_CIRCLE, m_gpuview != nullptr && m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::OutlineCircle);
+	CheckToolbarItem("Drawing Tools", TOOL_FLOODFILL, m_gpuview != nullptr && m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::FloodFill);
+	CheckToolbarItem("Drawing Tools", TOOL_STAMP, m_gpuview != nullptr && m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::Stamp);
+	const bool editing_layer = active_mode == RoomEdit::Mode::BACKGROUND || active_mode == RoomEdit::Mode::FOREGROUND;
+	const bool has_source = drawing_tools_enabled && (editing_layer ? m_gpuview->HasSelectedLayerCell() : m_gpuview->HasSelectedHeightmapCell());
+	EnableToolbarItem("Drawing Tools", TOOL_SELECT, drawing_tools_enabled);
+	EnableToolbarItem("Drawing Tools", TOOL_DRAW, drawing_tools_enabled);
+	EnableToolbarItem("Drawing Tools", TOOL_LINE, drawing_tools_enabled);
+	EnableToolbarItem("Drawing Tools", TOOL_FILLED_RECT, drawing_tools_enabled);
+	EnableToolbarItem("Drawing Tools", TOOL_OUTLINE_RECT, drawing_tools_enabled);
+	EnableToolbarItem("Drawing Tools", TOOL_FILLED_CIRCLE, drawing_tools_enabled);
+	EnableToolbarItem("Drawing Tools", TOOL_OUTLINE_CIRCLE, drawing_tools_enabled);
+	EnableToolbarItem("Drawing Tools", TOOL_FLOODFILL, drawing_tools_enabled);
+	EnableToolbarItem("Drawing Tools", TOOL_STAMP, has_source);
+	EnableToolbarItem("Drawing Tools", TOOL_CLEAR, has_source);
+
 	if (m_mode == RoomEdit::Mode::NORMAL)
 	{
-		CheckMenuItem(ID_VIEW_ALPHA, m_roomview->GetAlpha());
-		CheckToolbarItem("Main", TOOL_TOGGLE_ALPHA, m_roomview->GetAlpha());
+		const bool alpha = m_gpuview != nullptr && m_gpuview->GetAlpha();
+		const bool entities_visible = m_gpuview == nullptr || m_gpuview->GetEntitiesVisible();
+		const bool hitboxes_visible = m_gpuview == nullptr || m_gpuview->GetEntitiesHitboxVisible();
+		const bool warps_visible = m_gpuview == nullptr || m_gpuview->GetWarpsVisible();
+		const bool swaps_visible = m_gpuview == nullptr || m_gpuview->GetTileSwapsVisible();
+
+		CheckMenuItem(ID_VIEW_ALPHA, alpha);
+		CheckToolbarItem("Main", TOOL_TOGGLE_ALPHA, alpha);
 		EnableMenuItem(ID_VIEW_ALPHA, true);
 		EnableToolbarItem("Main", TOOL_TOGGLE_ALPHA, true);
 
 		EnableMenuItem(ID_VIEW_ENTITIES, true);
-		CheckMenuItem(ID_VIEW_ENTITIES, m_roomview->GetEntitiesVisible());
+		CheckMenuItem(ID_VIEW_ENTITIES, entities_visible);
 		EnableToolbarItem("Main", TOOL_TOGGLE_ENTITIES, true);
-		CheckToolbarItem("Main", TOOL_TOGGLE_ENTITIES, m_roomview->GetEntitiesVisible());
+		CheckToolbarItem("Main", TOOL_TOGGLE_ENTITIES, entities_visible);
 
 		EnableMenuItem(ID_VIEW_ENTITY_HITBOX, true);
-		CheckMenuItem(ID_VIEW_ENTITY_HITBOX, m_roomview->GetEntitiesHitboxVisible());
+		CheckMenuItem(ID_VIEW_ENTITY_HITBOX, hitboxes_visible);
 		EnableToolbarItem("Main", TOOL_TOGGLE_ENTITY_HITBOX, true);
-		CheckToolbarItem("Main", TOOL_TOGGLE_ENTITY_HITBOX, m_roomview->GetEntitiesHitboxVisible());
+		CheckToolbarItem("Main", TOOL_TOGGLE_ENTITY_HITBOX, hitboxes_visible);
 
 		EnableMenuItem(ID_VIEW_WARPS, true);
-		CheckMenuItem(ID_VIEW_WARPS, m_roomview->GetWarpsVisible());
+		CheckMenuItem(ID_VIEW_WARPS, warps_visible);
 		EnableToolbarItem("Main", TOOL_TOGGLE_WARPS, true);
-		CheckToolbarItem("Main", TOOL_TOGGLE_WARPS, m_roomview->GetWarpsVisible());
+		CheckToolbarItem("Main", TOOL_TOGGLE_WARPS, warps_visible);
 
 		EnableMenuItem(ID_VIEW_SWAPS, true);
-		CheckMenuItem(ID_VIEW_SWAPS, m_roomview->GetTileSwapsVisible());
+		CheckMenuItem(ID_VIEW_SWAPS, swaps_visible);
 		EnableToolbarItem("Main", TOOL_TOGGLE_SWAPS, true);
-		CheckToolbarItem("Main", TOOL_TOGGLE_SWAPS, m_roomview->GetTileSwapsVisible());
+		CheckToolbarItem("Main", TOOL_TOGGLE_SWAPS, swaps_visible);
 		
-		bool object_selected = m_roomview->IsEntitySelected() || m_roomview->IsWarpSelected() || m_roomview->IsDoorSelected() || m_roomview->IsTileSwapSelected();
+		bool object_selected = m_gpuview != nullptr && m_gpuview->HasObjectSelection();
 		EnableMenuItem(ID_EDIT_ENTITY_PROPERTIES, object_selected);
 		EnableToolbarItem("Main", TOOL_SHOW_SELECTION_PROPERTIES, object_selected);
 
@@ -2036,6 +2520,8 @@ void RoomViewerFrame::UpdateUI() const
 		EnableToolbarItem("Tilemap", TM_INSERT_COLUMN_BEFORE, false);
 		EnableToolbarItem("Tilemap", TM_INSERT_ROW_AFTER, false);
 		EnableToolbarItem("Tilemap", TM_INSERT_ROW_BEFORE, false);
+		EnableToolbarItem("Tilemap", TM_TOGGLE_PRIORITY_HIGHLIGHT, false);
+		CheckToolbarItem("Tilemap", TM_TOGGLE_PRIORITY_HIGHLIGHT, m_gpuview != nullptr && m_gpuview->GetLayerPriorityHighlight());
 	}
 	else if (m_mode == RoomEdit::Mode::HEIGHTMAP)
 	{
@@ -2067,47 +2553,32 @@ void RoomViewerFrame::UpdateUI() const
 		EnableMenuItem(ID_EDIT_ENTITY_PROPERTIES, false);
 		EnableToolbarItem("Main", ID_EDIT_ENTITY_PROPERTIES, false);
 
-		EnableToolbarItem("Heightmap", HM_INSERT_ROW_BEFORE, m_hmedit->IsSingleSelection());
-		EnableToolbarItem("Heightmap", HM_INSERT_ROW_AFTER, m_hmedit->IsSingleSelection());
-		EnableToolbarItem("Heightmap", HM_DELETE_ROW, m_hmedit->IsSingleSelection());
-		EnableToolbarItem("Heightmap", HM_INSERT_COLUMN_BEFORE, m_hmedit->IsSingleSelection());
-		EnableToolbarItem("Heightmap", HM_INSERT_COLUMN_AFTER, m_hmedit->IsSingleSelection());
-		EnableToolbarItem("Heightmap", HM_DELETE_COLUMN, m_hmedit->IsSingleSelection());
-		EnableToolbarItem("Heightmap", HM_TOGGLE_PLAYER, !m_hmedit->IsSelectionEmpty());
-		EnableToolbarItem("Heightmap", HM_TOGGLE_NPC, !m_hmedit->IsSelectionEmpty());
-		EnableToolbarItem("Heightmap", HM_TOGGLE_RAFT, !m_hmedit->IsSelectionEmpty());
-		EnableToolbarItem("Heightmap", HM_INCREASE_HEIGHT, !m_hmedit->IsSelectionEmpty() && m_hmedit->AnySelectedMaxHeight());
-		EnableToolbarItem("Heightmap", HM_DECREASE_HEIGHT, !m_hmedit->IsSelectionEmpty() && m_hmedit->AnySelectedMinHeight());
-		if (hmcell != nullptr && hmzoom != nullptr)
-		{
-			hmcell->Enable(m_hmedit->IsSelectionEmpty());
-			hmzoom->Enable(true);
-		}
+		const bool has_hm_edit_target = gpu_selected && m_gpuview->HasHeightmapEditTarget();
+		EnableToolbarItem("Heightmap", HM_INSERT_ROW_BEFORE, gpu_selected && m_gpuview->CanInsertSelectedHeightmapRow());
+		EnableToolbarItem("Heightmap", HM_INSERT_ROW_AFTER, gpu_selected && m_gpuview->CanInsertSelectedHeightmapRow());
+		EnableToolbarItem("Heightmap", HM_DELETE_ROW, gpu_selected && m_gpuview->CanDeleteSelectedHeightmapRow());
+		EnableToolbarItem("Heightmap", HM_INSERT_COLUMN_BEFORE, gpu_selected && m_gpuview->CanInsertSelectedHeightmapColumn());
+		EnableToolbarItem("Heightmap", HM_INSERT_COLUMN_AFTER, gpu_selected && m_gpuview->CanInsertSelectedHeightmapColumn());
+		EnableToolbarItem("Heightmap", HM_DELETE_COLUMN, gpu_selected && m_gpuview->CanDeleteSelectedHeightmapColumn());
+		EnableToolbarItem("Heightmap", HM_TOGGLE_PLAYER, has_hm_edit_target);
+		EnableToolbarItem("Heightmap", HM_TOGGLE_NPC, has_hm_edit_target);
+		EnableToolbarItem("Heightmap", HM_TOGGLE_RAFT, has_hm_edit_target);
+		EnableToolbarItem("Heightmap", HM_INCREASE_HEIGHT, gpu_selected && m_gpuview->CanIncreaseSelectedHeightmapHeight());
+		EnableToolbarItem("Heightmap", HM_DECREASE_HEIGHT, gpu_selected && m_gpuview->CanDecreaseSelectedHeightmapHeight());
+		EnableToolbarItem("Heightmap", HM_NUDGE_HM_NE, gpu_selected && m_gpuview->CanNudgeHeightmap(0, 1));
+		EnableToolbarItem("Heightmap", HM_NUDGE_HM_NW, gpu_selected && m_gpuview->CanNudgeHeightmap(1, 0));
+		EnableToolbarItem("Heightmap", HM_NUDGE_HM_SE, gpu_selected && m_gpuview->CanNudgeHeightmap(-1, 0));
+		EnableToolbarItem("Heightmap", HM_NUDGE_HM_SW, gpu_selected && m_gpuview->CanNudgeHeightmap(0, -1));
 
-		CheckToolbarItem("Heightmap", HM_TOGGLE_PLAYER, !m_hmedit->IsSelectionEmpty() && m_hmedit->IsSelectedPlayerPassable());
-		CheckToolbarItem("Heightmap", HM_TOGGLE_NPC, !m_hmedit->IsSelectionEmpty() && !m_hmedit->IsSelectedNPCPassable());
-		CheckToolbarItem("Heightmap", HM_TOGGLE_RAFT, !m_hmedit->IsSelectionEmpty() && m_hmedit->IsSelectedRaftTrack());
+		CheckToolbarItem("Heightmap", HM_TOGGLE_PLAYER, has_hm_edit_target && m_gpuview->IsSelectedHeightmapPlayerPassable());
+		CheckToolbarItem("Heightmap", HM_TOGGLE_NPC, has_hm_edit_target && m_gpuview->IsSelectedHeightmapNpcPassable());
+		CheckToolbarItem("Heightmap", HM_TOGGLE_RAFT, has_hm_edit_target && m_gpuview->IsSelectedHeightmapRaftTrack());
 		if (hmcell != nullptr && hmzoom != nullptr)
 		{
-			hmzoom->Enable(true);
-			if (!m_hmedit->IsSelectionEmpty())
-			{
-				if(m_hmedit->IsMultipleSelection())
-				{
-					hmcell->Enable(false);
-					hmcell->SetSelection(0);
-				}
-				else
-				{
-					hmcell->Enable(true);
-					hmcell->SetSelection(m_hmedit->GetSelectedType(0) > 0x2F ? 0x30 : m_hmedit->GetSelectedType(0));
-				}
-			}
-			else
-			{
-				hmcell->Enable(true);
-				hmcell->SetSelection(0);
-			}
+			hmzoom->Enable(gpu_selected);
+			hmzoom->SetValue(gpu_selected ? std::clamp<int>(static_cast<int>(std::round(m_gpuview->GetHeightmapZScale() * 4.0f)), 0, 4) : 0);
+			hmcell->Enable(has_hm_edit_target);
+			hmcell->SetSelection(has_hm_edit_target ? m_gpuview->GetSelectedHeightmapType() : 0);
 		}
 		EnableToolbarItem("Tilemap", TM_CLEAR, false);
 		EnableToolbarItem("Tilemap", TM_DELETE_COLUMN, false);
@@ -2116,6 +2587,8 @@ void RoomViewerFrame::UpdateUI() const
 		EnableToolbarItem("Tilemap", TM_INSERT_COLUMN_BEFORE, false);
 		EnableToolbarItem("Tilemap", TM_INSERT_ROW_AFTER, false);
 		EnableToolbarItem("Tilemap", TM_INSERT_ROW_BEFORE, false);
+		EnableToolbarItem("Tilemap", TM_TOGGLE_PRIORITY_HIGHLIGHT, false);
+		CheckToolbarItem("Tilemap", TM_TOGGLE_PRIORITY_HIGHLIGHT, m_gpuview != nullptr && m_gpuview->GetLayerPriorityHighlight());
 	}
 	else if (m_mode == RoomEdit::Mode::FOREGROUND || m_mode == RoomEdit::Mode::BACKGROUND)
 	{
@@ -2169,388 +2642,640 @@ void RoomViewerFrame::UpdateUI() const
 			hmzoom->Enable(false);
 		}
 		EnableToolbarItem("Tilemap", TM_CLEAR, true);
-		EnableToolbarItem("Tilemap", TM_DELETE_COLUMN, m_bgedit->IsCellSelected());
-		EnableToolbarItem("Tilemap", TM_DELETE_ROW, m_bgedit->IsCellSelected());
-		EnableToolbarItem("Tilemap", TM_INSERT_COLUMN_AFTER, m_bgedit->IsCellSelected());
-		EnableToolbarItem("Tilemap", TM_INSERT_COLUMN_BEFORE, m_bgedit->IsCellSelected());
-		EnableToolbarItem("Tilemap", TM_INSERT_ROW_AFTER, m_bgedit->IsCellSelected());
-		EnableToolbarItem("Tilemap", TM_INSERT_ROW_BEFORE, m_bgedit->IsCellSelected());
+		const bool can_insert_row = gpu_selected && m_gpuview->CanInsertSelectedTilemapRow();
+		const bool can_insert_column = gpu_selected && m_gpuview->CanInsertSelectedTilemapColumn();
+		EnableToolbarItem("Tilemap", TM_DELETE_COLUMN, gpu_selected && m_gpuview->CanDeleteSelectedTilemapColumn());
+		EnableToolbarItem("Tilemap", TM_DELETE_ROW, gpu_selected && m_gpuview->CanDeleteSelectedTilemapRow());
+		EnableToolbarItem("Tilemap", TM_INSERT_COLUMN_AFTER, can_insert_column);
+		EnableToolbarItem("Tilemap", TM_INSERT_COLUMN_BEFORE, can_insert_column);
+		EnableToolbarItem("Tilemap", TM_INSERT_ROW_AFTER, can_insert_row);
+		EnableToolbarItem("Tilemap", TM_INSERT_ROW_BEFORE, can_insert_row);
+		EnableToolbarItem("Tilemap", TM_TOGGLE_PRIORITY_HIGHLIGHT, gpu_selected);
+		CheckToolbarItem("Tilemap", TM_TOGGLE_PRIORITY_HIGHLIGHT, gpu_selected && m_gpuview->GetLayerPriorityHighlight());
 	}
 }
 
 void RoomViewerFrame::OnKeyDown(wxKeyEvent& evt)
 {
+	if (IsGpuViewSelected())
+	{
+		evt.Skip(!m_gpuview->HandleKeyDown(evt));
+		return;
+	}
 	evt.Skip(!HandleKeyDown(evt.GetKeyCode(), evt.GetModifiers()));
 }
 
-void RoomViewerFrame::OnKeyUp(wxKeyEvent& evt)
+void RoomViewerFrame::SyncGpuViewControls()
 {
-	evt.Skip(!HandleKeyUp(evt.GetKeyCode(), evt.GetModifiers()));
+	SyncGpuViewLayerControls();
+}
+
+void RoomViewerFrame::SyncGpuViewLayerControls()
+{
+	if (!m_gpuview || !m_layerctrl)
+	{
+		return;
+	}
+
+	const uint8_t bg_opacity = m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::BG);
+	const uint8_t fg_opacity = m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::FG);
+	const uint8_t sprite_opacity = m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::SPRITES);
+	const uint8_t heightmap_opacity = m_layerctrl->GetLayerOpacity(LayerControlFrame::Layer::HM);
+
+	m_gpuview->SetZoom(m_layerctrl->GetZoom());
+	m_gpuview->SetBackgroundOpacity(LayerOpacityToFloat(bg_opacity));
+	m_gpuview->SetForegroundOpacity(LayerOpacityToFloat(fg_opacity));
+	m_gpuview->SetSpriteOpacity(LayerOpacityToFloat(sprite_opacity));
+	m_gpuview->SetHeightmapOpacity(LayerOpacityToFloat(heightmap_opacity));
 }
 
 void RoomViewerFrame::OnZoomChange(wxCommandEvent& /*evt*/)
 {
-	m_roomview->SetZoom(m_layerctrl->GetZoom());
+	if (m_gpuview)
+	{
+		m_gpuview->SetZoom(m_layerctrl->GetZoom());
+	}
 }
 
 void RoomViewerFrame::OnOpacityChange(wxCommandEvent& evt)
 {
-	LayerControlFrame::Layer layer = static_cast<LayerControlFrame::Layer>(reinterpret_cast<intptr_t>(evt.GetClientData()));
+	if (evt.GetInt() < 0 || evt.GetInt() > LayerControlFrame::HM) return;
+	const auto layer = static_cast<LayerControlFrame::Layer>(evt.GetInt());
+	const uint8_t opacity = m_layerctrl->GetLayerOpacity(layer);
 	switch (layer)
 	{
-	case LayerControlFrame::Layer::BG1:
-		m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::BACKGROUND1, m_layerctrl->GetLayerOpacity(layer));
-		break;
-	case LayerControlFrame::Layer::BG2:
-		m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::BACKGROUND2, m_layerctrl->GetLayerOpacity(layer));
+	case LayerControlFrame::Layer::BG:
+		if (m_gpuview)
+		{
+			m_gpuview->SetBackgroundOpacity(LayerOpacityToFloat(opacity));
+		}
 		break;
 	case LayerControlFrame::Layer::FG:
-		m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::FOREGROUND, m_layerctrl->GetLayerOpacity(layer));
+		if (m_gpuview)
+		{
+			m_gpuview->SetForegroundOpacity(LayerOpacityToFloat(opacity));
+		}
 		break;
 	case LayerControlFrame::Layer::SPRITES:
-		m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::BG_SPRITES, m_layerctrl->GetLayerOpacity(layer));
-		m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::FG_SPRITES, m_layerctrl->GetLayerOpacity(layer));
+		if (m_gpuview)
+		{
+			m_gpuview->SetSpriteOpacity(LayerOpacityToFloat(opacity));
+		}
 		break;
 	case LayerControlFrame::Layer::HM:
-		m_roomview->SetLayerOpacity(RoomViewerCtrl::Layer::HEIGHTMAP, m_layerctrl->GetLayerOpacity(layer));
+		if (m_gpuview)
+		{
+			m_gpuview->SetHeightmapOpacity(LayerOpacityToFloat(opacity));
+		}
 		break;
 	}
-	m_roomview->RefreshGraphics();
 }
 
-void RoomViewerFrame::OnEntityUpdate(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnGpuLayerOpacityChange(wxCommandEvent& /*evt*/)
 {
-	m_hmedit->UpdateEntities(m_roomview->GetEntities());
-	m_entityctrl->SetEntities(m_roomview->GetEntities());
-	m_entityctrl->SetSelected(m_roomview->GetSelectedEntityIndex());
-	m_warpctrl->SetSelected(m_roomview->GetSelectedWarpIndex());
+	if (!m_gpuview || !m_layerctrl)
+	{
+		return;
+	}
+
+	m_layerctrl->SetZoom(m_gpuview->ZoomFactor());
+	const auto sync = [this](LayerControlFrame::Layer layer, uint8_t opacity)
+	{
+		if (m_layerctrl->GetLayerOpacity(layer) == opacity) return;
+		m_layerctrl->SetLayerOpacity(layer, opacity);
+		if (opacity) m_layerctrl->SetLayerVisible(layer, true);
+	};
+	sync(LayerControlFrame::BG, m_gpuview->GetBackgroundOpacityByte());
+	sync(LayerControlFrame::FG, m_gpuview->GetForegroundOpacityByte());
+	sync(LayerControlFrame::SPRITES, m_gpuview->GetSpriteOpacityByte());
+	const bool visible = m_gpuview->IsHeightmapVisible();
+	if (visible != (m_layerctrl->GetLayerOpacity(LayerControlFrame::HM) != 0))
+	{
+		m_layerctrl->SetLayerVisible(LayerControlFrame::HM, visible);
+		if (visible && !m_layerctrl->GetLayerOpacity(LayerControlFrame::HM))
+			m_layerctrl->SetLayerOpacity(LayerControlFrame::HM, static_cast<uint8_t>(std::lround(255 * m_gpuview->GetHeightmapOpacity())));
+	}
+}
+
+void RoomViewerFrame::OnGpuLayerBlockSelect(wxCommandEvent& evt)
+{
+	if (m_gpuview && evt.GetClientData() == m_gpuview && evt.GetExtraLong() == m_roomnum && m_blkctrl != nullptr)
+	{
+		m_blkctrl->SetBlockSelection(evt.GetInt(), false);
+	}
+	evt.Skip();
+}
+
+void RoomViewerFrame::OnGpuHeightmapTargetChange(wxCommandEvent& evt)
+{
+	if (evt.GetClientData() == m_gpuview)
+	{
+		UpdateUI();
+	}
+	evt.Skip();
+}
+
+std::vector<Entity> RoomViewerFrame::GetRoomEntities() const
+{
+	if (!m_g)
+	{
+		return {};
+	}
+	return m_g->GetSpriteData()->GetRoomEntities(m_roomnum);
+}
+
+std::vector<WarpList::Warp> RoomViewerFrame::GetRoomWarps() const
+{
+	if (!m_g)
+	{
+		return {};
+	}
+	return m_g->GetRoomData()->GetWarpsForRoom(m_roomnum);
+}
+
+std::vector<std::string> RoomViewerFrame::GetRoomErrors() const
+{
+	std::vector<std::string> errors;
+	if (!m_g)
+	{
+		return errors;
+	}
+
+	const auto warps = GetRoomWarps();
+	const auto duplicates = WarpList::FindWarpsWithDuplicatePosition(m_roomnum, warps);
+	for (const auto& [i, j] : duplicates)
+	{
+		const auto& a = warps[i];
+		const uint8_t x = a.room1 == m_roomnum ? a.x1 : a.x2;
+		const uint8_t y = a.room1 == m_roomnum ? a.y1 : a.y2;
+		errors.push_back(StrPrintf("Warps %d and %d occupy the same position (%d, %d) in this room.",
+			static_cast<int>(i) + 1, static_cast<int>(j) + 1, static_cast<int>(x), static_cast<int>(y)));
+	}
+
+	// maps\roomwarps.asm _overflow: more than 32 WarpTbl entries in one room beeps 30 times
+	// in a debug build, then truncates the table.
+	constexpr std::size_t kMaxRoomWarps = 32;
+	if (warps.size() > kMaxRoomWarps)
+	{
+		errors.push_back(StrPrintf("This room has %zu warps - only %zu are supported; extras will be truncated.",
+			warps.size(), kMaxRoomWarps));
+	}
+
+	const auto entities = GetRoomEntities();
+
+	// maps\loadroomsprites.asm InitialiseSprites has no bound check beyond the 15 fixed
+	// Sprite1..Sprite15 slots; more entities than that overrun into other game memory.
+	constexpr std::size_t kMaxRoomEntities = 15;
+	if (entities.size() > kMaxRoomEntities)
+	{
+		errors.push_back(StrPrintf("This room has %zu entities placed - only %zu are supported; extras will overrun into other game memory.",
+			entities.size(), kMaxRoomEntities));
+	}
+
+	auto sprite_data = m_g->GetSpriteData();
+	for (const auto& clash : sprite_data->FindPaletteClashes(entities))
+	{
+		const char* slot_name = "Sprite Lo/Hi (palette 1, low)";
+		if (clash.slot == Landstalker::SpriteData::SpritePaletteSlot::Palette1High)
+		{
+			slot_name = "Sprite Lo/Hi (palette 1, high)";
+		}
+		else if (clash.slot == Landstalker::SpriteData::SpritePaletteSlot::Palette3Low)
+		{
+			slot_name = "Sprite Lo, HUD (palette 3, low)";
+		}
+		errors.push_back(StrPrintf("Entities %zu and %zu need different palettes in the room's %s slot - one will render with the wrong colours in-game.",
+			clash.first + 1, clash.second + 1, slot_name));
+	}
+
+	const int vram_tiles = sprite_data->GetRoomSpriteVramTileUsage(entities);
+	if (vram_tiles >= Landstalker::SpriteData::SPRITE_VRAM_BUDGET_TILES)
+	{
+		errors.push_back(StrPrintf("This room's sprites use %d/%d VDP tiles - some sprite graphics may fail to load or corrupt others in-game.",
+			vram_tiles, Landstalker::SpriteData::SPRITE_VRAM_BUDGET_TILES));
+	}
+
+	const int piece_count = sprite_data->GetRoomSpritePieceUsage(entities);
+	if (piece_count > Landstalker::SpriteData::SPRITE_PIECE_BUDGET)
+	{
+		errors.push_back(StrPrintf("This room's entities need %d/%d VDP sprite pieces - the excess will corrupt other sprites in-game.",
+			piece_count, Landstalker::SpriteData::SPRITE_PIECE_BUDGET));
+	}
+
+	return errors;
+}
+
+void RoomViewerFrame::UpdateEntityProperties(int entity)
+{
+	if (!m_g || !m_g->GetSpriteData() || !m_g->GetStringData() || m_roomnum >= m_g->GetRoomData()->GetRoomCount())
+	{
+		return;
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->CommitPendingEdits();
+	}
+	auto entities = GetRoomEntities();
+	if (entity <= 0 || entity > static_cast<int>(entities.size()))
+	{
+		return;
+	}
+
+	// The dialog is expensive to construct (thousands of combo entries), so keep one cached
+	// instance alive and repoint it at the entity being edited on each open.
+	if (m_entity_dialog == nullptr)
+	{
+		m_entity_dialog = new EntityPropertiesWindow(this, m_g);
+	}
+	if (!m_entity_dialog->SetEntity(entity, m_roomnum, entities)) return;
+	if (m_entity_dialog->ShowModal() == wxID_OK)
+	{
+		const auto& edits = m_entity_dialog->GetRoomEdits();
+		const bool changed = entities[entity - 1] != m_entity_dialog->GetEntity();
+		if (!changed && edits.Empty()) return;
+		entities[entity - 1] = m_entity_dialog->GetEntity();
+		if (m_gpuview)
+		{
+			m_gpuview->CaptureObjectUndoState(edits);
+		}
+		if (changed) m_g->GetSpriteData()->SetRoomEntities(m_roomnum, entities);
+		edits.Apply(*m_g, m_roomnum);
+		if (changed && m_gpuview)
+		{
+			m_gpuview->ReloadCurrentRoomFromGameData();
+			m_gpuview->SelectEntityByIndex(entity);
+		}
+		FireEvent(EVT_ENTITY_UPDATE, entity);
+		FireEvent(EVT_PROPERTIES_UPDATE);
+	}
+}
+
+void RoomViewerFrame::UpdateWarpProperties(int warp)
+{
+	if (!m_g || m_roomnum >= m_g->GetRoomData()->GetRoomCount())
+	{
+		return;
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->CommitPendingEdits();
+	}
+	auto warps = GetRoomWarps();
+	if (warp <= 0 || warp > static_cast<int>(warps.size()))
+	{
+		if (m_gpuview && m_gpuview->PendingRoomWarp() && warp == static_cast<int>(warps.size()) + 1)
+			wxMessageBox("Place the second endpoint before editing warp properties.", "Pending Warp", wxOK | wxICON_INFORMATION, this);
+		return;
+	}
+
+	auto& current = warps[warp - 1];
+	WarpPropertyWindow dlg(this, m_roomnum, warp, current, *m_g->GetRoomData());
+	while (dlg.ShowModal() == wxID_OK)
+	{
+		const auto& updated = dlg.GetWarp();
+		if (current.IsIdentical(updated)) return;
+		// The warp table drops duplicates. Opposite directions within one
+		// room are distinct one-way connections and must both be allowed.
+		if (std::any_of(warps.begin(), warps.end(), [&](const auto& other) {
+			return &other != &current && (updated.room1 == updated.room2
+				? updated.IsIdentical(other) : updated == other);
+		}))
+		{
+			wxMessageBox("This connection already exists. Choose different endpoints or cancel the edit.",
+				"Duplicate Warp", wxOK | wxICON_WARNING, this);
+			continue;
+		}
+		current = updated;
+		if (m_gpuview)
+		{
+			m_gpuview->CaptureObjectUndoState();
+		}
+		m_g->GetRoomData()->SetWarpsForRoom(m_roomnum, warps);
+		if (m_gpuview)
+		{
+			m_gpuview->ReloadCurrentRoomFromGameData();
+			m_gpuview->SelectWarpByIndex(warp);
+		}
+		FireEvent(EVT_WARP_UPDATE, warp);
+		FireEvent(EVT_PROPERTIES_UPDATE);
+		return;
+	}
+}
+
+void RoomViewerFrame::RefreshObjectLists()
+{
+	if (!m_g)
+	{
+		m_entityctrl->ResetEntities();
+		m_warpctrl->ResetWarps();
+		m_swapctrl->ResetSwaps();
+		UpdateUI();
+		return;
+	}
+
+	m_entityctrl->SetEntities(GetRoomEntities());
+	RefreshWarpList();
+	TileSwapRefresh();
+
+	SyncObjectSelection();
 	UpdateUI();
 }
 
-void RoomViewerFrame::OnEntitySelect(wxCommandEvent& /*evt*/)
+bool RoomViewerFrame::IsCurrentObjectEvent(const wxCommandEvent& evt) const
 {
-	m_warpctrl->SetSelected(m_roomview->GetSelectedWarpIndex());
-	m_roomview->SelectEntity(m_entityctrl->GetSelected());
+	return m_g && m_gpuview && m_gpuview->GetRoomNum() == m_roomnum && (evt.GetClientData() == this ||
+		(evt.GetClientData() == m_gpuview && evt.GetExtraLong() == m_roomnum));
+}
+
+void RoomViewerFrame::SyncObjectSelection()
+{
+	if (!m_gpuview) return;
+	m_entityctrl->SetSelected(m_gpuview->GetSelectedEntityIndex());
+	m_warpctrl->SetSelected(m_gpuview->GetSelectedWarpIndex());
+	const int swap = m_gpuview->GetSelectedTileSwapIndex();
+	const int door = m_gpuview->GetSelectedDoorIndex();
+	if (swap > 0) m_swapctrl->SetPage(TileSwapControlFrame::ID::TILESWAP);
+	else if (door > 0) m_swapctrl->SetPage(TileSwapControlFrame::ID::DOOR);
+	m_swapctrl->SetSelected(std::max(swap, door));
+}
+
+void RoomViewerFrame::OnEntityUpdate(wxCommandEvent& evt)
+{
+	if (!IsCurrentObjectEvent(evt)) return;
+	m_entityctrl->SetEntities(GetRoomEntities());
+	SyncObjectSelection();
 	UpdateUI();
 }
 
-void RoomViewerFrame::OnEntityOpenProperties(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnEntitySelect(wxCommandEvent& evt)
 {
-	m_warpctrl->SetSelected(m_roomview->GetSelectedWarpIndex());
-	m_roomview->SelectEntity(m_entityctrl->GetSelected());
-	m_roomview->UpdateEntityProperties(m_entityctrl->GetSelected());
-}
-
-void RoomViewerFrame::OnEntityAdd(wxCommandEvent& /*evt*/)
-{
-	m_warpctrl->SetSelected(m_roomview->GetSelectedWarpIndex());
-	m_roomview->AddEntity();
-}
-
-void RoomViewerFrame::OnEntityDelete(wxCommandEvent& /*evt*/)
-{
-	m_warpctrl->SetSelected(m_roomview->GetSelectedWarpIndex());
-	m_roomview->SelectEntity(m_entityctrl->GetSelected());
-	m_roomview->DeleteSelectedEntity();
-}
-
-void RoomViewerFrame::OnEntityMoveUp(wxCommandEvent& /*evt*/)
-{
-	m_warpctrl->SetSelected(m_roomview->GetSelectedWarpIndex());
-	m_roomview->SelectEntity(m_entityctrl->GetSelected());
-	m_roomview->MoveSelectedEntityUp();
-}
-
-void RoomViewerFrame::OnEntityMoveDown(wxCommandEvent& /*evt*/ )
-{
-	m_warpctrl->SetSelected(m_roomview->GetSelectedWarpIndex());
-	m_roomview->SelectEntity(m_entityctrl->GetSelected());
-	m_roomview->MoveSelectedEntityDown();
-}
-
-void RoomViewerFrame::OnWarpUpdate(wxCommandEvent& /*evt*/ )
-{
-	m_warpctrl->SetWarps(m_roomview->GetWarps());
-	m_hmedit->UpdateWarps(m_roomview->GetWarps());
-	m_warpctrl->SetSelected(m_roomview->GetSelectedWarpIndex());
-	m_entityctrl->SetSelected(m_roomview->GetSelectedEntityIndex());
+	if (!IsCurrentObjectEvent(evt)) return;
+	if (evt.GetClientData() == this) m_gpuview->SelectEntityByIndex(evt.GetInt());
+	SyncObjectSelection();
 	UpdateUI();
 }
 
-void RoomViewerFrame::OnWarpSelect(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnEntityOpenProperties(wxCommandEvent& evt)
 {
-	m_roomview->SelectWarp(m_warpctrl->GetSelected());
-	m_entityctrl->SetSelected(m_roomview->GetSelectedEntityIndex());
+	if (!IsCurrentObjectEvent(evt)) return;
+	if (evt.GetClientData() == m_gpuview)
+	{
+		m_warpctrl->SetSelected(-1);
+		m_entityctrl->SetSelected(evt.GetInt());
+		UpdateEntityProperties(evt.GetInt());
+		return;
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->SelectEntityByIndex(m_entityctrl->GetSelected());
+		m_warpctrl->SetSelected(m_gpuview->GetSelectedWarpIndex());
+	}
+	UpdateEntityProperties(m_entityctrl->GetSelected());
+}
+
+void RoomViewerFrame::OnEntityAdd(wxCommandEvent& evt)
+{
+	if (!IsCurrentObjectEvent(evt))
+	{
+		return;
+	}
+	m_warpctrl->SetSelected(m_gpuview->GetSelectedWarpIndex());
+	m_gpuview->AddEntity();
+}
+
+void RoomViewerFrame::OnEntityDelete(wxCommandEvent& evt)
+{
+	if (!IsCurrentObjectEvent(evt))
+	{
+		return;
+	}
+	m_gpuview->SelectEntityByIndex(evt.GetInt());
+	m_gpuview->DeleteSelectedObject();
+}
+
+void RoomViewerFrame::OnEntityMoveUp(wxCommandEvent& evt)
+{
+	if (!IsCurrentObjectEvent(evt))
+	{
+		return;
+	}
+	m_gpuview->SelectEntityByIndex(evt.GetInt());
+	m_gpuview->ReorderSelectedObject(-1);
+}
+
+void RoomViewerFrame::OnEntityMoveDown(wxCommandEvent& evt)
+{
+	if (!IsCurrentObjectEvent(evt))
+	{
+		return;
+	}
+	m_gpuview->SelectEntityByIndex(evt.GetInt());
+	m_gpuview->ReorderSelectedObject(1);
+}
+
+void RoomViewerFrame::RefreshWarpList()
+{
+	auto warps = GetRoomWarps();
+	if (const auto* pending = m_gpuview ? m_gpuview->PendingRoomWarp() : nullptr) warps.push_back(*pending);
+	m_warpctrl->SetWarps(warps);
+}
+
+void RoomViewerFrame::OnWarpMove(wxCommandEvent& evt)
+{
+	if (!IsCurrentObjectEvent(evt)) return;
+	const int row = evt.GetInt();
+	const int delta = evt.GetEventType() == EVT_WARP_MOVE_UP ? -1 : 1;
+	const int count = static_cast<int>(GetRoomWarps().size());
+	if (row < 1 || row > count || row + delta < 1 || row + delta > count) return;
+	m_gpuview->SelectWarpByIndex(row);
+	m_gpuview->ReorderSelectedObject(delta);
+}
+
+void RoomViewerFrame::OnWarpUpdate(wxCommandEvent& evt)
+{
+	if (!IsCurrentObjectEvent(evt)) return;
+	RefreshWarpList();
+	SyncObjectSelection();
 	UpdateUI();
 }
 
-void RoomViewerFrame::OnWarpOpenProperties(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnWarpSelect(wxCommandEvent& evt)
 {
-	m_roomview->SelectWarp(m_warpctrl->GetSelected());
-	m_roomview->UpdateWarpProperties(m_roomview->GetSelectedWarpIndex());
+	if (!IsCurrentObjectEvent(evt)) return;
+	if (evt.GetClientData() == this) m_gpuview->SelectWarpByIndex(evt.GetInt());
+	SyncObjectSelection();
 	UpdateUI();
 }
 
-void RoomViewerFrame::OnWarpAdd(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnWarpOpenProperties(wxCommandEvent& evt)
 {
-	m_roomview->AddWarp();
+	if (!IsCurrentObjectEvent(evt)) return;
+	if (evt.GetClientData() == m_gpuview)
+	{
+		m_entityctrl->SetSelected(-1);
+		m_warpctrl->SetSelected(evt.GetInt());
+		UpdateWarpProperties(evt.GetInt());
+		UpdateUI();
+		return;
+	}
+	if (m_gpuview)
+	{
+		m_gpuview->SelectWarpByIndex(m_warpctrl->GetSelected());
+	}
+	UpdateWarpProperties(m_warpctrl->GetSelected());
 	UpdateUI();
 }
 
-void RoomViewerFrame::OnWarpDelete(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnWarpAdd(wxCommandEvent& evt)
 {
-	m_roomview->SelectWarp(m_warpctrl->GetSelected());
-	m_roomview->DeleteSelectedWarp();
+	if (!IsCurrentObjectEvent(evt))
+	{
+		return;
+	}
+	m_gpuview->AddWarpHalf();
+	UpdateUI();
+}
+
+void RoomViewerFrame::OnWarpDelete(wxCommandEvent& evt)
+{
+	if (!IsCurrentObjectEvent(evt))
+	{
+		return;
+	}
+	m_gpuview->SelectWarpByIndex(evt.GetInt());
+	m_gpuview->DeleteSelectedObject();
 	UpdateUI();
 }
 
 void RoomViewerFrame::TileSwapRefresh()
 {
-	if (m_g != nullptr)
-	{
-		m_swapctrl->SetSwaps(m_g->GetRoomData()->GetTileSwaps(m_roomnum), m_g->GetRoomData()->GetDoors(m_roomnum), m_roomnum);
-		m_roomview->UpdateSwaps();
-		m_fgedit->UpdateSwaps();
-		m_bgedit->UpdateSwaps();
-		m_hmedit->UpdateSwaps();
-		m_roomview->UpdateDoors();
-		m_hmedit->UpdateDoors();
-		m_fgedit->UpdateDoors();
-		m_bgedit->UpdateDoors();
-		UpdateUI();
-	}
+	m_swapctrl->SetSwaps(m_g->GetRoomData()->GetTileSwaps(m_roomnum), m_g->GetRoomData()->GetDoors(m_roomnum), m_roomnum);
 }
 
-void RoomViewerFrame::OnSwapUpdate(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnSwapUpdate(wxCommandEvent& evt)
 {
-	//OnSwapSelect(evt);
+	if (!IsCurrentObjectEvent(evt)) return;
 	TileSwapRefresh();
-	m_roomview->Refresh();
-	m_fgedit->Refresh();
-	m_bgedit->Refresh();
-	m_hmedit->Refresh();
+	SyncObjectSelection();
 	UpdateUI();
 }
 
 void RoomViewerFrame::OnSwapSelect(wxCommandEvent& evt)
 {
-	if (evt.GetInt() > 0 && m_swapctrl->GetPage() != TileSwapControlFrame::ID::TILESWAP)
+	if (!IsCurrentObjectEvent(evt)) return;
+	if (evt.GetClientData() == this)
 	{
-		m_swapctrl->SetPage(TileSwapControlFrame::ID::TILESWAP);
-	}
-	if (m_swapctrl->GetSelected() != evt.GetInt() ||
-		m_roomview->GetSelectedTileSwapIndex() != evt.GetInt() ||
-		m_fgedit->GetSelectedSwap() != evt.GetInt() ||
-		m_bgedit->GetSelectedSwap() != evt.GetInt() ||
-		m_hmedit->GetSelectedSwap() != evt.GetInt())
-	{
-		wxLogDebug("Event %d", evt.GetInt());
+		m_gpuview->SelectTileSwapByIndex(evt.GetInt());
 		m_swapctrl->SetSelected(evt.GetInt());
-		m_roomview->SelectTileSwap(evt.GetInt(), false);
-		m_fgedit->SetSelectedSwap(evt.GetInt());
-		m_bgedit->SetSelectedSwap(evt.GetInt());
-		m_hmedit->SetSelectedSwap(evt.GetInt());
-		UpdateUI();
+		m_entityctrl->SetSelected(-1);
+		m_warpctrl->SetSelected(-1);
 	}
+	else SyncObjectSelection();
+	UpdateUI();
 }
 
-void RoomViewerFrame::OnSwapAdd(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnSwapAdd(wxCommandEvent& evt)
 {
-	if (m_g)
+	if (IsCurrentObjectEvent(evt))
 	{
-		auto swaps = m_g->GetRoomData()->GetTileSwaps(m_roomnum);
-		if (swaps.size() < 32UL)
-		{
-			uint8_t next_free = 0;
-			bool found = false;
-			while (!found)
-			{
-				found = true;
-				for (const auto& elem : swaps)
-				{
-					if (elem.trigger == next_free)
-					{
-						++next_free;
-						found = false;
-						break;
-					}
-				}
-			}
-			swaps.push_back(TileSwap(next_free, { 20, 20, 22, 22, 1, 1 }, {10,10,12,12,1,1}, TileSwap::Mode::FLOOR));
-			m_g->GetRoomData()->SetTileSwaps(m_roomnum, swaps);
-			TileSwapRefresh();
-			FireEvent(EVT_TILESWAP_SELECT, swaps.size());
-		}
+		m_gpuview->AddTileSwap();
 	}
 }
 
 void RoomViewerFrame::OnSwapDelete(wxCommandEvent& evt)
 {
-	if (m_g)
+	if (IsCurrentObjectEvent(evt))
 	{
-		auto swaps = m_g->GetRoomData()->GetTileSwaps(m_roomnum);
-		if (!swaps.empty() && evt.GetInt() > 0 && evt.GetInt() <= static_cast<int>(swaps.size()))
-		{
-			swaps.erase(swaps.begin() + evt.GetInt() - 1);
-			m_g->GetRoomData()->SetTileSwaps(m_roomnum, swaps);
-			TileSwapRefresh();
-			FireEvent(EVT_TILESWAP_SELECT, evt.GetInt() - 1);
-		}
+		m_gpuview->SelectTileSwapByIndex(evt.GetInt());
+		m_gpuview->DeleteSelectedObject();
 	}
 }
 
 void RoomViewerFrame::OnSwapMoveUp(wxCommandEvent& evt)
 {
-	if (m_g)
+	if (IsCurrentObjectEvent(evt))
 	{
-		auto swaps = m_g->GetRoomData()->GetTileSwaps(m_roomnum);
-		if (swaps.size() > 1 && evt.GetInt() > 1 && evt.GetInt() <= static_cast<int>(swaps.size()))
-		{
-			std::iter_swap(swaps.begin() + evt.GetInt() - 2, swaps.begin() + evt.GetInt() - 1);
-			m_g->GetRoomData()->SetTileSwaps(m_roomnum, swaps);
-			TileSwapRefresh();
-			FireEvent(EVT_TILESWAP_SELECT, evt.GetInt() - 1);
-		}
+		m_gpuview->SelectTileSwapByIndex(evt.GetInt());
+		m_gpuview->ReorderSelectedObject(-1);
 	}
 }
 
 void RoomViewerFrame::OnSwapMoveDown(wxCommandEvent& evt)
 {
-	if (m_g)
+	if (IsCurrentObjectEvent(evt))
 	{
-		auto swaps = m_g->GetRoomData()->GetTileSwaps(m_roomnum);
-		if (swaps.size() > 1 && evt.GetInt() > 0 && evt.GetInt() < static_cast<int>(swaps.size()))
-		{
-			std::iter_swap(swaps.begin() + evt.GetInt() - 1, swaps.begin() + evt.GetInt());
-			m_g->GetRoomData()->SetTileSwaps(m_roomnum, swaps);
-			TileSwapRefresh();
-			FireEvent(EVT_TILESWAP_SELECT, evt.GetInt() + 1);
-		}
+		m_gpuview->SelectTileSwapByIndex(evt.GetInt());
+		m_gpuview->ReorderSelectedObject(1);
 	}
 }
 
 void RoomViewerFrame::OnSwapProperties(wxCommandEvent& evt)
 {
+	if (!IsCurrentObjectEvent(evt)) return;
 	ShowTileswapDialog(true, TileSwapDialog::PageType::SWAPS, evt.GetInt());
 }
 
-void RoomViewerFrame::OnDoorUpdate(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnDoorUpdate(wxCommandEvent& evt)
 {
-	//OnDoorSelect(evt);
-	TileSwapRefresh();
-	m_roomview->Refresh();
-	m_fgedit->Refresh();
-	m_bgedit->Refresh();
+	OnSwapUpdate(evt);
 }
 
 void RoomViewerFrame::OnDoorSelect(wxCommandEvent& evt)
 {
-	if (evt.GetInt() > 0 && m_swapctrl->GetPage() != TileSwapControlFrame::ID::DOOR)
-	{
-		m_swapctrl->SetPage(TileSwapControlFrame::ID::DOOR);
-	}
-	if (m_swapctrl->GetSelected() != evt.GetInt() ||
-		m_roomview->GetSelectedDoorIndex() != evt.GetInt() ||
-		m_fgedit->GetSelectedDoor() != evt.GetInt() ||
-		m_bgedit->GetSelectedDoor() != evt.GetInt() ||
-		m_hmedit->GetSelectedDoor() != evt.GetInt())
-	{
-		wxLogDebug("Event %d", evt.GetInt());
-		m_swapctrl->SetSelected(evt.GetInt());
-		m_roomview->SelectDoor(evt.GetInt());
-		m_fgedit->SetSelectedDoor(evt.GetInt());
-		m_bgedit->SetSelectedDoor(evt.GetInt());
-		m_hmedit->SetSelectedDoor(evt.GetInt());
-	}
+	if (!IsCurrentObjectEvent(evt)) return;
+	if (evt.GetClientData() == this) m_gpuview->SelectDoorByIndex(evt.GetInt());
+	SyncObjectSelection();
+	UpdateUI();
 }
 
-void RoomViewerFrame::OnDoorAdd(wxCommandEvent& /*evt*/)
+void RoomViewerFrame::OnDoorAdd(wxCommandEvent& evt)
 {
-	if (m_g)
+	if (IsCurrentObjectEvent(evt))
 	{
-		auto doors = m_g->GetRoomData()->GetDoors(m_roomnum);
-		if (doors.size() < 64UL)
-		{
-			doors.push_back(Door(20_u8, 20_u8, Door::Size::DOOR_1X4));
-			m_g->GetRoomData()->SetDoors(m_roomnum, doors);
-			TileSwapRefresh();
-			FireEvent(EVT_DOOR_SELECT, doors.size());
-		}
+		m_gpuview->AddDoor();
 	}
 }
 
 void RoomViewerFrame::OnDoorDelete(wxCommandEvent& evt)
 {
-	if (m_g)
+	if (IsCurrentObjectEvent(evt))
 	{
-		auto doors = m_g->GetRoomData()->GetDoors(m_roomnum);
-		if (!doors.empty() && evt.GetInt() > 0 && evt.GetInt() <= static_cast<int>(doors.size()))
-		{
-			doors.erase(doors.begin() + evt.GetInt() - 1);
-			m_g->GetRoomData()->SetDoors(m_roomnum, doors);
-			TileSwapRefresh();
-			FireEvent(EVT_DOOR_SELECT, evt.GetInt() - 1);
-		}
+		m_gpuview->SelectDoorByIndex(evt.GetInt());
+		m_gpuview->DeleteSelectedObject();
 	}
 }
 
 void RoomViewerFrame::OnDoorMoveUp(wxCommandEvent& evt)
 {
-	if (m_g)
+	if (IsCurrentObjectEvent(evt))
 	{
-		auto doors = m_g->GetRoomData()->GetDoors(m_roomnum);
-		if (doors.size() > 1 && evt.GetInt() > 1 && evt.GetInt() <= static_cast<int>(doors.size()))
-		{
-			std::iter_swap(doors.begin() + evt.GetInt() - 2, doors.begin() + evt.GetInt() - 1);
-			m_g->GetRoomData()->SetDoors(m_roomnum, doors);
-			TileSwapRefresh();
-			FireEvent(EVT_DOOR_SELECT, evt.GetInt() - 1);
-		}
+		m_gpuview->SelectDoorByIndex(evt.GetInt());
+		m_gpuview->ReorderSelectedObject(-1);
 	}
 }
 
 void RoomViewerFrame::OnDoorMoveDown(wxCommandEvent& evt)
 {
-	if (m_g)
+	if (IsCurrentObjectEvent(evt))
 	{
-		auto doors = m_g->GetRoomData()->GetDoors(m_roomnum);
-		if (doors.size() > 1 && evt.GetInt() > 0 && evt.GetInt() < static_cast<int>(doors.size()))
-		{
-			std::iter_swap(doors.begin() + evt.GetInt() - 1, doors.begin() + evt.GetInt());
-			m_g->GetRoomData()->SetDoors(m_roomnum, doors);
-			TileSwapRefresh();
-			FireEvent(EVT_DOOR_SELECT, evt.GetInt() + 1);
-		}
+		m_gpuview->SelectDoorByIndex(evt.GetInt());
+		m_gpuview->ReorderSelectedObject(1);
 	}
 }
 
 void RoomViewerFrame::OnDoorProperties(wxCommandEvent& evt)
 {
+	if (!IsCurrentObjectEvent(evt)) return;
 	ShowTileswapDialog(true, TileSwapDialog::PageType::DOORS, evt.GetInt());
-}
-
-void RoomViewerFrame::OnHeightmapUpdate(wxCommandEvent& /*evt*/)
-{
-	m_roomview->RefreshHeightmap();
-}
-
-void RoomViewerFrame::OnHeightmapMove(wxCommandEvent& evt)
-{
-	m_roomview->RefreshGraphics();
-	evt.Skip();
-}
-
-void RoomViewerFrame::OnHeightmapSelect(wxCommandEvent& /*evt*/)
-{
-	UpdateUI();
 }
 
 void RoomViewerFrame::OnHMTypeSelect(wxCommandEvent& evt)
 {
-	wxChoice* ctrl = static_cast<wxChoice*>(evt.GetEventObject());
-	if (ctrl != nullptr)
+	auto* ctrl = wxDynamicCast(evt.GetEventObject(), wxChoice);
+	if (ctrl && ctrl->GetSelection() != wxNOT_FOUND && IsGpuViewSelected() &&
+		m_gpuview->GetEditorMode() == GLCanvas::EditorMode::Heightmap)
 	{
-		m_hmedit->SetSelectedType(0, ctrl->GetSelection());
+		m_gpuview->SetSelectedHeightmapType(static_cast<uint8_t>(ctrl->GetSelection()));
 	}
 	UpdateUI();
 	evt.Skip();
@@ -2559,76 +3284,89 @@ void RoomViewerFrame::OnHMTypeSelect(wxCommandEvent& evt)
 void RoomViewerFrame::OnHMZoom(wxCommandEvent& evt)
 {
 	wxSlider* ctrl = static_cast<wxSlider*>(evt.GetEventObject());
-	if (ctrl != nullptr)
+	if (ctrl != nullptr && IsGpuViewSelected())
 	{
-		m_hmedit->SetZoom(static_cast<double>(ctrl->GetValue()) * 0.5);
-	}
-	evt.Skip();
-}
-
-void RoomViewerFrame::OnBlockSelect(wxCommandEvent& evt)
-{
-	auto block = evt.GetInt();
-	if (m_bgedit != nullptr)
-	{
-		m_bgedit->SetSelectedBlock(block);
-	}
-	if (m_fgedit != nullptr)
-	{
-		m_fgedit->SetSelectedBlock(block);
-	}
-	if (m_blkctrl != nullptr)
-	{
-		m_blkctrl->SetBlockSelection(block);
-	}
-	evt.Skip();
-}
-
-void RoomViewerFrame::OnMapUpdate(wxCommandEvent& evt)
-{
-	if (m_roomview)
-	{
-		m_roomview->RefreshLayers();
-	}
-	if (m_fgedit && static_cast<Tilemap3D::Layer>(evt.GetInt()) == Tilemap3D::Layer::BG)
-	{
-		m_fgedit->RefreshGraphics();
-	}
-	evt.Skip();
-}
-
-void RoomViewerFrame::OnMapCellSelect(wxCommandEvent& evt)
-{
-	if (m_bgedit)
-	{
-		m_bgedit->SetSelectedCell({ evt.GetInt(), evt.GetExtraLong() });
-	}
-	if (m_fgedit)
-	{
-		m_fgedit->SetSelectedCell({ evt.GetInt(), evt.GetExtraLong() });
+		m_gpuview->SetHeightmapZScale(static_cast<float>(std::clamp(ctrl->GetValue(), 0, 4)) * 0.25f);
 	}
 	UpdateUI();
 	evt.Skip();
 }
 
+void RoomViewerFrame::OnBlockSelect(wxCommandEvent& evt)
+{
+	const int block = evt.GetInt();
+	if (!m_g || !m_gpuview || !m_blkctrl || m_gpuview->GetRoomNum() != m_roomnum ||
+		block < 0 || block >= m_blkctrl->GetBlockmapSize() || block != m_blkctrl->GetBlockSelection()) return;
+	m_gpuview->SetSelectedBlockId(block);
+	// Picking a block in the selector activates the pencil.
+	const auto editor_mode = m_gpuview->GetEditorMode();
+	if ((editor_mode == GLCanvas::EditorMode::BackgroundLayer ||
+		 editor_mode == GLCanvas::EditorMode::ForegroundLayer) &&
+		m_gpuview->GetDrawingTool() == GLCanvas::DrawingTool::Select)
+	{
+		m_gpuview->SetDrawingTool(GLCanvas::DrawingTool::Draw);
+		SyncGpuViewControls();
+		UpdateUI();
+	}
+	evt.Skip();
+}
+
+void RoomViewerFrame::OnGpuEditorModeChange(wxCommandEvent& evt)
+{
+	if (evt.GetClientData() == m_gpuview)
+	{
+		SyncFrameModeFromGpuView();
+	}
+	evt.Skip();
+}
+
+void RoomViewerFrame::OnOpenRoomActions(wxCommandEvent& evt)
+{
+	ShowRoomActions(evt.GetInt());
+}
+
+void RoomViewerFrame::OnOpenRoomShop(wxCommandEvent& evt)
+{
+	ShowRoomShop(evt.GetInt());
+}
+
+void RoomViewerFrame::ShowRoomActions(int room)
+{
+	if (!m_g || !m_g->GetRoomData() || room < 0 || room >= static_cast<int>(m_g->GetRoomData()->GetRoomCount())) return;
+	auto sd = m_g->GetScriptData();
+	auto actions = sd ? sd->GetRoomActions() : nullptr;
+	if (!actions || !actions->IsValid())
+	{
+		wxMessageBox("Room actions require a project with room action assembly files.", "Room Actions", wxOK, this);
+		return;
+	}
+	const auto origins = m_g->GetRoomData()->GetWarpList().GetPossibleOriginalRooms(m_roomnum);
+	const auto count = actions->FindByRoom(m_roomnum, origins).size();
+	RoomActionDialog dlg(this, m_g, room);
+	if (dlg.ShowModal() == wxID_OK && m_gpuview && count != actions->FindByRoom(m_roomnum, origins).size())
+		m_gpuview->Refresh();
+}
+
+void RoomViewerFrame::ShowRoomShop(int room)
+{
+	if (!m_g || !m_g->GetRoomData() || room < 0 || room >= static_cast<int>(m_g->GetRoomData()->GetRoomCount())) return;
+	auto sd = m_g->GetScriptData();
+	if (sd && !sd->GetShopTablesError().empty())
+		wxMessageBox(wxString::FromUTF8(sd->GetShopTablesError()), "Shop", wxOK | wxICON_WARNING, this);
+	auto shops = sd ? sd->GetShopTable() : nullptr;
+	auto has_shop = [&] {
+		return shops && std::any_of(shops->begin(), shops->end(), [room](const auto& shop) { return shop.room == room; });
+	};
+	const bool before = has_shop();
+	RoomShopDialog dlg(this, m_g, room);
+	dlg.ShowModal();
+	if (room == m_roomnum) FireEvent(EVT_PROPERTIES_UPDATE);
+	if (m_gpuview && before != has_shop()) m_gpuview->Refresh();
+}
+
 void RoomViewerFrame::OnSize(wxSizeEvent& evt)
 {
 	evt.Skip();
-}
-
-void RoomViewerFrame::OnTabChange(wxAuiNotebookEvent& evt)
-{
-	SetMode(static_cast<RoomEdit::Mode>(evt.GetSelection()));
-	evt.Skip();
-}
-
-void RoomViewerFrame::FireUpdateStatusEvent(const std::string& data, int pane)
-{
-	wxCommandEvent evt(EVT_STATUSBAR_UPDATE);
-	evt.SetString(data); 
-	evt.SetInt(pane);
-	evt.SetClientData(this);
-	wxPostEvent(this, evt);
 }
 
 void RoomViewerFrame::FireRenameNavItemEvent(const std::wstring& old_name, const std::wstring& new_name)
@@ -2660,26 +3398,4 @@ void RoomViewerFrame::FireEvent(const wxEventType& e, int userdata)
 	evt.SetInt(userdata);
 	evt.SetClientData(this);
 	wxPostEvent(this, evt);
-}
-
-void RoomViewerFrame::SetPaneSizes()
-{
-	int w, h;
-	if (!m_sizes_set)
-	{
-		w = GetClientSize().GetWidth() * 7 / 10;
-		h = GetClientSize().GetHeight();
-		wxMessageBox(std::to_string(w));
-
-		//wxAUI hack: set minimum height to desired value, then call wxAuiPaneInfo::Fixed() to apply it
-		m_mgr.GetPane(m_hmedit).BestSize(w, h);
-		m_mgr.GetPane(m_hmedit).Fixed();
-		m_mgr.Update();
-
-		//now make resizable again
-		m_mgr.GetPane(m_hmedit).Resizable();
-		m_mgr.Update();
-
-		m_sizes_set = true;
-	}
 }

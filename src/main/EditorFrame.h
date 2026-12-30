@@ -26,10 +26,16 @@ public:
 	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
 	virtual void ClearMenu(wxMenuBar& menu) const;
 	virtual void OnMenuClick(wxMenuEvent& evt);
+	// Called when the user clicks a status bar field while this editor is active.
+	virtual void OnStatusBarClick(wxStatusBar& status, int field);
 	virtual bool Show(bool show = true);
 	virtual void UpdateUI() const;
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd) { m_gd = gd; }
 	virtual void ClearGameData() { m_gd = nullptr; }
+	// Flushes any edit the editor is holding outside the game data (e.g. an open in-place cell
+	// editor) into the game data. Called before the project is saved or built, so nothing the
+	// user has entered is missing from the output.
+	virtual void CommitPendingEdits() {}
 	virtual void SetImageList(ImageList* imglst);
 protected:
 	void CheckMenuItem(int id, bool checked) const;
@@ -76,8 +82,16 @@ wxDECLARE_EVENT(EVT_PROPERTIES_CLEAR, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MENU_INIT, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MENU_CLEAR, wxCommandEvent);
 wxDECLARE_EVENT(EVT_GO_TO_NAV_ITEM, wxCommandEvent);
+// Posted by an editor to record its current sub-element (String = nav path, Int = sub id) in
+// the browser's back/forward history, without navigating anywhere.
+wxDECLARE_EVENT(EVT_RECORD_NAV_LOCATION, wxCommandEvent);
 wxDECLARE_EVENT(EVT_RENAME_NAV_ITEM, wxCommandEvent);
 wxDECLARE_EVENT(EVT_DELETE_NAV_ITEM, wxCommandEvent);
 wxDECLARE_EVENT(EVT_ADD_NAV_ITEM, wxCommandEvent);
+// Rebuilds the whole navigation tree from the game data. For structural changes that the
+// per-item add / rename / delete events cannot express - reordering or deleting a room
+// renumbers every entry after it, so the tree has to be built again from scratch. The
+// event's int is a room to reopen afterwards, or -1 for none.
+wxDECLARE_EVENT(EVT_REBUILD_NAV_TREE, wxCommandEvent);
 
 #endif // _EDITOR_FRAME_H_

@@ -11,11 +11,10 @@ public:
 
     ProgressFlagsDataViewModel(std::shared_ptr<Landstalker::GameData> gd);
 
-    virtual ~ProgressFlagsDataViewModel();
+    void Initialise() override;
 
-    virtual void Initialise();
-
-    virtual void CommitData();
+    void CommitData() override;
+    void ImportYaml(const std::string& yaml);
 
     virtual unsigned int GetColumnCount() const override;
 
@@ -24,8 +23,6 @@ public:
     std::pair<int, int> GetQuestProgressFromRow(int row) const;
 
     int GetTotalQuests() const;
-
-    int GetMaxQuest() const;
 
     int GetNextFreeQuest() const;
 
@@ -62,6 +59,9 @@ private:
     std::shared_ptr<Landstalker::GameData> m_gd;
 
     Landstalker::ProgressFlags::Flags m_flags;
+    void RefreshProgress(int quest, int first);
+    bool IsLoaded() const;
+    void ReplaceMapping(Landstalker::ScriptFunctionTable updated);
 };
 
 #endif // _PROGRESS_FLAGS_DATA_VIEW_MODEL_H_

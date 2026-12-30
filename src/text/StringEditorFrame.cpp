@@ -1,7 +1,11 @@
 #include <text/StringEditorFrame.h>
+#include <misc/DataViewModelAssociate.h>
 #include <wx/dataview.h>
-#include <codecvt>
-#include <locale>
+#include <text/StringTableIO.h>
+#include <wx/file.h>
+#include <algorithm>
+#include <fstream>
+#include <sstream>
 
 enum MENU_IDS
 {
@@ -9,28 +13,28 @@ enum MENU_IDS
     ID_FILE_IMPORT
 };
 
-enum TOOL_IDS
-{
-    ID_APPEND = 30000,
-    ID_INSERT,
-    ID_DELETE,
-    ID_MOVE_UP,
-    ID_MOVE_DOWN
-};
-
 static const std::string MODE_DESCRIPTORS[] =
 {
     "Main",
+    "Intro",
     "Character Name",
     "Special Character Name",
     "Default Character Name",
     "Item Name",
     "Menu",
-    "Intro",
     "End Credit",
     "System"
 };
 
+
+static std::filesystem::path DialogPath(const wxFileDialog& dialog)
+{
+#ifdef _WIN32
+    return dialog.GetPath().ToStdWstring();
+#else
+    return dialog.GetPath().utf8_string();
+#endif
+}
 
 wxBEGIN_EVENT_TABLE(StringEditorFrame, EditorFrame)
 EVT_DATAVIEW_SELECTION_CHANGED(wxID_ANY, StringEditorFrame::OnSelectionChange)
@@ -40,13 +44,39 @@ StringEditorFrame::StringEditorFrame(wxWindow* parent, ImageList* imglst)
 	: EditorFrame(parent, wxID_ANY, imglst),
       m_type(Landstalker::StringData::Type::MAIN),
       m_stringView(nullptr),
-      m_model(nullptr),
-	  m_title("")
+      m_model(nullptr)
 {
 	m_mgr.SetManagedWindow(this);
 
-	m_stringView = new wxDataViewCtrl(this, wxID_ANY);
-	m_mgr.AddPane(m_stringView, wxAuiPaneInfo().CenterPane());
+	// No frame-level toolbar - embedded buttons here cover Append/Insert/Delete/Move Up/Down
+	// directly, so m_stringView needs a wrapping panel (rather than being the AUI center pane
+	// itself) to have somewhere to put them.
+	wxPanel* content_panel = new wxPanel(this, wxID_ANY);
+	wxBoxSizer* vsizer = new wxBoxSizer(wxVERTICAL);
+	content_panel->SetSizer(vsizer);
+
+	wxBoxSizer* button_sizer = new wxBoxSizer(wxHORIZONTAL);
+	m_append_button = new wxButton(content_panel, wxID_ANY, "Append");
+	m_insert_button = new wxButton(content_panel, wxID_ANY, "Insert");
+	m_delete_button = new wxButton(content_panel, wxID_ANY, "Delete");
+	m_move_up_button = new wxButton(content_panel, wxID_ANY, "Move Up");
+	m_move_down_button = new wxButton(content_panel, wxID_ANY, "Move Down");
+	m_append_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnAppend(); });
+	m_insert_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnInsert(); });
+	m_delete_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnDelete(); });
+	m_move_up_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnMoveUp(); });
+	m_move_down_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnMoveDown(); });
+	button_sizer->Add(m_append_button, 0, wxRIGHT, 4);
+	button_sizer->Add(m_insert_button, 0, wxRIGHT, 4);
+	button_sizer->Add(m_delete_button, 0, wxRIGHT, 4);
+	button_sizer->Add(m_move_up_button, 0, wxRIGHT, 4);
+	button_sizer->Add(m_move_down_button, 0);
+	vsizer->Add(button_sizer, 0, wxALL, 4);
+
+	m_stringView = new wxDataViewCtrl(content_panel, wxID_ANY);
+	vsizer->Add(m_stringView, 1, wxALL | wxEXPAND, 5);
+
+	m_mgr.AddPane(content_panel, wxAuiPaneInfo().CenterPane());
 
 	// tell the manager to "commit" all the changes just made
 	m_mgr.Update();
@@ -55,16 +85,27 @@ StringEditorFrame::StringEditorFrame(wxWindow* parent, ImageList* imglst)
 
 StringEditorFrame::~StringEditorFrame()
 {
+    m_mgr.UnInit();
+}
+
+void StringEditorFrame::GoToIntroString(int index)
+{
+	SetMode(Landstalker::StringData::Type::INTRO);
+    if (index >= 0) SelectRow(index);
 }
 
 void StringEditorFrame::SetMode(Landstalker::StringData::Type type)
 {
-    m_type = type;
-    
+    auto data = m_gd ? m_gd->GetStringData() : nullptr;
+    if (!data || static_cast<size_t>(type) >= std::size(MODE_DESCRIPTORS)) return;
+
+    m_model = nullptr;
     m_stringView->ClearColumns();
-    m_model = new StringDataViewModel(type, m_gd->GetStringData());
-    m_stringView->AssociateModel(m_model);
-    m_model->DecRef();
+    m_type = type;
+    auto model = new StringDataViewModel(type, data);
+    AssociateDataViewModel(m_stringView, model);
+    m_model = model;
+    model->DecRef();
     auto font = m_stringView->GetFont();
     if (type != Landstalker::StringData::Type::MAIN)
     {
@@ -108,44 +149,27 @@ void StringEditorFrame::SetMode(Landstalker::StringData::Type type)
         m_stringView->InsertColumn(1, new wxDataViewColumn(m_model->GetColumnHeader(1),
             new wxDataViewTextRenderer("string", wxDATAVIEW_CELL_EDITABLE), 1, -1, wxALIGN_LEFT));
     }
-    m_stringView->SetSelections({});
+    m_stringView->UnselectAll();
     UpdateUI();
 	Update();
 }
 
 void StringEditorFrame::OnMenuClick(wxMenuEvent& evt)
 {
+    if (!m_model) return;
     const auto id = evt.GetId();
-    if ((id >= 22000) && (id < 31000))
+    switch (id)
     {
-        switch (id)
-        {
-        case ID_FILE_EXPORT:
-            OnMenuExport();
-            break;
-        case ID_FILE_IMPORT:
-            OnMenuImport();
-            break;
-        case ID_APPEND:
-            OnAppend();
-            break;
-        case ID_INSERT:
-            OnInsert();
-            break;
-        case ID_DELETE:
-            OnDelete();
-            break;
-        case ID_MOVE_UP:
-            OnMoveUp();
-            break;
-        case ID_MOVE_DOWN:
-            OnMoveDown();
-            break;
-        default:
-            wxMessageBox(wxString::Format("Unrecognised Event %d", evt.GetId()));
-        }
-        UpdateUI();
+    case ID_FILE_EXPORT:
+        OnMenuExport();
+        break;
+    case ID_FILE_IMPORT:
+        OnMenuImport();
+        break;
+    default:
+        return;
     }
+    UpdateUI();
 }
 
 void StringEditorFrame::OnMenuImport()
@@ -154,16 +178,14 @@ void StringEditorFrame::OnMenuImport()
     std::string filter = "Text File (*.txt)|*.txt|All Files (*.*)|*.*";
     if (m_type == Landstalker::StringData::Type::INTRO || m_type == Landstalker::StringData::Type::END_CREDITS)
     {
-        filter = "CSV File (*.csv)|*.csv|All Files (*.*)|*.*";
+        filter = "Tab-separated text (*.csv)|*.csv|All Files (*.*)|*.*";
     }
     wxFileDialog fd(this, title, "", "", filter,
         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-    if (fd.ShowModal() != wxID_CANCEL)
+    if (fd.ShowModal() == wxID_OK)
     {
-        std::string path = fd.GetPath().ToStdString();
+        const auto path = DialogPath(fd);
         ImportStrings(path, m_type);
-
-        Refresh();
     }
 }
 
@@ -173,219 +195,146 @@ void StringEditorFrame::OnMenuExport()
     std::string filter = "Text File (*.txt)|*.txt|All Files (*.*)|*.*";
     if (m_type == Landstalker::StringData::Type::INTRO || m_type == Landstalker::StringData::Type::END_CREDITS)
     {
-        filter = "CSV File (*.csv)|*.csv|All Files (*.*)|*.*";
+        filter = "Tab-separated text (*.csv)|*.csv|All Files (*.*)|*.*";
     }
     wxFileDialog fd(this, title, "", "", filter,
         wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-    if (fd.ShowModal() != wxID_CANCEL)
+    if (fd.ShowModal() == wxID_OK)
     {
-        std::string path = fd.GetPath().ToStdString();
+        const auto path = DialogPath(fd);
         ExportStrings(path, m_type);
-        Update();
     }
+}
+
+int StringEditorFrame::SelectedRow() const
+{
+    if (!m_model) return -1;
+    const auto item = m_stringView->GetSelection();
+    if (!item.IsOk()) return -1;
+    const auto row = m_model->GetRow(item);
+    return row < m_model->GetRowCount() ? static_cast<int>(row) : -1;
+}
+
+void StringEditorFrame::SelectRow(unsigned int row)
+{
+    if (!m_model || row >= m_model->GetRowCount()) return;
+    const auto item = m_model->GetItem(row);
+    m_stringView->SetCurrentItem(item);
+    m_stringView->Select(item);
+    m_stringView->EnsureVisible(item);
+    UpdateUI();
 }
 
 void StringEditorFrame::OnAppend()
 {
-    m_model->AddRow(m_model->GetRowCount());
-    UpdateUI();
-    m_stringView->SetCurrentItem(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(m_model->GetRowCount()))));
-    m_stringView->EnsureVisible(m_stringView->GetSelection());
+    if (!IsAddRemoveAllowed()) return;
+    const auto row = m_model->GetRowCount();
+    if (m_model->AddRow(row)) SelectRow(row);
 }
 
 void StringEditorFrame::OnInsert()
 {
-    if (m_stringView->HasSelection())
-    {
-        m_model->AddRow(reinterpret_cast<std::intptr_t>(m_stringView->GetSelection().GetID()) - 1);
-    }
-    else
-    {
-        m_model->AddRow(0);
-        m_stringView->SetCurrentItem(wxDataViewItem(reinterpret_cast<void*>(1)));
-        m_stringView->EnsureVisible(m_stringView->GetSelection());
-    }
-    UpdateUI();
+    if (!IsAddRemoveAllowed()) return;
+    const auto row = std::max(0, SelectedRow());
+    if (m_model->AddRow(row)) SelectRow(row);
 }
 
 void StringEditorFrame::OnDelete()
 {
-    if (m_stringView->HasSelection())
-    {
-        std::size_t sel = reinterpret_cast<std::intptr_t>(m_stringView->GetSelection().GetID()) - 1;
-        m_model->DeleteRow(sel);
-        if (m_model->GetRowCount() > sel)
-        {
-            m_stringView->Select(wxDataViewItem(reinterpret_cast<void*>(sel + 1)));
-            m_stringView->EnsureVisible(m_stringView->GetSelection());
-        }
-        else if (m_model->GetRowCount() != 0)
-        {
-            m_stringView->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(m_model->GetRowCount()))));
-            m_stringView->EnsureVisible(m_stringView->GetSelection());
-        }
-    }
-    UpdateUI();
+    const int row = SelectedRow();
+    if (row < 0 || !IsAddRemoveAllowed() || !m_model->DeleteRow(row)) return;
+    const auto count = m_model->GetRowCount();
+    if (count) SelectRow(std::min(static_cast<unsigned int>(row), count - 1));
+    else UpdateUI();
 }
 
 void StringEditorFrame::OnMoveUp()
 {
-    if (m_stringView->HasSelection() && m_model->GetRowCount() >= 2)
-    {
-        std::size_t sel = reinterpret_cast<std::intptr_t>(m_stringView->GetSelection().GetID()) - 1;
-        if (sel > 0)
-        {
-            m_model->SwapRows(sel - 1, sel);
-            m_stringView->Select(wxDataViewItem(reinterpret_cast<void*>(sel)));
-            m_stringView->EnsureVisible(m_stringView->GetSelection());
-        }
-    }
-    UpdateUI();
+    const int row = SelectedRow();
+    if (row > 0 && m_model->SwapRows(row, row - 1)) SelectRow(row - 1);
 }
 
 void StringEditorFrame::OnMoveDown()
 {
-    if (m_stringView->HasSelection() && m_model->GetRowCount() >= 2)
-    {
-        std::size_t sel = reinterpret_cast<std::intptr_t>(m_stringView->GetSelection().GetID()) - 1;
-        if (sel < m_model->GetRowCount() - 1)
-        {
-            m_model->SwapRows(sel, sel + 1);
-            m_stringView->Select(wxDataViewItem(reinterpret_cast<void*>(sel + 2)));
-            m_stringView->EnsureVisible(m_stringView->GetSelection());
-        }
-    }
-    UpdateUI();
+    const int row = SelectedRow();
+    if (row >= 0 && m_model->SwapRows(row, row + 1)) SelectRow(row + 1);
 }
 
 bool StringEditorFrame::IsAddRemoveAllowed() const
 {
-    return m_type != Landstalker::StringData::Type::DEFAULT_NAME && m_type != Landstalker::StringData::Type::SYSTEM;
-}
-
-bool StringEditorFrame::IsSelTop() const
-{
-    return reinterpret_cast<std::intptr_t>(m_stringView->GetSelection().GetID()) < 2;
-}
-
-bool StringEditorFrame::IsSelBottom() const
-{
-    return reinterpret_cast<std::intptr_t>(m_stringView->GetSelection().GetID()) >= static_cast<intptr_t>(m_model->GetRowCount());
+    return m_model && m_model->CanResize();
 }
 
 void StringEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
-	m_gd = gd;
-    m_type = Landstalker::StringData::Type::MAIN;
-    Update();
+    ClearGameData();
+    m_gd = gd;
+    SetMode(Landstalker::StringData::Type::MAIN);
 }
 
 void StringEditorFrame::ClearGameData()
 {
-	m_gd = nullptr;
+    m_model = nullptr;
+    m_stringView->ClearColumns();
+    AssociateDataViewModel(m_stringView, nullptr);
+    m_gd.reset();
     m_type = Landstalker::StringData::Type::MAIN;
-    Update();
+    UpdateUI();
 }
 
 bool StringEditorFrame::ExportStrings(const std::filesystem::path& filename, Landstalker::StringData::Type mode)
 {
-    bool retval = true;
-
-    auto sd = m_gd->GetStringData();
-    std::wstring_convert<std::codecvt_utf8<Landstalker::LSString::StringType::value_type>> utf8_conv;
-    std::ofstream fs(filename.string(), std::ios::out | std::ios::trunc);
-
-    switch (mode)
+    auto data = m_gd ? m_gd->GetStringData() : nullptr;
+    if (!data || static_cast<size_t>(mode) >= std::size(MODE_DESCRIPTORS)) return false;
+    try
     {
-    case Landstalker::StringData::Type::INTRO:
-        fs << utf8_conv.to_bytes(sd->GetIntroString(0).GetHeaderRow()) << std::endl;
-        for (std::size_t i = 0; i < sd->GetIntroStringCount(); ++i)
-        {
-            const auto& str = sd->GetIntroString(i);
-            fs << utf8_conv.to_bytes(str.Serialise()) << std::endl;
-        }
-        break;
-    case Landstalker::StringData::Type::END_CREDITS:
-        fs << utf8_conv.to_bytes(sd->GetEndCreditString(0).GetHeaderRow()) << std::endl;
-        for (std::size_t i = 0; i < sd->GetEndCreditStringCount(); ++i)
-        {
-            const auto& str = sd->GetEndCreditString(i);
-            fs << utf8_conv.to_bytes(str.Serialise()) << std::endl;
-        }
-        break;
-    default:
-        for (std::size_t i = 0; i < sd->GetStringCount(m_type); ++i)
-        {
-            fs << utf8_conv.to_bytes(sd->GetString(m_type, i)) << std::endl;
-        }
-        break;
+        std::ostringstream output;
+        StringTableIO::Write(output, *data, mode);
+        const auto bytes = output.str();
+#ifdef _WIN32
+        wxTempFile file(filename.wstring());
+#else
+        wxTempFile file(wxString::FromUTF8(filename.native()));
+#endif
+        if (!file.IsOpened() || !file.Write(bytes.data(), bytes.size()) || !file.Commit())
+            throw std::runtime_error("Could not save the string table.");
+        return true;
     }
-
-    return retval;
+    catch (const std::exception& e)
+    {
+        wxMessageBox(wxString::FromUTF8(e.what()), "String export failed", wxOK | wxICON_ERROR, this);
+        return false;
+    }
 }
 
 bool StringEditorFrame::ImportStrings(const std::filesystem::path& filename, Landstalker::StringData::Type mode)
 {
-    bool retval = true;
-    std::ifstream fs;
-    std::ostringstream errorss;
-    std::vector<Landstalker::LSString> lines;
-    std::wstring_convert<std::codecvt_utf8<Landstalker::LSString::StringType::value_type>> utf8_conv;
-    auto sd = m_gd->GetStringData();
-
-    fs.open(filename.string(), std::ios::in);
-    if (fs.good() == false)
+    auto data = m_gd ? m_gd->GetStringData() : nullptr;
+    if (!data || static_cast<size_t>(mode) >= std::size(MODE_DESCRIPTORS)) return false;
+    try
     {
-        errorss << "Unable to open file \"" << filename << "\" for reading." << std::endl;
-        retval = false;
+        std::ifstream input(filename, std::ios::binary);
+        if (!input) throw std::runtime_error("Could not open the string table.");
+        StringTableIO::Read(input, *data, mode);
+        if (m_model && mode == m_type) m_model->Reset(m_model->GetRowCount());
+        UpdateUI();
+        return true;
     }
-    else
+    catch (const std::exception& e)
     {
-        std::string line;
-        std::wstring wline;
-        int line_count = 0;
-        if (mode == Landstalker::StringData::Type::INTRO || mode == Landstalker::StringData::Type::END_CREDITS)
-        {
-            std::getline(fs, line); // Discard header row
-        }
-        while (fs.eof() == false)
-        {
-            std::getline(fs, line);
-            wline = utf8_conv.from_bytes(line);
-            if (line.empty() == false)
-            {
-                switch (mode)
-                {
-                case Landstalker::StringData::Type::INTRO:
-                    sd->SetIntroString(line_count++, Landstalker::IntroString(wline));
-                    break;
-                case Landstalker::StringData::Type::END_CREDITS:
-                    sd->SetEndCreditString(line_count++, Landstalker::EndCreditString(wline));
-                    break;
-                default:
-                    sd->SetString(mode, line_count++, wline);
-                    break;
-                }
-            }
-        }
-        Update();
+        wxMessageBox(wxString::FromUTF8(e.what()), "String import failed", wxOK | wxICON_ERROR, this);
+        return false;
     }
-
-    if (!retval)
-    {
-        wxMessageBox("Errors during import!\n" + errorss.str(), "Errors during import", wxICON_ERROR);
-    }
-
-    return retval;
 }
 
 void StringEditorFrame::UpdateUI() const
 {
-    EnableToolbarItem("Strings", ID_APPEND, IsAddRemoveAllowed());
-    EnableToolbarItem("Strings", ID_INSERT, IsAddRemoveAllowed());
-    EnableToolbarItem("Strings", ID_DELETE, m_stringView->HasSelection() && IsAddRemoveAllowed());
-    EnableToolbarItem("Strings", ID_MOVE_UP, m_stringView->HasSelection() && !IsSelTop());
-    EnableToolbarItem("Strings", ID_MOVE_DOWN, m_stringView->HasSelection() && !IsSelBottom());
+    const int row = SelectedRow();
+    m_append_button->Enable(IsAddRemoveAllowed());
+    m_insert_button->Enable(IsAddRemoveAllowed());
+    m_delete_button->Enable(row >= 0 && IsAddRemoveAllowed());
+    m_move_up_button->Enable(row > 0);
+    m_move_down_button->Enable(row >= 0 && static_cast<unsigned int>(row + 1) < m_model->GetRowCount());
 }
 
 void StringEditorFrame::OnSelectionChange(wxDataViewEvent& evt)
@@ -394,23 +343,14 @@ void StringEditorFrame::OnSelectionChange(wxDataViewEvent& evt)
     evt.Skip();
 }
 
-void StringEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
+void StringEditorFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
 {
-    auto* parent = m_mgr.GetManagedWindow();
-
+    // No frame-level toolbar - the embedded Append/Insert/Delete/Move Up/Down buttons next to
+    // m_stringView already cover these actions directly.
     ClearMenu(menu);
     auto& fileMenu = *menu.GetMenu(menu.FindMenu("File"));
     AddMenuItem(fileMenu, 0, ID_FILE_EXPORT, "Export Strings...");
     AddMenuItem(fileMenu, 1, ID_FILE_IMPORT, "Import Strings...");
-
-    wxAuiToolBar* strings_tb = new wxAuiToolBar(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_DEFAULT_STYLE | wxAUI_TB_HORIZONTAL);
-    strings_tb->AddTool(ID_APPEND, "Append Entry", ilist.GetImage("append_tile"), "Append Entry");
-    strings_tb->AddTool(ID_INSERT, "Insert Entry", ilist.GetImage("plus"), "Insert Entry");
-    strings_tb->AddTool(ID_DELETE, "Delete Entry", ilist.GetImage("minus"), "Delete Entry");
-    strings_tb->AddSeparator();
-    strings_tb->AddTool(ID_MOVE_UP, "Move Up", ilist.GetImage("up"), "Move Up");
-    strings_tb->AddTool(ID_MOVE_DOWN, "Move Down", ilist.GetImage("down"), "Move Down");
-    AddToolbar(m_mgr, *strings_tb, "Strings", "Script Tools", wxAuiPaneInfo().ToolbarPane().Top().Row(1).Position(1).CloseButton(false).Movable(false).DockFixed(true));
 
     UpdateUI();
     m_mgr.Update();

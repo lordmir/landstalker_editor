@@ -1,3 +1,6 @@
 [submodule "modules/liblandstalker"]
 	path = modules/liblandstalker
 	url = git@github.com:lordmir/liblandstalker
+[submodule "modules/cube_audio_driver"]
+	path = modules/cube_audio_driver
+	url = https://github.com/lordmir/cube_audio_driver.git

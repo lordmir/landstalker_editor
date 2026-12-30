@@ -10,24 +10,22 @@ wxDEFINE_EVENT(EVT_ENTITY_MOVE_UP, wxCommandEvent);
 wxDEFINE_EVENT(EVT_ENTITY_MOVE_DOWN, wxCommandEvent);
 
 EntityControlFrame::EntityControlFrame(RoomViewerFrame* parent, ImageList* imglst)
-    : SelectionControlFrame(parent, imglst),
+    : SelectionControlFrame(parent, imglst, true),
     m_rvf(parent)
-{
-}
-
-EntityControlFrame::~EntityControlFrame()
 {
 }
 
 void EntityControlFrame::SetEntities(const std::vector<Landstalker::Entity>& entities)
 {
     m_entities = entities;
+    m_ctrl_add->Enable(m_entities.size() < 15);
     UpdateUI();
 }
 
 void EntityControlFrame::ResetEntities()
 {
     m_entities.clear();
+    m_ctrl_add->Disable();
     UpdateUI();
 }
 

@@ -1,6 +1,9 @@
 #include <script/ProgressFlagsDataViewModel.h>
+#include <misc/LookupDataViewRenderer.h>
 
 #include <numeric>
+
+using Landstalker::ProgressFlags;
 
 ProgressFlagsDataViewModel::ProgressFlagsDataViewModel(std::shared_ptr<Landstalker::GameData> gd)
 	: BaseDataViewModel(),
@@ -9,29 +12,42 @@ ProgressFlagsDataViewModel::ProgressFlagsDataViewModel(std::shared_ptr<Landstalk
 	Initialise();
 }
 
-ProgressFlagsDataViewModel::~ProgressFlagsDataViewModel()
+bool ProgressFlagsDataViewModel::IsLoaded() const
 {
+	const auto scripts = m_gd ? m_gd->GetScriptData() : nullptr;
+	return scripts && scripts->HasTables() && scripts->GetProgressFlagsFuncs();
 }
 
 void ProgressFlagsDataViewModel::Initialise()
 {
-	if (m_gd && m_gd->GetScriptData()->HasTables())
-	{
-		m_flags = Landstalker::ProgressFlags::GetFlags(*m_gd->GetScriptData()->GetProgressFlagsFuncs());
-	}
+	if (IsLoaded())
+		m_flags = ProgressFlags::GetFlags(*m_gd->GetScriptData()->GetProgressFlagsFuncs());
 	else
-	{
 		m_flags.clear();
-	}
 	Reset(GetRowCount());
 }
 
 void ProgressFlagsDataViewModel::CommitData()
 {
-	if (m_gd && m_gd->GetScriptData()->HasTables())
-	{
-		m_gd->GetScriptData()->SetProgressFlagsFuncs(Landstalker::ProgressFlags::MakeAsm(m_flags));
-	}
+	if (!IsLoaded() || m_flags.empty()) return;
+	ReplaceMapping(ProgressFlags::MakeAsm(m_flags));
+}
+
+void ProgressFlagsDataViewModel::ImportYaml(const std::string& yaml)
+{
+	if (!IsLoaded()) return;
+	ReplaceMapping(ProgressFlags::FromYaml(yaml));
+	Initialise();
+}
+
+void ProgressFlagsDataViewModel::ReplaceMapping(Landstalker::ScriptFunctionTable updated)
+{
+	auto table = m_gd->GetScriptData()->GetProgressFlagsFuncs();
+	// Preserve other functions in a customised scriptflagcheck.asm.
+	if (auto* func = table->GetMapping("GetFlagProgress"))
+		*func = *updated.GetMapping("GetFlagProgress");
+	else
+		table->AddFunction(std::move(*updated.GetMapping("GetFlagProgress")));
 }
 
 unsigned int ProgressFlagsDataViewModel::GetColumnCount() const
@@ -46,19 +62,13 @@ unsigned int ProgressFlagsDataViewModel::GetRowCount() const
 
 std::pair<int, int> ProgressFlagsDataViewModel::GetQuestProgressFromRow(int row) const
 {
-	int quest = -1;
-	int progress = -1;
-	for (const auto& qflag : m_flags)
+	if (row < 0) return {-1, -1};
+	for (const auto& [quest, steps] : m_flags)
 	{
-		quest = qflag.first;
-		if (row < static_cast<int>(qflag.second.size()))
-		{
-			progress = row;
-			break;
-		}
-		row -= qflag.second.size();
+		if (row < static_cast<int>(steps.size())) return {quest, row};
+		row -= static_cast<int>(steps.size());
 	}
-	return { quest, progress };
+	return {-1, -1};
 }
 
 int ProgressFlagsDataViewModel::GetTotalQuests() const
@@ -66,55 +76,30 @@ int ProgressFlagsDataViewModel::GetTotalQuests() const
 	return m_flags.size();
 }
 
-int ProgressFlagsDataViewModel::GetMaxQuest() const
-{
-	return m_flags.empty() ? -1 : m_flags.rbegin()->first;
-}
-
 int ProgressFlagsDataViewModel::GetNextFreeQuest() const
 {
-	if (m_flags.empty())
-	{
-		return 0;
-	}
-	else
-	{
-		for (int i = 0; i < 256; ++i)
-		{
-			if (m_flags.count(i) == 0)
-			{
-				return i;
-			}
-		}
-		return -1;
-	}
+	for (int i = 0; i < ProgressFlags::QUEST_COUNT; ++i)
+		if (!m_flags.count(static_cast<uint8_t>(i))) return i;
+	return -1;
 }
 
 int ProgressFlagsDataViewModel::GetRowFromQuestProgress(int quest, int progress) const
 {
-	int row = 0;
-	if (m_flags.count(quest) == 0 || m_flags.at(quest).size() <= static_cast<std::size_t>(progress))
+	if (progress < 0 || progress >= GetTotalProgressInQuest(quest)) return -1;
+	int row = progress;
+	for (const auto& [id, steps] : m_flags)
 	{
-		return -1;
+		if (id == quest) return row;
+		row += static_cast<int>(steps.size());
 	}
-	for (int q = 0; q < quest; ++q)
-	{
-		if (m_flags.count(q) == 0)
-		{
-			continue;
-		}
-		row += m_flags.at(q).size();
-	}
-	return row + progress;
+	return -1;
 }
 
 int ProgressFlagsDataViewModel::GetTotalProgressInQuest(int quest) const
 {
-	if (m_flags.count(quest) == 0)
-	{
-		return -1;
-	}
-	return  m_flags.at(quest).size();
+	if (quest < 0 || quest >= ProgressFlags::QUEST_COUNT) return -1;
+	const auto it = m_flags.find(static_cast<uint8_t>(quest));
+	return it == m_flags.end() ? -1 : static_cast<int>(it->second.size());
 }
 
 wxString ProgressFlagsDataViewModel::GetColumnHeader(unsigned int col) const
@@ -127,16 +112,22 @@ wxString ProgressFlagsDataViewModel::GetColumnHeader(unsigned int col) const
 		return _("Progress");
 	case 2:
 		return _("Flag");
-	case 3:
-		return _("Description");
 	default:
 		return "???";
 	}
 }
 
-wxArrayString ProgressFlagsDataViewModel::GetColumnChoices(unsigned int /*col*/) const
+wxArrayString ProgressFlagsDataViewModel::GetColumnChoices(unsigned int col) const
 {
-	return wxArrayString();
+	wxArrayString choices;
+	if (col == 2)
+	{
+		choices.Alloc(ProgressFlags::FLAG_COUNT + 1);
+		for (int i = 0; i < ProgressFlags::FLAG_COUNT; ++i)
+			choices.Add(Landstalker::ScriptData::GetFlagDisplayName(i));
+		choices.Add(_("<NONE>"));
+	}
+	return choices;
 }
 
 wxString ProgressFlagsDataViewModel::GetColumnType(unsigned int col) const
@@ -149,8 +140,6 @@ wxString ProgressFlagsDataViewModel::GetColumnType(unsigned int col) const
 		return "string";
 	case 2:
 		return "long";
-	case 3:
-		return "string";
 	default:
 		return "???";
 	}
@@ -174,10 +163,7 @@ void ProgressFlagsDataViewModel::GetValueByRow(wxVariant& variant, unsigned int 
 			static_cast<int>(100.0 * (progress + 1) / GetTotalProgressInQuest(quest)));
 		break;
 	case 2:
-		variant = flag == 0xFFFF ? -1 : flag;
-		break;
-	case 3:
-		variant = flag == 0xFFFF ? _("<NONE>") : wxString(Landstalker::ScriptData::GetFlagDisplayName(flag));
+		variant = static_cast<long>(flag == ProgressFlags::NONE ? ProgressFlags::FLAG_COUNT : flag);
 		break;
 	default:
 		break;
@@ -191,112 +177,93 @@ bool ProgressFlagsDataViewModel::GetAttrByRow(unsigned int /*row*/, unsigned int
 
 bool ProgressFlagsDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col)
 {
-	auto [quest, progress] = GetQuestProgressFromRow(row);
-	if (quest == -1)
-	{
-		return false;
-	}
-	switch (col)
-	{
-	case 2:
-		m_flags[quest][progress] = variant.GetLong() < 0 ? 0xFFFF : static_cast<uint16_t>(variant.GetLong());
- 		break;
-	default:
-		return false;
-	}
+	const auto [quest, progress] = GetQuestProgressFromRow(row);
+	if (quest < 0 || col != 2 || !variant.IsType("long")) return false;
+	const long index = variant.GetLong();
+	if (index < 0 || index > ProgressFlags::FLAG_COUNT) return false;
+	auto& flag = m_flags.at(quest).at(progress);
+	const auto value = index == ProgressFlags::FLAG_COUNT ? ProgressFlags::NONE : static_cast<uint16_t>(index);
+	if (flag == value) return true;
+	flag = value;
 	CommitData();
 	return true;
 }
 
+void ProgressFlagsDataViewModel::RefreshProgress(int quest, int first)
+{
+	// Every percentage in the quest depends on the number of steps.
+	for (int i = 0; i < GetTotalProgressInQuest(quest); ++i) RowValueChanged(first + i, 1);
+}
+
 bool ProgressFlagsDataViewModel::DeleteRow(unsigned int row)
 {
-	auto [q, p] = GetQuestProgressFromRow(row);
-	if (q < 0 || (m_flags.size() == 1 && m_flags.at(q).size() == 1))
-	{
-		return false;
-	}
-	auto& vec = m_flags.at(q);
-	vec.erase(vec.begin() + p);
-	if (vec.size() == 0)
-	{
-		m_flags.erase(q);
-	}
-	RowDeleted(row);
+	const auto [q, p] = GetQuestProgressFromRow(row);
+	if (q < 0 || GetRowCount() <= 1) return false;
+	auto& steps = m_flags.at(q);
+	steps.erase(steps.begin() + p);
+	if (steps.empty()) m_flags.erase(q);
 	CommitData();
-	return false;
+	RowDeleted(row);
+	RefreshProgress(q, row - p);
+	return true;
 }
 
 bool ProgressFlagsDataViewModel::AddRow(unsigned int row)
 {
-	auto [q, p] = GetQuestProgressFromRow(row);
-	if (q < 0)
-	{
-		return false;
-	}
-	auto& vec = m_flags.at(q);
-	vec.insert(vec.begin() + p, 0xFFFF);
-	RowInserted(row);
+	const auto [q, p] = GetQuestProgressFromRow(row);
+	if (q < 0 || GetTotalProgressInQuest(q) >= ProgressFlags::MAX_PROGRESS) return false;
+	auto& steps = m_flags.at(q);
+	steps.insert(steps.begin() + p, ProgressFlags::NONE);
 	CommitData();
-	return false;
+	RowInserted(row);
+	RefreshProgress(q, row - p);
+	return true;
 }
 
 bool ProgressFlagsDataViewModel::AppendRow(unsigned int row)
 {
-	auto [q, p] = GetQuestProgressFromRow(row);
-	if (q < 0)
-	{
-		return false;
-	}
-	m_flags.at(q).push_back(0xFFFF);
-	RowInserted(GetRowFromQuestProgress(q, m_flags.at(q).size() - 1));
+	const auto [q, p] = GetQuestProgressFromRow(row);
+	if (q < 0 || GetTotalProgressInQuest(q) >= ProgressFlags::MAX_PROGRESS) return false;
+	const int first = static_cast<int>(row) - p;
+	const int added = first + GetTotalProgressInQuest(q);
+	m_flags.at(q).push_back(ProgressFlags::NONE);
 	CommitData();
-	return false;
+	RowInserted(added);
+	RefreshProgress(q, first);
+	return true;
 }
 
 bool ProgressFlagsDataViewModel::DeleteQuest(unsigned int row)
 {
-	if (GetTotalQuests() < 1)
-	{
-		return false;
-	}
-	auto [q, p] = GetQuestProgressFromRow(row);
-	if (q >= 0)
-	{
-		m_flags.erase(q);
-		CommitData();
-		Reset(GetRowCount());
-		return true;
-	}
-
-	return false;
+	const int q = GetQuestProgressFromRow(row).first;
+	if (q < 0 || GetTotalQuests() <= 1) return false;
+	m_flags.erase(q);
+	CommitData();
+	Reset(GetRowCount());
+	return true;
 }
 
 bool ProgressFlagsDataViewModel::AddQuest()
 {
-	int next_quest = GetNextFreeQuest();
-	if (next_quest == -1)
-	{
-		return false;
-	}
-	m_flags.emplace(next_quest, std::vector<uint16_t>{ 0xFFFF });
+	const int quest = GetNextFreeQuest();
+	if (quest < 0 || !IsLoaded()) return false;
+	m_flags.emplace(quest, std::vector<uint16_t>{ProgressFlags::NONE});
 	CommitData();
-	RowInserted(GetRowCount() - 1);
-
+	RowInserted(GetRowFromQuestProgress(quest, 0));
 	return true;
 }
 
 bool ProgressFlagsDataViewModel::SwapRows(unsigned int r1, unsigned int r2)
 {
-	auto [q1, p1] = GetQuestProgressFromRow(r1);
-	auto [q2, p2] = GetQuestProgressFromRow(r2);
-	if (q1 != q2 || p1 == p2 || q1 < 0)
-	{
-		return false;
-	}
-	std::swap(m_flags[q1][p1], m_flags[q2][p2]);
-	RowChanged(r1);
-	RowChanged(r2);
+	const auto [q1, p1] = GetQuestProgressFromRow(r1);
+	const auto [q2, p2] = GetQuestProgressFromRow(r2);
+	if (q1 < 0 || q1 != q2 || p1 == p2) return false;
+	auto& steps = m_flags.at(q1);
+	if (steps[p1] == steps[p2]) return true;
+	std::swap(steps[p1], steps[p2]);
 	CommitData();
+	RowValueChanged(r1, 2);
+	RowValueChanged(r2, 2);
 	return true;
 }
 
@@ -308,10 +275,7 @@ void ProgressFlagsDataViewModel::InitControl(wxDataViewCtrl* ctrl) const
 	// Progress
 	ctrl->InsertColumn(1, new wxDataViewColumn(this->GetColumnHeader(1),
 		new wxDataViewTextRenderer(GetColumnType(1)), 1, 120, wxALIGN_LEFT));
-	// Flag
+	// Flag (searchable name combo - replaces the old separate Flag spin + Description text columns)
 	ctrl->InsertColumn(2, new wxDataViewColumn(this->GetColumnHeader(2),
-		new wxDataViewSpinRenderer(-1, 2047), 2, 120, wxALIGN_LEFT));
-	// Label
-	ctrl->InsertColumn(3, new wxDataViewColumn(this->GetColumnHeader(3),
-		new wxDataViewTextRenderer(GetColumnType(3)), 3, -1, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetColumnChoices(2)), 2, 320, wxALIGN_LEFT));
 }

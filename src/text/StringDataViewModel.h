@@ -24,6 +24,7 @@ public:
 
     virtual bool SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col) override;
 
+    bool CanResize() const;
     virtual bool DeleteRow(unsigned int row);
 
     virtual bool AddRow(unsigned int row);

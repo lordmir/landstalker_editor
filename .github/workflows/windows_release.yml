@@ -22,24 +22,65 @@ jobs:
           path: landstalker_editor
           submodules: 'recursive'
 
+      # Source-only tests also run on pull requests. Pin the code that handles the ROM token.
+      - name: Checkout test data (landstalker_disasm)
+        uses: actions/checkout@v4
+        with:
+          repository: lordmir/landstalker_disasm
+          ref: 2193834022afcdf646c4c4083c4b33aa20ced31a # v1
+          path: landstalker_disasm
+          persist-credentials: false
+
+      - name: Prepare assets for script-tree tests
+        if: github.event_name == 'push' || github.event_name == 'release'
+        working-directory: landstalker_disasm
+        shell: bash
+        env:
+          CI_ROMS_REPO: ${{ secrets.CI_ROMS_REPO }}
+          CI_ROMS_TOKEN: ${{ secrets.CI_ROMS_TOKEN }}
+        run: |
+          if [[ -z "$CI_ROMS_REPO" || -z "$CI_ROMS_TOKEN" ]]; then
+            echo "::notice::ROM secrets unavailable. Tests requiring extracted assets will skip."
+            exit 0
+          fi
+          python -B tools/build/ci_assets.py
+          python -B tools/build/extract_assets.py --check us
+
       - name: Setup cmake
         uses: jwlawson/actions-setup-cmake@v2
         with:
           cmake-version: '3.30.x'
 
-      - name: 'Build Release'
+      - name: Configure Release
         working-directory: ${{github.workspace}}/landstalker_editor
-        run: |
-          cmake -S . -B build -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release
-          cmake --install build --prefix ./release --config Release
+        run: cmake -S . -B build -A x64 -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Release -DLANDSTALKER_BUILD_TESTING=ON
 
-      - name: 'Build Debug'
+      - name: Build Release
         working-directory: ${{github.workspace}}/landstalker_editor
+        run: cmake --build build --config Release
+
+      - name: Install Release
+        working-directory: ${{github.workspace}}/landstalker_editor
+        run: cmake --install build --prefix ./release --config Release
+
+      - name: 'Run Tests'
+        working-directory: ${{github.workspace}}/landstalker_editor
+        env:
+          LANDSTALKER_DISASM_PATH: ${{github.workspace}}/landstalker_disasm
         run: |
-          cmake -S . -B build_debug -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build_debug --config Debug
-          cmake --install build_debug --prefix ./debug --config Debug
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Configure Debug
+        working-directory: ${{github.workspace}}/landstalker_editor
+        run: cmake -S . -B build_debug -A x64 -DLANDSTALKER_BUILD_SHARED=OFF -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build Debug
+        working-directory: ${{github.workspace}}/landstalker_editor
+        run: cmake --build build_debug --config Debug
+
+      - name: Install Debug
+        working-directory: ${{github.workspace}}/landstalker_editor
+        run: cmake --install build_debug --prefix ./debug --config Debug
 
       - name: Archive artifacts
         uses: actions/upload-artifact@v4

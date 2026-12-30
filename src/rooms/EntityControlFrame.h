@@ -13,7 +13,6 @@ class EntityControlFrame : public SelectionControlFrame
 {
 public:
 	EntityControlFrame(RoomViewerFrame* parent, ImageList* imglst);
-	virtual ~EntityControlFrame();
 
 	void SetEntities(const std::vector<Landstalker::Entity>& entities);
 	void ResetEntities();

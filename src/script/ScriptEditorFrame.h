@@ -10,33 +10,19 @@ class ScriptEditorFrame : public EditorFrame
 {
 public:
 	ScriptEditorFrame(wxWindow* parent, ImageList* imglst);
-	virtual ~ScriptEditorFrame();
+	void CommitPendingEdits() override;
 
 	bool Open(int row = -1);
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
 	virtual void ClearGameData();
 
-	void UpdateUI() const;
 private:
-	virtual void InitProperties(wxPropertyGridManager& props) const;
-	virtual void UpdateProperties(wxPropertyGridManager& props) const;
-	void RefreshProperties(wxPropertyGridManager& props) const;
-	virtual void OnPropertyChange(wxPropertyGridEvent& evt);
+	void InitProperties(wxPropertyGridManager& props) const override;
 	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
 	virtual void OnMenuClick(wxMenuEvent& evt);
-	virtual void ClearMenu(wxMenuBar& menu) const;
 
-	void OnExportYml();
-	void OnImportYml();
-	void OnAppend();
-	void OnInsert();
-	void OnDelete();
-	void OnMoveUp();
-	void OnMoveDown();
+	void TransferScript(bool importing, bool binary);
 
-	mutable bool m_reset_props = false;
-
-	mutable wxAuiManager m_mgr;
 	ScriptEditorCtrl* m_editor = nullptr;
 };
 

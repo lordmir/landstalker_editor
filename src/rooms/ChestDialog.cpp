@@ -1,10 +1,8 @@
+#include <rooms/RoomDialogRows.h>
 #include <rooms/ChestDialog.h>
 
-ChestDialog::ChestDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std::shared_ptr<Landstalker::GameData> gd)
-	: wxDialog(parent, wxID_ANY, "Chests", wxDefaultPosition, { 640, 480 }),
-	  m_gd(gd),
-	  m_imglst(imglst),
-	  m_roomnum(room)
+ChestDialog::ChestDialog(wxWindow* parent, uint16_t room, std::shared_ptr<Landstalker::GameData> gd)
+    : wxDialog(parent, wxID_ANY, "Chests", wxDefaultPosition, { 640, 480 }, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
 {
 	wxBoxSizer* szr1 = new wxBoxSizer(wxVERTICAL);
 	this->SetSizer(szr1);
@@ -14,67 +12,33 @@ ChestDialog::ChestDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std
     szr1->Add(m_ctrl_chests_enabled, 0, wxALL, 5);
     szr1->Add(m_ctrl_chest_list, 1, wxALL | wxEXPAND, 5);
 
-    m_ctrl_chest_list->ClearColumns();
-    m_model = new ChestFlagViewModel(m_roomnum, m_gd);
+    m_model = new ChestFlagViewModel(room, gd);
     m_model->Initialise();
     m_ctrl_chest_list->AssociateModel(m_model);
     m_model->DecRef();
     m_model->InitControl(m_ctrl_chest_list);
 
-    m_button_sizer = new wxStdDialogButtonSizer();
-    szr1->Add(m_button_sizer, 0, wxALL, 5);
-
-    m_ok = new wxButton(this, wxID_OK, wxT(""), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
-    m_cancel = new wxButton(this, wxID_CANCEL, wxT(""), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
-    m_ok->SetDefault();
-    m_button_sizer->AddButton(m_ok);
-    m_button_sizer->AddButton(m_cancel);
-    m_button_sizer->Realize();
-
-    SetMinClientSize(wxSize(640, 480));
-    SetSize(wxSize(640, 480));
-    GetSizer()->Fit(this);
-    CentreOnParent(wxBOTH);
-
+    szr1->Add(CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxALIGN_RIGHT, 5);
+    GetSizer()->SetSizeHints(this);
+    CentreOnParent();
     UpdateUI();
-
-    m_ok->Connect(wxEVT_BUTTON, wxCommandEventHandler(ChestDialog::OnOK), nullptr, this);
-    m_cancel->Connect(wxEVT_BUTTON, wxCommandEventHandler(ChestDialog::OnCancel), nullptr, this);
-    m_ctrl_chests_enabled->Connect(wxEVT_CHECKBOX, wxCommandEventHandler(ChestDialog::OnCheck), nullptr, this);
+    m_ctrl_chests_enabled->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&)
+    {
+        RoomDialogRows::Finish(m_ctrl_chest_list);
+        m_model->SetChestSetFlag(m_ctrl_chests_enabled->GetValue());
+        UpdateUI();
+    });
 }
 
-ChestDialog::~ChestDialog()
+bool ChestDialog::TransferDataFromWindow()
 {
-    m_ok->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(ChestDialog::OnOK), nullptr, this);
-    m_cancel->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(ChestDialog::OnCancel), nullptr, this);
-}
-
-void ChestDialog::CommitAll()
-{
+    RoomDialogRows::Finish(m_ctrl_chest_list);
     m_model->CommitData();
+    return true;
 }
 
 void ChestDialog::UpdateUI()
 {
-    bool chests_on = m_model->GetChestSetFlag();
-    m_ctrl_chests_enabled->SetValue(chests_on);
-    m_ctrl_chest_list->Enable(chests_on);
-}
-
-void ChestDialog::OnCheck(wxCommandEvent& evt)
-{
-    m_model->SetChestSetFlag(m_ctrl_chests_enabled->GetValue());
-    UpdateUI();
-    evt.Skip();
-}
-
-void ChestDialog::OnOK(wxCommandEvent&)
-{
-    CommitAll();
-    EndModal(wxID_OK);
-}
-
-void ChestDialog::OnCancel(wxCommandEvent&)
-{
-    EndModal(wxID_CANCEL);
+    m_ctrl_chests_enabled->SetValue(m_model->GetChestSetFlag());
+    m_ctrl_chest_list->Enable(m_model->GetChestSetFlag());
 }

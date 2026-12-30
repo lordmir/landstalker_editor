@@ -1,4 +1,8 @@
 #include <2d_maps/Map2DEditorFrame.h>
+#include <2d_maps/IndexedMapImport.h>
+#include <tileset/TilesetImportDialog.h>
+#include <fstream>
+#include <iterator>
 
 
 enum TOOL_IDS
@@ -16,7 +20,14 @@ enum TOOL_IDS
 	ID_VFLIP_TILE,
 	ID_TOGGLE_TILE_PRIORITY,
 	ID_SELECT,
+	ID_BOX_SELECT,
 	ID_PENCIL,
+	ID_LINE,
+	ID_RECT_FILLED,
+	ID_RECT_OUTLINE,
+	ID_CIRCLE_FILLED,
+	ID_CIRCLE_OUTLINE,
+	ID_FILL,
 	ID_ZOOM_SLIDER,
 	ID_TILESET_TOGGLE_GRIDLINES,
 	ID_TILESET_ALPHA,
@@ -33,6 +44,10 @@ enum MENU_IDS
 	ID_FILE_EXPORT_PNG,
 	ID_FILE_IMPORT_BIN,
 	ID_FILE_IMPORT_CSV,
+	ID_FILE_IMPORT_MAP_PNG,
+	ID_EDIT,
+	ID_EDIT_UNDO,
+	ID_EDIT_REDO,
 	ID_VIEW,
 	ID_VIEW_TOGGLE_GRIDLINES,
 	ID_VIEW_TOGGLE_TILE_NOS,
@@ -40,7 +55,8 @@ enum MENU_IDS
 	ID_TOOLS,
 	ID_TOOLS_TILES,
 	ID_TOOLS_TILEMAP_TOOLBAR,
-	ID_TOOLS_TILESET_TOOLBAR
+	ID_TOOLS_TILESET_TOOLBAR,
+	ID_TOOLS_TOOLS_TOOLBAR
 };
 
 wxBEGIN_EVENT_TABLE(Map2DEditorFrame, wxWindow)
@@ -48,7 +64,10 @@ EVT_SLIDER(ID_ZOOM_SLIDER, Map2DEditorFrame::OnZoomChange)
 EVT_SLIDER(ID_TILESET_ZOOM, Map2DEditorFrame::OnTilesetZoomChange)
 EVT_COMMAND(wxID_ANY, EVT_MAP_SELECT, Map2DEditorFrame::OnTileChanged)
 EVT_COMMAND(wxID_ANY, EVT_MAP_HOVER, Map2DEditorFrame::OnTileHovered)
+EVT_COMMAND(wxID_ANY, EVT_MAP_TILE_PICK, Map2DEditorFrame::OnTilePicked)
+EVT_COMMAND(wxID_ANY, EVT_MAP_CHANGE, Map2DEditorFrame::OnMapChanged)
 EVT_COMMAND(wxID_ANY, EVT_TILESET_SELECT, Map2DEditorFrame::OnTileSelect)
+EVT_COMMAND(wxID_ANY, EVT_TILESET_EDIT_REQUEST, Map2DEditorFrame::OnTileEditRequested)
 EVT_COMMAND(wxID_ANY, EVT_MAP_EDIT_REQUEST, Map2DEditorFrame::OnTileEditRequested)
 EVT_COMBOBOX(ID_TILESET_SELECT, Map2DEditorFrame::OnTilesetSelect)
 EVT_COMBOBOX(ID_PALETTE_SELECT, Map2DEditorFrame::OnPaletteSelect)
@@ -58,7 +77,6 @@ using namespace Landstalker;
 
 Map2DEditorFrame::Map2DEditorFrame(wxWindow* parent, ImageList* imglst)
 	: EditorFrame(parent, wxID_ANY, imglst),
-	  m_title(""),
 	  m_tileset(nullptr),
 	  m_mapedit(nullptr),
 	  m_zoomslider(nullptr),
@@ -68,7 +86,6 @@ Map2DEditorFrame::Map2DEditorFrame(wxWindow* parent, ImageList* imglst)
 	  m_map(nullptr),
 	  m_tiles(nullptr),
 	  m_palette(nullptr),
-	  m_tile(0),
 	  m_zoom(6)
 {
 	m_mgr.SetManagedWindow(this);
@@ -86,10 +103,12 @@ Map2DEditorFrame::Map2DEditorFrame(wxWindow* parent, ImageList* imglst)
 	// tell the manager to "commit" all the changes just made
 	m_mgr.Update();
 	UpdateUI();
-}
 
-Map2DEditorFrame::~Map2DEditorFrame()
-{
+	// Key events don't bubble up from focused children, so route both canvases' keys
+	// through the frame handler, as the blockset editor does.
+	this->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(Map2DEditorFrame::OnKeyPress), nullptr, this);
+	m_mapedit->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(Map2DEditorFrame::OnKeyPress), nullptr, this);
+	m_tileset->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(Map2DEditorFrame::OnKeyPress), nullptr, this);
 }
 
 void Map2DEditorFrame::Open(const std::string& map_name)
@@ -98,17 +117,22 @@ void Map2DEditorFrame::Open(const std::string& map_name)
 	{
 		return;
 	}
-	m_map = m_gd->GetTilemap(map_name);
+	auto map = m_gd->GetTilemap(map_name);
+	if (!m_mapedit->Open(map))
+	{
+		auto game = m_gd;
+		ClearGameData();
+		SetGameData(game);
+		wxLogError("Cannot open the tilemap. Check its dimensions, tileset and palette.");
+		return;
+	}
+	m_map = map;
 	m_tiles = m_gd->GetTileset(m_map->GetTileset());
-	m_palette = m_gd->GetPalette(m_tiles->GetDefaultPalette());
-
-	m_mapedit->Open(m_map);
+	m_palette = m_mapedit->GetActivePalette();
 	m_tileset->Open(m_tiles->GetData());
-	m_tileset->SetActivePalette(m_tiles->GetDefaultPalette());
-	m_tile = 0;
-	m_tileset->SelectTile(m_tile.GetIndex());
-	m_mapedit->SetMode(Map2DEditor::Mode::SELECT);
-	m_mapedit->SetDrawTile(0);
+	m_tileset->SetActivePalette(m_palette->GetName());
+	m_tileset->SelectTile(0);
+	InitCombos();
 	UpdateUI();
 	FireEvent(EVT_PROPERTIES_UPDATE);
 	FireEvent(EVT_STATUSBAR_UPDATE);
@@ -116,6 +140,7 @@ void Map2DEditorFrame::Open(const std::string& map_name)
 
 void Map2DEditorFrame::SetGameData(std::shared_ptr<GameData> gd)
 {
+	if (m_gd && gd != m_gd) ClearGameData();
 	m_gd = gd;
 	m_tileset->SetGameData(gd);
 	m_mapedit->SetGameData(gd);
@@ -124,6 +149,11 @@ void Map2DEditorFrame::SetGameData(std::shared_ptr<GameData> gd)
 void Map2DEditorFrame::ClearGameData()
 {
 	m_gd = nullptr;
+	m_map.reset();
+	m_tiles.reset();
+	m_palette.reset();
+	m_tileset_list.Clear();
+	m_palette_list.Clear();
 	m_tileset->SetGameData(nullptr);
 	m_mapedit->ClearGameData();
 	if (m_tileset_select != nullptr)
@@ -138,9 +168,10 @@ void Map2DEditorFrame::ClearGameData()
 
 void Map2DEditorFrame::SetActivePalette(const std::string& name)
 {
-	if (m_gd != nullptr && m_gd->GetPalette(name) != nullptr)
+	auto palette = m_gd ? m_gd->GetPalette(name) : nullptr;
+	if (m_map && palette && palette->GetData() && palette->GetData()->ColourInRange(15))
 	{
-		m_palette = m_gd->GetPalette(name);
+		m_palette = palette;
 		m_mapedit->SetActivePalette(name);
 		m_tileset->SetActivePalette(name);
 		if (m_palette_select != nullptr)
@@ -153,32 +184,66 @@ void Map2DEditorFrame::SetActivePalette(const std::string& name)
 
 void Map2DEditorFrame::SetTileset(const std::string& name)
 {
-	if (m_gd != nullptr && m_gd->GetTileset(name) != nullptr)
+	auto tiles = m_gd ? m_gd->GetTileset(name) : nullptr;
+	if (m_map && tiles && m_mapedit->SetTileset(name))
 	{
-		m_tiles = m_gd->GetTileset(name);
+		m_tiles = tiles;
 		m_map->SetTileset(name);
-		m_mapedit->SetTileset(name);
-		m_tileset->Open(m_gd->GetTileset(name)->GetData());
-		m_tile = 0;
-		m_tileset->SelectTile(m_tile.GetIndex());
+		m_tileset->Open(tiles->GetData());
+		m_mapedit->SetDrawTile(0);
+		m_tileset->SelectTile(0);
 		if (m_tileset_select != nullptr)
 		{
 			m_tileset_select->SetStringSelection(name);
 		}
+		UpdateUI();
 		FireEvent(EVT_PROPERTIES_UPDATE);
 	}
 }
 
-void Map2DEditorFrame::SetDrawTile(const Tile& tile)
+void Map2DEditorFrame::OnKeyPress(wxKeyEvent& evt)
 {
-	m_mapedit->SetDrawTile(tile);
-	FireEvent(EVT_STATUSBAR_UPDATE);
+	// Box-selection shortcuts (Esc, Delete, Ctrl+C/X/V/A, Ctrl+H/E/P) take precedence
+	// while that mode is active.
+	if (!m_map)
+	{
+		evt.Skip();
+		return;
+	}
+	if (m_mapedit->HandleKeyDown(evt.GetKeyCode(), evt.GetModifiers()))
+	{
+		UpdateUI();
+		FireEvent(EVT_STATUSBAR_UPDATE);
+		return;
+	}
+	switch (evt.GetKeyCode())
+	{
+	// Cycles the draw tile through all 2048 possible indices, valid or not:
+	// +/-1 plain, +/-10 with Shift, +/-100 with Ctrl.
+	case '+':
+	case '=':
+	case WXK_NUMPAD_ADD:
+		CycleDrawTile(evt.ControlDown() ? 100 : (evt.ShiftDown() ? 10 : 1));
+		break;
+	case '-':
+	case '_':
+	case WXK_NUMPAD_SUBTRACT:
+		CycleDrawTile(evt.ControlDown() ? -100 : (evt.ShiftDown() ? -10 : -1));
+		break;
+	default:
+		evt.Skip();
+		break;
+	}
 }
 
-void Map2DEditorFrame::Redraw()
+void Map2DEditorFrame::CycleDrawTile(int delta)
 {
-	m_mapedit->RedrawTiles();
-	m_tileset->RedrawTiles();
+	auto tile = m_mapedit->GetDrawTile();
+	tile.SetIndex(static_cast<uint16_t>(((tile.GetIndex() + delta) % 2048 + 2048) % 2048));
+	m_mapedit->SetDrawTile(tile);
+	// Track the tiles pane selection; out-of-range indices simply have no cell to select.
+	m_tileset->SelectTile(tile.GetIndex() < m_tiles->GetData()->GetTileCount() ? tile.GetIndex() : -1);
+	FireEvent(EVT_STATUSBAR_UPDATE);
 }
 
 void Map2DEditorFrame::RedrawTiles(int index) const
@@ -189,15 +254,14 @@ void Map2DEditorFrame::RedrawTiles(int index) const
 
 bool Map2DEditorFrame::ExportBin(const std::string& filename) const
 {
-	auto compression = Tilemap2D::FromFileExtension(filename);
-	ByteVector bytes;
-	m_map->GetData()->GetBits(bytes, compression);
-	WriteBytes(bytes, filename);
-	return true;
+	return m_map && m_map->GetData()->Save(filename, Tilemap2D::FromFileExtension(filename));
 }
 
 bool Map2DEditorFrame::ExportPng(const std::string& filename) const
 {
+	if (!m_map || !m_tiles || !m_palette || !m_palette->GetData()->ColourInRange(15) ||
+	    !m_tiles->GetData()->GetTileCount() ||
+	    !m_mapedit->CanResize(m_mapedit->GetTilemapWidth(), m_mapedit->GetTilemapHeight())) return false;
 	int width = m_map->GetData()->GetWidth() * m_tiles->GetData()->GetTileWidth();
 	int height = m_map->GetData()->GetHeight() * m_tiles->GetData()->GetTileHeight();
 	ImageBufferWx buf(width, height);
@@ -207,95 +271,43 @@ bool Map2DEditorFrame::ExportPng(const std::string& filename) const
 
 bool Map2DEditorFrame::ExportCsv(const std::string& filename) const
 {
-	std::ofstream fs(filename, std::ios::out | std::ios::trunc);
-
-	fs << static_cast<int>(m_map->GetData()->GetCompression()) << "," << m_map->GetData()->GetBase() << "," << m_map->GetData()->GetLeft()
-	   << "," << m_map->GetData()->GetTop() << std::endl;
-
-	for (std::size_t y = 0; y < m_map->GetData()->GetHeight(); ++y)
-	{
-		for (std::size_t x = 0; x < m_map->GetData()->GetWidth(); ++x)
-		{
-			fs << StrPrintf("0x%04X", m_map->GetData()->GetTile(x, y).GetTileValue());
-			if ((x + 1) == m_map->GetData()->GetWidth())
-			{
-				fs << std::endl;
-			}
-			else
-			{
-				fs << ",";
-			}
-		}
-	}
-
-	return true;
+	if (!m_map) return false;
+	std::ofstream fs(filename);
+	fs << m_map->GetData()->ToCsv();
+	fs.close();
+	return fs.good();
 }
 
 bool Map2DEditorFrame::ImportBin(const std::string& filename, uint16_t base, int width, int height) const
 {
-	auto compression = Tilemap2D::FromFileExtension(filename);
-	ByteVector bytes = ReadBytes(filename);
-	m_map->SetCompression(compression);
-	m_map->SetBase(base);
-	m_map->GetData()->Open(bytes, width, height, compression, base);
-	return true;
+	if (!m_map) return false;
+	const auto compression = Tilemap2D::FromFileExtension(filename);
+	if (compression == Tilemap2D::Compression::NONE &&
+	    (width <= 0 || height <= 0 || !IndexedMapImport::FitsPreview(width, height, *m_tiles->GetData())))
+		return false;
+	Tilemap2D next;
+	return next.Open(filename, width, height, compression, base) && m_mapedit->ReplaceMap(std::move(next));
 }
 
 bool Map2DEditorFrame::ImportCsv(const std::string& filename) const
 {
-	std::ifstream fs(filename, std::ios::in);
-
-	uint32_t c, b, l, t;
-	std::vector<std::vector<uint16_t>> tiles;
-	std::string row;
-	std::string cell;
-	std::getline(fs, row);
-	std::istringstream ss(row);
-	std::getline(ss, cell, ',');
-	StrToInt(cell, c);
-	std::getline(ss, cell, ',');
-	StrToInt(cell, b);
-	std::getline(ss, cell, ',');
-	StrToInt(cell, l);
-	std::getline(ss, cell, ',');
-	StrToInt(cell, t);
-
-	while (std::getline(fs, row))
+	std::ifstream fs(filename);
+	if (!m_map || !fs) return false;
+	try
 	{
-		tiles.push_back(std::vector<uint16_t>());
-		std::istringstream rss(row);
-		while (std::getline(rss, cell, ','))
-		{
-			tiles.back().push_back(std::stoi(cell, nullptr, 16));
-		}
+		std::string csv(std::istreambuf_iterator<char>(fs), {});
+		if (!fs.bad()) return m_mapedit->ReplaceMap(Tilemap2D::FromCsv(csv));
 	}
-
-	if (tiles.size() == 0 || tiles.front().size() == 0)
+	catch (const std::exception& ex)
 	{
-		return false;
+		Debug(ex.what());
 	}
-	int w = tiles.front().size();
-	int h = tiles.size();
-	Tilemap2D::Compression compression = static_cast<Tilemap2D::Compression>(c);
-	m_map->GetData()->Resize(w, h);
-	m_map->SetCompression(compression);
-	m_map->GetData()->SetCompression(compression);
-	for (int y = 0; y < h; ++y)
-	{
-		for (int x = 0; x < w; ++x)
-		{
-			m_map->GetData()->SetTile(Tile(tiles[y][x]), x, y);
-		}
-	}
-	m_map->GetData()->SetLeft(l);
-	m_map->GetData()->SetTop(t);
-	m_map->SetBase(b);
-	m_map->GetData()->SetBase(b);
-	return true;
+	return false;
 }
 
 void Map2DEditorFrame::OnZoomChange(wxCommandEvent& evt)
 {
+	if (!m_zoomslider) return;
 	m_zoom = m_zoomslider->GetValue();
 	m_mapedit->SetPixelSize(m_zoomslider->GetValue());
 	FireEvent(EVT_STATUSBAR_UPDATE);
@@ -304,15 +316,23 @@ void Map2DEditorFrame::OnZoomChange(wxCommandEvent& evt)
 
 void Map2DEditorFrame::OnTilesetZoomChange(wxCommandEvent& evt)
 {
+	if (!m_tileset_zoomslider) return;
 	m_tileset->SetPixelSize(m_tileset_zoomslider->GetValue());
 	evt.Skip();
 }
 
 void Map2DEditorFrame::OnTileChanged(wxCommandEvent& evt)
 {
-	m_tile = m_mapedit->GetSelectedTile();
-	m_mapedit->SetDrawTile(m_tile);
-	m_tileset->SelectTile(m_tile.GetIndex());
+	if (!m_tiles || !m_mapedit->IsSelectionValid())
+	{
+		UpdateUI();
+		FireEvent(EVT_STATUSBAR_UPDATE);
+		return;
+	}
+	UpdateUI();
+	const auto tile = m_mapedit->GetSelectedTile();
+	m_mapedit->SetDrawTile(tile);
+	m_tileset->SelectTile(tile.GetIndex() < m_tiles->GetData()->GetTileCount() ? tile.GetIndex() : -1);
 	FireEvent(EVT_STATUSBAR_UPDATE);
 	evt.Skip();
 }
@@ -323,14 +343,46 @@ void Map2DEditorFrame::OnTileHovered(wxCommandEvent& evt)
 	evt.Skip();
 }
 
+void Map2DEditorFrame::OnTilePicked(wxCommandEvent& evt)
+{
+	// A right-click pick on the canvas: keep the tiles pane and the
+	// status bar in step with the canvas's new draw tile.
+	if (!m_map) return;
+	const auto tile = m_mapedit->GetDrawTile();
+	m_tileset->SelectTile(tile.GetIndex() < m_tiles->GetData()->GetTileCount() ? tile.GetIndex() : -1);
+	FireEvent(EVT_STATUSBAR_UPDATE);
+	evt.Skip();
+}
+
+void Map2DEditorFrame::OnMapChanged(wxCommandEvent& evt)
+{
+	if (!m_map) return;
+	if (m_mapedit->GetMode() == Map2DEditor::Mode::SELECT && m_mapedit->IsSelectionValid())
+	{
+		const auto tile = m_mapedit->GetSelectedTile();
+		m_mapedit->SetDrawTile(tile);
+		m_tileset->SelectTile(tile.GetIndex() < m_tiles->GetData()->GetTileCount() ? tile.GetIndex() : -1);
+	}
+	UpdateUI();
+	FireEvent(EVT_PROPERTIES_UPDATE);
+	FireEvent(EVT_STATUSBAR_UPDATE);
+	evt.Skip();
+}
+
 void Map2DEditorFrame::OnTileSelect(wxCommandEvent& evt)
 {
-	int tileId = std::stoi(evt.GetString().ToStdString());
-	if (tileId >= 0)
+	unsigned long tileId;
+	if (m_tiles && evt.GetString().ToULong(&tileId) && tileId < m_tiles->GetData()->GetTileCount())
 	{
-		m_tile = tileId;
-		m_mapedit->SetMode(Map2DEditor::Mode::PENCIL);
-		m_mapedit->SetDrawTile(m_tile);
+		const Tile tile(static_cast<uint16_t>(tileId));
+		// Picking a tile arms drawing, but doesn't yank an already-selected shape tool
+		// back to the pencil.
+		if (!Map2DEditor::IsDrawMode(m_mapedit->GetMode()))
+		{
+			m_mapedit->SetMode(Map2DEditor::Mode::PENCIL);
+		}
+		m_mapedit->SetDrawTile(tile);
+		UpdateUI();
 	}
 	FireEvent(EVT_STATUSBAR_UPDATE);
 	evt.Skip();
@@ -338,12 +390,17 @@ void Map2DEditorFrame::OnTileSelect(wxCommandEvent& evt)
 
 void Map2DEditorFrame::OnTileEditRequested(wxCommandEvent& evt)
 {
-	evt.Skip();
+	unsigned long index;
+	if (!m_tiles || !evt.GetString().ToULong(&index) || index >= m_tiles->GetData()->GetTileCount()) return;
+	SetPaneVisibility(m_tileset, true);
+	m_tileset->RevealTile(index);
+	m_tileset->SetFocus();
+	UpdateUI();
 }
 
 void Map2DEditorFrame::OnTilesetSelect(wxCommandEvent& /*evt*/)
 {
-	if (m_gd == nullptr)
+	if (!m_gd || !m_map || !m_tileset_select)
 	{
 		return;
 	}
@@ -353,7 +410,7 @@ void Map2DEditorFrame::OnTilesetSelect(wxCommandEvent& /*evt*/)
 
 void Map2DEditorFrame::OnPaletteSelect(wxCommandEvent& /*evt*/)
 {
-	if (m_gd == nullptr)
+	if (!m_gd || !m_map || !m_palette_select)
 	{
 		return;
 	}
@@ -363,12 +420,14 @@ void Map2DEditorFrame::OnPaletteSelect(wxCommandEvent& /*evt*/)
 
 void Map2DEditorFrame::InitCombos() const
 {
+	if (!m_gd) return;
 	std::vector<wxString> tileset_list;
 	const auto& tilesets = m_gd->GetAllTilesets();
 	tileset_list.reserve(tilesets.size());
 	m_tileset_list.Clear();
 	for (const auto& ts : tilesets)
 	{
+		if (!ts.second || !ts.second->GetData() || !ts.second->GetData()->GetTileCount()) continue;
 		tileset_list.push_back(ts.first);
 		m_tileset_list.Add(ts.first);
 	}
@@ -383,6 +442,8 @@ void Map2DEditorFrame::InitCombos() const
 	m_palette_list.Clear();
 	for (const auto& p : palettes)
 	{
+		// Rendering and PNG export read all 16 hardware slots, even for unused colours.
+		if (!p.second || !p.second->GetData() || !p.second->GetData()->ColourInRange(15)) continue;
 		palette_list.push_back(p.first);
 		m_palette_list.Add(p.first);
 	}
@@ -418,11 +479,40 @@ std::string Map2DEditorFrame::PrettyPrintMode() const
 	case Map2DEditor::Mode::SELECT:
 		ss << "SELECT";
 		break;
+	case Map2DEditor::Mode::BOX_SELECT:
+		ss << "BOX SELECT";
+		break;
 	case Map2DEditor::Mode::PENCIL:
-		ss << "DRAW - Tile " << m_mapedit->GetDrawTile().GetTileValue();
+		ss << "DRAW";
+		break;
+	case Map2DEditor::Mode::LINE:
+		ss << "DRAW LINE";
+		break;
+	case Map2DEditor::Mode::RECTANGLE_FILLED:
+		ss << "DRAW FILLED RECTANGLE";
+		break;
+	case Map2DEditor::Mode::RECTANGLE_OUTLINE:
+		ss << "DRAW RECTANGLE";
+		break;
+	case Map2DEditor::Mode::CIRCLE_FILLED:
+		ss << "DRAW FILLED CIRCLE";
+		break;
+	case Map2DEditor::Mode::CIRCLE_OUTLINE:
+		ss << "DRAW CIRCLE";
+		break;
+	case Map2DEditor::Mode::FILL:
+		ss << "FILL";
 		break;
 	default:
 		ss << "?";
+	}
+	if (Map2DEditor::IsDrawMode(m_mapedit->GetMode()))
+	{
+		auto tile = m_mapedit->GetDrawTile();
+		ss << " - Tile " << tile.GetIndex();
+		if (tile.Attributes().getAttribute(TileAttributes::Attribute::ATTR_HFLIP)) ss << " H";
+		if (tile.Attributes().getAttribute(TileAttributes::Attribute::ATTR_VFLIP)) ss << " V";
+		if (tile.Attributes().getAttribute(TileAttributes::Attribute::ATTR_PRIORITY)) ss << " P";
 	}
 	return ss.str();
 }
@@ -496,7 +586,7 @@ void Map2DEditorFrame::UpdateProperties(wxPropertyGridManager& props) const
 void Map2DEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 {
 	wxPGProperty* property = evt.GetProperty();
-	if (property == nullptr)
+	if (!m_map || !property)
 	{
 		return;
 	}
@@ -514,27 +604,20 @@ void Map2DEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	}
 	else if (name == "B")
 	{
-		uint32_t base;
-		if (StrToInt(property->GetValueAsString().ToStdString(), base))
+		unsigned long base;
+		if (property->GetValueAsString().ToULong(&base, 0) && base <= 0xFFFF)
 		{
-			m_map->SetBase(base);
-			RedrawTiles();
+			m_mapedit->SetMapProperties(base, m_map->GetData()->GetLeft(), m_map->GetData()->GetTop());
 		}
 	}
-	else if (name == "To")
+	else if (name == "To" || name == "L")
 	{
-		uint32_t top;
-		if (StrToInt(property->GetValueAsString().ToStdString(), top))
+		const auto value = property->GetValue().GetLong();
+		if (value >= 0 && value <= 255)
 		{
-			m_map->GetData()->SetTop(top);
-		}
-	}
-	else if (name == "L")
-	{
-		uint32_t left;
-		if (StrToInt(property->GetValueAsString().ToStdString(), left))
-		{
-			m_map->GetData()->SetLeft(left);
+			const auto map = m_map->GetData();
+			m_mapedit->SetMapProperties(map->GetBase(), name == "L" ? value : map->GetLeft(),
+			                            name == "To" ? value : map->GetTop());
 		}
 	}
 	FireEvent(EVT_PROPERTIES_UPDATE);
@@ -548,20 +631,29 @@ void Map2DEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	auto& fileMenu = *menu.GetMenu(menu.FindMenu("File"));
 	AddMenuItem(fileMenu, 0, ID_FILE_EXPORT_BIN, "Export Tilemap as Binary...");
 	AddMenuItem(fileMenu, 1, ID_FILE_EXPORT_CSV, "Export Tilemap as CSV...");
-	AddMenuItem(fileMenu, 2, ID_FILE_EXPORT_PNG, "Export Tileset as PNG...");
-	AddMenuItem(fileMenu, 3, ID_FILE_IMPORT_BIN, "Import Tileset from Binary...");
-	AddMenuItem(fileMenu, 4, ID_FILE_IMPORT_CSV, "Import Tileset from CSV...");
-	auto& viewMenu = AddMenu(menu, 1, ID_VIEW, "View");
+	AddMenuItem(fileMenu, 2, ID_FILE_EXPORT_PNG, "Export Tilemap as PNG...");
+	AddMenuItem(fileMenu, 3, ID_FILE_IMPORT_BIN, "Import Tilemap from Binary...");
+	AddMenuItem(fileMenu, 4, ID_FILE_IMPORT_CSV, "Import Tilemap from CSV...");
+	AddMenuItem(fileMenu, 5, ID_FILE_IMPORT_MAP_PNG, "Import 2D Image from Indexed PNG...");
+	auto& editMenu = AddMenu(menu, 1, ID_EDIT, "Edit");
+	AddMenuItem(editMenu, 0, ID_EDIT_UNDO, "Undo\tCtrl+Z");
+	AddMenuItem(editMenu, 1, ID_EDIT_REDO, "Redo\tCtrl+Y");
+	auto& viewMenu = AddMenu(menu, 2, ID_VIEW, "View");
 	AddMenuItem(viewMenu, 0, ID_VIEW_TOGGLE_GRIDLINES, "Gridlines", wxITEM_CHECK);
 	AddMenuItem(viewMenu, 1, ID_VIEW_TOGGLE_TILE_NOS, "Tile Numbers", wxITEM_CHECK);
 	AddMenuItem(viewMenu, 2, ID_VIEW_TOGGLE_ALPHA, "Show Alpha as Black", wxITEM_CHECK);
-	auto& toolsMenu = AddMenu(menu, 2, ID_TOOLS, "Tools");
+	auto& toolsMenu = AddMenu(menu, 3, ID_TOOLS, "Tools");
 	AddMenuItem(toolsMenu, 0, ID_TOOLS_TILES, "Tiles", wxITEM_CHECK);
 	AddMenuItem(toolsMenu, 1, ID_TOOLS_TILEMAP_TOOLBAR, "Tilemap Toolbar", wxITEM_CHECK);
 	AddMenuItem(toolsMenu, 2, ID_TOOLS_TILESET_TOOLBAR, "Tileset Toolbar", wxITEM_CHECK);
+	AddMenuItem(toolsMenu, 3, ID_TOOLS_TOOLS_TOOLBAR, "Tools Toolbar", wxITEM_CHECK);
 
 	wxAuiToolBar* tilemap_tb = new wxAuiToolBar(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_DEFAULT_STYLE | wxAUI_TB_HORIZONTAL);
 
+	// Same IDs as the Edit menu entries, so they share the handler and enable state.
+	tilemap_tb->AddTool(ID_EDIT_UNDO, "Undo", ilist.GetImage("undo"), "Undo (Ctrl+Z)");
+	tilemap_tb->AddTool(ID_EDIT_REDO, "Redo", ilist.GetImage("redo"), "Redo (Ctrl+Y)");
+	tilemap_tb->AddSeparator();
 	tilemap_tb->AddTool(ID_TOGGLE_GRIDLINES, "Toggle Gridlines", ilist.GetImage("gridlines"), "Toggle Gridlines", wxITEM_CHECK);
 	tilemap_tb->AddTool(ID_TOGGLE_TILE_NUMBERS, "Toggle Tile Numbers", ilist.GetImage("tile_nums"), "Toggle Tile Numbers", wxITEM_CHECK);
 	tilemap_tb->AddTool(ID_TOGGLE_ALPHA, "Toggle Alpha", ilist.GetImage("alpha"), "Toggle Alpha", wxITEM_CHECK);
@@ -577,9 +669,6 @@ void Map2DEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	tilemap_tb->AddTool(ID_VFLIP_TILE, "Vertically Flip Tile", ilist.GetImage("vflip"), "Vertically Flip Tile");
 	tilemap_tb->AddTool(ID_TOGGLE_TILE_PRIORITY, "Toggle Tile Priority", ilist.GetImage("priority"), "Toggle Tile Priority");
 	tilemap_tb->AddSeparator();
-	tilemap_tb->AddTool(ID_SELECT, "Select", ilist.GetImage("mouse"), "Select", wxITEM_RADIO);
-	tilemap_tb->AddTool(ID_PENCIL, "Pencil", ilist.GetImage("pencil"), "Pencil", wxITEM_RADIO);
-	tilemap_tb->AddSeparator();
 	tilemap_tb->AddLabel(wxID_ANY, "Zoom:");
 	m_zoomslider = new wxSlider(tilemap_tb, ID_ZOOM_SLIDER, m_zoom, 1, 16, wxDefaultPosition, wxSize(80, wxDefaultCoord));
 	tilemap_tb->AddControl(m_zoomslider, "Zoom");
@@ -587,7 +676,7 @@ void Map2DEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	wxAuiToolBar* tileset_tb = new wxAuiToolBar(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_DEFAULT_STYLE | wxAUI_TB_HORIZONTAL);
 	m_tileset_select = new wxComboBox(tileset_tb, ID_TILESET_SELECT, "", wxDefaultPosition, wxDefaultSize, {}, wxCB_DROPDOWN | wxCB_READONLY);
 	m_palette_select = new wxComboBox(tileset_tb, ID_PALETTE_SELECT, "", wxDefaultPosition, wxDefaultSize, {}, wxCB_DROPDOWN | wxCB_READONLY);
-	m_tileset_zoomslider = new wxSlider(tileset_tb, ID_TILESET_ZOOM, 4, 1, 16, wxDefaultPosition, wxSize(80, wxDefaultCoord));
+	m_tileset_zoomslider = new wxSlider(tileset_tb, ID_TILESET_ZOOM, m_tileset->GetPixelSize(), 1, 16, wxDefaultPosition, wxSize(80, wxDefaultCoord));
 	tileset_tb->SetToolBitmapSize(wxSize(16, 16));
 	tileset_tb->AddLabel(wxID_ANY, "Tileset:");
 	tileset_tb->AddControl(m_tileset_select, "Tileset");
@@ -595,11 +684,27 @@ void Map2DEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 	tileset_tb->AddControl(m_palette_select, "Palette");
 	tileset_tb->AddSeparator();
 	tileset_tb->AddTool(ID_TILESET_TOGGLE_GRIDLINES, "Toggle Gridlines", ilist.GetImage("gridlines"), "Toggle Gridlines", wxITEM_CHECK);
-	tileset_tb->AddTool(ID_TILESET_ALPHA, "Toggle Alpha", ilist.GetImage("alpha"), "Toggle Gridlines", wxITEM_CHECK);
-	tileset_tb->AddTool(ID_TILESET_TILE_NUMBERS, "Toggle Tile Numbers", ilist.GetImage("tile_nums"), "Toggle Gridlines", wxITEM_CHECK);
+	tileset_tb->AddTool(ID_TILESET_ALPHA, "Toggle Alpha", ilist.GetImage("alpha"), "Toggle Alpha", wxITEM_CHECK);
+	tileset_tb->AddTool(ID_TILESET_TILE_NUMBERS, "Toggle Tile Numbers", ilist.GetImage("tile_nums"), "Toggle Tile Numbers", wxITEM_CHECK);
 	tileset_tb->AddLabel(wxID_ANY, "Zoom:");
 	tileset_tb->AddControl(m_tileset_zoomslider, "Zoom");
 	AddToolbar(m_mgr, *tileset_tb, "Tileset", "Tileset Tools", wxAuiPaneInfo().ToolbarPane().Top().Row(1).Position(2));
+
+	// Check items with the exclusivity managed in UpdateUI, matching the tileset editor's
+	// tools toolbar: wxAuiToolBar cannot untoggle a radio item programmatically.
+	wxAuiToolBar* tools_tb = new wxAuiToolBar(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_DEFAULT_STYLE | wxAUI_TB_VERTICAL);
+	tools_tb->SetToolBitmapSize(wxSize(16, 16));
+	tools_tb->AddTool(ID_SELECT, "Select", ilist.GetImage("mouse"), "Select", wxITEM_CHECK);
+	tools_tb->AddTool(ID_BOX_SELECT, "Select Cells", ilist.GetImage("select_rect"),
+		"Select Cells (drag to move, Shift+drag to copy, Ctrl+drag to stamp, Ctrl+C/X/V, Ctrl+H/E/P to toggle flips/priority)", wxITEM_CHECK);
+	tools_tb->AddTool(ID_PENCIL, "Pencil", ilist.GetImage("pencil"), "Pencil", wxITEM_CHECK);
+	tools_tb->AddTool(ID_LINE, "Draw Line", ilist.GetImage("line"), "Draw Line", wxITEM_CHECK);
+	tools_tb->AddTool(ID_RECT_FILLED, "Draw Filled Rectangle", ilist.GetImage("rect_filled"), "Draw Filled Rectangle", wxITEM_CHECK);
+	tools_tb->AddTool(ID_RECT_OUTLINE, "Draw Outlined Rectangle", ilist.GetImage("rect_outline"), "Draw Outlined Rectangle", wxITEM_CHECK);
+	tools_tb->AddTool(ID_CIRCLE_FILLED, "Draw Filled Circle", ilist.GetImage("circle_filled"), "Draw Filled Circle", wxITEM_CHECK);
+	tools_tb->AddTool(ID_CIRCLE_OUTLINE, "Draw Outlined Circle", ilist.GetImage("circle_outline"), "Draw Outlined Circle", wxITEM_CHECK);
+	tools_tb->AddTool(ID_FILL, "Fill", ilist.GetImage("fill"), "Fill", wxITEM_CHECK);
+	AddToolbar(m_mgr, *tools_tb, "Tools", "Tools", wxAuiPaneInfo().ToolbarPane().Left().Row(1).Position(1));
 	
 	InitCombos();
 	UpdateUI();
@@ -609,6 +714,11 @@ void Map2DEditorFrame::InitMenu(wxMenuBar& menu, ImageList& ilist) const
 
 void Map2DEditorFrame::OnMenuClick(wxMenuEvent& evt)
 {
+	if (!m_map)
+	{
+		evt.Skip();
+		return;
+	}
 	switch (evt.GetId())
 	{
 	case ID_FILE_EXPORT_BIN:
@@ -619,6 +729,9 @@ void Map2DEditorFrame::OnMenuClick(wxMenuEvent& evt)
 		break;
 	case ID_FILE_EXPORT_PNG:
 		OnExportPng();
+		break;
+	case ID_FILE_IMPORT_MAP_PNG:
+		OnImportPng();
 		break;
 	case ID_FILE_IMPORT_BIN:
 		OnImportBin();
@@ -647,10 +760,19 @@ void Map2DEditorFrame::OnMenuClick(wxMenuEvent& evt)
 	case ID_TOOLS_TILESET_TOOLBAR:
 		SetToolbarVisibility("Tileset", !IsToolbarVisible("Tileset"));
 		break;
+	case ID_TOOLS_TOOLS_TOOLBAR:
+		SetToolbarVisibility("Tools", !IsToolbarVisible("Tools"));
+		break;
+	case ID_EDIT_UNDO:
+		m_mapedit->Undo();
+		break;
+	case ID_EDIT_REDO:
+		m_mapedit->Redo();
+		break;
 	case ID_INSERT_ROW_BEFORE:
 		if (m_mapedit->IsSelectionValid())
 		{
-			m_mapedit->InsertRow(m_mapedit->GetSelection().y);
+			if (!m_mapedit->InsertRow(m_mapedit->GetSelection().y)) break;
 			auto sel = m_mapedit->GetSelection();
 			sel.y++;
 			m_mapedit->SetSelection(sel);
@@ -671,7 +793,7 @@ void Map2DEditorFrame::OnMenuClick(wxMenuEvent& evt)
 	case ID_INSERT_COLUMN_BEFORE:
 		if (m_mapedit->IsSelectionValid())
 		{
-			m_mapedit->InsertColumn(m_mapedit->GetSelection().x);
+			if (!m_mapedit->InsertColumn(m_mapedit->GetSelection().x)) break;
 			auto sel = m_mapedit->GetSelection();
 			sel.x++;
 			m_mapedit->SetSelection(sel);
@@ -690,34 +812,40 @@ void Map2DEditorFrame::OnMenuClick(wxMenuEvent& evt)
 		}
 		break;
 	case ID_HFLIP_TILE:
-		if (m_mapedit->IsSelectionValid())
-		{
-			auto tile = m_mapedit->GetSelectedTile();
-			tile.Attributes().toggleAttribute(TileAttributes::Attribute::ATTR_HFLIP);
-			m_mapedit->SetSelectedTile(tile);
-		}
-		break;
 	case ID_VFLIP_TILE:
-		if (m_mapedit->IsSelectionValid())
-		{
-			auto tile = m_mapedit->GetSelectedTile();
-			tile.Attributes().toggleAttribute(TileAttributes::Attribute::ATTR_VFLIP);
-			m_mapedit->SetSelectedTile(tile);
-		}
-		break;
 	case ID_TOGGLE_TILE_PRIORITY:
-		if (m_mapedit->IsSelectionValid())
-		{
-			auto tile = m_mapedit->GetSelectedTile();
-			tile.Attributes().toggleAttribute(TileAttributes::Attribute::ATTR_PRIORITY);
-			m_mapedit->SetSelectedTile(tile);
-		}
+	{
+		// Match the keyboard shortcuts, including transforming the brush in draw mode.
+		const int key = evt.GetId() == ID_HFLIP_TILE ? 'H' : evt.GetId() == ID_VFLIP_TILE ? 'V' : 'P';
+		m_mapedit->HandleKeyDown(key, wxMOD_NONE);
 		break;
+	}
 	case ID_SELECT:
 		m_mapedit->SetMode(Map2DEditor::Mode::SELECT);
 		break;
+	case ID_BOX_SELECT:
+		m_mapedit->SetMode(Map2DEditor::Mode::BOX_SELECT);
+		break;
 	case ID_PENCIL:
 		m_mapedit->SetMode(Map2DEditor::Mode::PENCIL);
+		break;
+	case ID_LINE:
+		m_mapedit->SetMode(Map2DEditor::Mode::LINE);
+		break;
+	case ID_RECT_FILLED:
+		m_mapedit->SetMode(Map2DEditor::Mode::RECTANGLE_FILLED);
+		break;
+	case ID_RECT_OUTLINE:
+		m_mapedit->SetMode(Map2DEditor::Mode::RECTANGLE_OUTLINE);
+		break;
+	case ID_CIRCLE_FILLED:
+		m_mapedit->SetMode(Map2DEditor::Mode::CIRCLE_FILLED);
+		break;
+	case ID_CIRCLE_OUTLINE:
+		m_mapedit->SetMode(Map2DEditor::Mode::CIRCLE_OUTLINE);
+		break;
+	case ID_FILL:
+		m_mapedit->SetMode(Map2DEditor::Mode::FILL);
 		break;
 	case ID_TILESET_ALPHA:
 		m_tileset->SetAlphaEnabled(!m_tileset->GetAlphaEnabled());
@@ -743,6 +871,7 @@ void Map2DEditorFrame::ClearMenu(wxMenuBar& menu) const
 	m_palette_select = nullptr;
 	m_tileset_select = nullptr;
 	m_zoomslider = nullptr;
+	m_tileset_zoomslider = nullptr;
 	EditorFrame::ClearMenu(menu);
 }
 
@@ -751,6 +880,7 @@ void Map2DEditorFrame::UpdateUI() const
 	CheckMenuItem(ID_TOOLS_TILES, IsPaneVisible(m_tileset));
 	CheckMenuItem(ID_TOOLS_TILEMAP_TOOLBAR, IsToolbarVisible("Tilemap"));
 	CheckMenuItem(ID_TOOLS_TILESET_TOOLBAR, IsToolbarVisible("Tileset"));
+	CheckMenuItem(ID_TOOLS_TOOLS_TOOLBAR, IsToolbarVisible("Tools"));
 	if (m_mapedit != nullptr)
 	{
 		CheckMenuItem(ID_VIEW_TOGGLE_ALPHA, !m_mapedit->GetAlphaEnabled());
@@ -759,14 +889,32 @@ void Map2DEditorFrame::UpdateUI() const
 		CheckToolbarItem("Tilemap", ID_TOGGLE_GRIDLINES, m_mapedit->GetBordersEnabled());
 		CheckMenuItem(ID_VIEW_TOGGLE_TILE_NOS, m_mapedit->GetTileNumbersEnabled());
 		CheckToolbarItem("Tilemap", ID_TOGGLE_TILE_NUMBERS, m_mapedit->GetTileNumbersEnabled());
-		switch (m_mapedit->GetMode())
-		{
-		case Map2DEditor::Mode::SELECT:
-			CheckToolbarItem("Tilemap", ID_SELECT, true);
-			break;
-		case Map2DEditor::Mode::PENCIL:
-			CheckToolbarItem("Tilemap", ID_PENCIL, true);
-		}
+		EnableMenuItem(ID_EDIT_UNDO, m_mapedit->CanUndo());
+		EnableMenuItem(ID_EDIT_REDO, m_mapedit->CanRedo());
+		EnableToolbarItem("Tilemap", ID_EDIT_UNDO, m_mapedit->CanUndo());
+		EnableToolbarItem("Tilemap", ID_EDIT_REDO, m_mapedit->CanRedo());
+		const bool selected = m_mapedit->IsSelectionValid();
+		const int width = m_mapedit->GetTilemapWidth();
+		const int height = m_mapedit->GetTilemapHeight();
+		const bool addRow = selected && m_mapedit->CanResize(width, height + 1);
+		const bool addColumn = selected && m_mapedit->CanResize(width + 1, height);
+		EnableToolbarItem("Tilemap", ID_INSERT_ROW_BEFORE, addRow);
+		EnableToolbarItem("Tilemap", ID_INSERT_ROW_AFTER, addRow);
+		EnableToolbarItem("Tilemap", ID_DELETE_ROW, selected && m_mapedit->GetTilemapHeight() > 1);
+		EnableToolbarItem("Tilemap", ID_INSERT_COLUMN_BEFORE, addColumn);
+		EnableToolbarItem("Tilemap", ID_INSERT_COLUMN_AFTER, addColumn);
+		EnableToolbarItem("Tilemap", ID_DELETE_COLUMN, selected && m_mapedit->GetTilemapWidth() > 1);
+		// Mode buttons live on the Tools toolbar as check items, with exclusivity here.
+		const auto mode = m_mapedit->GetMode();
+		CheckToolbarItem("Tools", ID_SELECT, mode == Map2DEditor::Mode::SELECT);
+		CheckToolbarItem("Tools", ID_BOX_SELECT, mode == Map2DEditor::Mode::BOX_SELECT);
+		CheckToolbarItem("Tools", ID_PENCIL, mode == Map2DEditor::Mode::PENCIL);
+		CheckToolbarItem("Tools", ID_LINE, mode == Map2DEditor::Mode::LINE);
+		CheckToolbarItem("Tools", ID_RECT_FILLED, mode == Map2DEditor::Mode::RECTANGLE_FILLED);
+		CheckToolbarItem("Tools", ID_RECT_OUTLINE, mode == Map2DEditor::Mode::RECTANGLE_OUTLINE);
+		CheckToolbarItem("Tools", ID_CIRCLE_FILLED, mode == Map2DEditor::Mode::CIRCLE_FILLED);
+		CheckToolbarItem("Tools", ID_CIRCLE_OUTLINE, mode == Map2DEditor::Mode::CIRCLE_OUTLINE);
+		CheckToolbarItem("Tools", ID_FILL, mode == Map2DEditor::Mode::FILL);
 	}
 	if (m_tileset != nullptr)
 	{
@@ -779,7 +927,7 @@ void Map2DEditorFrame::UpdateUI() const
 	{
 		m_tileset_select->SetStringSelection(m_tiles->GetName());
 	}
-	if (m_tiles != nullptr && m_palette_select != nullptr)
+	if (m_palette != nullptr && m_palette_select != nullptr)
 	{
 		m_palette_select->SetStringSelection(m_palette->GetName());
 	}
@@ -800,15 +948,15 @@ void Map2DEditorFrame::RefreshProperties(wxPropertyGridManager& props) const
 		props.GetGrid()->SetPropertyValue("N", wxString(m_map->GetName()));
 		props.GetGrid()->SetPropertyValue("SA", wxString(StrPrintf("0x%06X", m_map->GetStartAddress())));
 		props.GetGrid()->SetPropertyValue("EA", wxString(StrPrintf("0x%06X", m_map->GetOrigEndAddress())));
-		props.GetGrid()->SetPropertyValue("OS", wxString(StrPrintf("%d bytes", m_map->GetOrigDataLength())));
+		props.GetGrid()->SetPropertyValue("OS", wxString(StrPrintf("%u bytes", m_map->GetOrigDataLength())));
 		props.GetGrid()->SetPropertyValue("FN", wxString(m_map->GetFilename().string()));
-		props.GetGrid()->SetPropertyValue("US", wxString(StrPrintf("%d bytes", m_map->GetOrigData()->GetWidth() * m_map->GetOrigData()->GetHeight() * sizeof(uint16_t))));
-		props.GetGrid()->SetPropertyValue("#", wxString(StrPrintf("%d", m_map->GetOrigData()->GetWidth() * m_map->GetOrigData()->GetHeight())));
-		props.GetGrid()->SetPropertyValue("W", wxString(StrPrintf("%d", m_map->GetData()->GetWidth())));
-		props.GetGrid()->SetPropertyValue("H", wxString(StrPrintf("%d", m_map->GetData()->GetHeight())));
-		props.GetGrid()->SetPropertyValue("L", wxString(StrPrintf("%d", m_map->GetData()->GetLeft())));
-		props.GetGrid()->SetPropertyValue("To", wxString(StrPrintf("%d", m_map->GetData()->GetTop())));
-		props.GetGrid()->SetPropertyValue("B", wxString(StrPrintf("0x%04X", m_map->GetData()->GetBase())));
+		props.GetGrid()->SetPropertyValue("US", wxString(StrPrintf("%zu bytes", m_map->GetData()->GetWidth() * m_map->GetData()->GetHeight() * sizeof(uint16_t))));
+		props.GetGrid()->SetPropertyValue("#", wxString(StrPrintf("%zu", m_map->GetData()->GetWidth() * m_map->GetData()->GetHeight())));
+		props.GetGrid()->SetPropertyValue("W", wxString(StrPrintf("%zu", m_map->GetData()->GetWidth())));
+		props.GetGrid()->SetPropertyValue("H", wxString(StrPrintf("%zu", m_map->GetData()->GetHeight())));
+		props.GetGrid()->SetPropertyValue("L", wxString(StrPrintf("%zu", m_map->GetData()->GetLeft())));
+		props.GetGrid()->SetPropertyValue("To", wxString(StrPrintf("%zu", m_map->GetData()->GetTop())));
+		props.GetGrid()->SetPropertyValue("B", wxString(StrPrintf("0x%04X", m_map->GetBase())));
 
 		switch (m_map->GetData()->GetCompression())
 		{
@@ -832,8 +980,8 @@ void Map2DEditorFrame::RefreshProperties(wxPropertyGridManager& props) const
 	{
 		props.GetGrid()->GetProperty("T")->SetChoices(m_tileset_list);
 		props.GetGrid()->SetPropertyValue("T", wxString(m_tiles->GetName()));
-		props.GetGrid()->SetPropertyValue("TW", wxString::Format("%lu", m_tiles->GetData()->GetTileWidth()));
-		props.GetGrid()->SetPropertyValue("TH", wxString::Format("%lu", m_tiles->GetData()->GetTileHeight()));
+		props.GetGrid()->SetPropertyValue("TW", wxString::Format("%zu", m_tiles->GetData()->GetTileWidth()));
+		props.GetGrid()->SetPropertyValue("TH", wxString::Format("%zu", m_tiles->GetData()->GetTileHeight()));
 	}
 }
 
@@ -843,7 +991,7 @@ void Map2DEditorFrame::OnExportBin()
 	wxFileDialog fd(this, _("Export Map As Binary"), "", default_file, "RLE Compressed Tilemap (*.rle)|*.rle|LZ77 Compressed Tilemap (*.lz77)|*.lz77|Uncompressed Tilemap (*.bin)|*.bin|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
 	if (fd.ShowModal() != wxID_CANCEL)
 	{
-		ExportBin(fd.GetPath().ToStdString());
+		if (!ExportBin(fd.GetPath().ToStdString())) wxLogError("Could not write the tilemap file.");
 	}
 }
 
@@ -853,7 +1001,7 @@ void Map2DEditorFrame::OnExportPng()
 	wxFileDialog fd(this, _("Export Map As PNG"), "", default_file, "PNG Image (*.png)|*.png|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
 	if (fd.ShowModal() != wxID_CANCEL)
 	{
-		ExportPng(fd.GetPath().ToStdString());
+		if (!ExportPng(fd.GetPath().ToStdString())) wxLogError("Could not write the tilemap file.");
 	}
 }
 
@@ -863,7 +1011,7 @@ void Map2DEditorFrame::OnExportCsv()
 	wxFileDialog fd(this, _("Export Map As CSV"), "", default_file, "CSV File (*.csv)|*.csv|All Files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
 	if (fd.ShowModal() != wxID_CANCEL)
 	{
-		ExportCsv(fd.GetPath().ToStdString());
+		if (!ExportCsv(fd.GetPath().ToStdString())) wxLogError("Could not write the tilemap file.");
 	}
 }
 
@@ -872,38 +1020,65 @@ void Map2DEditorFrame::OnImportBin()
 	wxFileDialog fd(this, _("Import Map From Binary"), "", "", "Map Files (*.bin, *.rle, *.lz77)|*.bin;*.rle;*.lz77"
 		"|RLE Compressed Tilemap (*.rle)|*.rle|LZ77 Compressed Tilemap (*.lz77)|*.lz77|Uncompressed Tilemap (*.bin)"
 		"|*.bin|All Files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() != wxID_OK) return;
+	const auto path = fd.GetPath().ToStdString();
+	auto prompt = [this](const wxString& label, unsigned long& value, bool base)
 	{
-		std::string path = fd.GetPath().ToStdString();
-		uint32_t base, width, height;
-		std::string input = wxGetTextFromUser("Enter Tilemap Base", "Import Tilemap", "0x0100", this).ToStdString();
-		StrToInt(input, base);
-		if (Tilemap2D::FromFileExtension(path) == Tilemap2D::Compression::NONE)
-		{
-			input = wxGetTextFromUser("Enter Tilemap Width", "Import Tilemap", "40", this).ToStdString();
-			StrToInt(input, width);
-			input = wxGetTextFromUser("Enter Tilemap Height", "Import Tilemap", "3", this).ToStdString();
-			StrToInt(input, height);
-			ImportBin(path, base & 0xFFFF, width, height);
-		}
-		else
-		{
-			ImportBin(path, base & 0xFFFF);
-		}
-	}
-	m_mapedit->RedrawAll();
-	FireEvent(EVT_PROPERTIES_UPDATE);
+		wxString input = wxGetTextFromUser(label, "Import Tilemap",
+			wxString::Format(base ? "0x%04lX" : "%lu", value), this);
+		if (input.empty()) return false;
+		if (input.ToULong(&value, base ? 0 : 10) && value <= 0xFFFF && (base || value)) return true;
+		wxLogError("Invalid tilemap value.");
+		return false;
+	};
+	unsigned long base = m_map->GetBase();
+	unsigned long width = m_map->GetData()->GetWidth();
+	unsigned long height = m_map->GetData()->GetHeight();
+	if (!prompt("Enter Tilemap Base", base, true)) return;
+	if (Tilemap2D::FromFileExtension(path) == Tilemap2D::Compression::NONE &&
+	    (!prompt("Enter Tilemap Width", width, false) || !prompt("Enter Tilemap Height", height, false))) return;
+	if (!ImportBin(path, base, width, height))
+		wxLogError("Cannot import tilemap. Check the file format and dimensions.");
 }
 
 void Map2DEditorFrame::OnImportCsv()
 {
 	wxFileDialog fd(this, _("Import Map From CSV"), "", "", "CSV File (*.csv)|*.csv|All Files (*.*)|*.*",
 		wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	if (fd.ShowModal() != wxID_CANCEL)
+	if (fd.ShowModal() == wxID_OK && !ImportCsv(fd.GetPath().ToStdString()))
+		wxLogError("Cannot import tilemap. Check the CSV header, tile values and row lengths.");
+}
+
+void Map2DEditorFrame::OnImportPng()
+{
+	const wxString title = "Import 2D Image from Indexed PNG";
+	wxFileDialog file(this, title, "", "", "PNG images (*.png)|*.png;*.PNG|All files (*.*)|*.*",
+		wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+	if (file.ShowModal() != wxID_OK) return;
+
+	try
 	{
-		std::string path = fd.GetPath().ToStdString();
-		ImportCsv(path);
+		auto result = IndexedMapImport::Build(ImageBuffer::ReadIndexedPNG(file.GetPath().ToStdString()),
+			*m_map->GetData(), *m_tiles->GetData());
+		auto palette = TilesetImportDialog::ConfirmMap(this, *m_gd, result.image, result.tiles,
+			*m_tiles, m_palette, result.encodedSize);
+		if (!palette) return;
+
+		// Keep the shared entries alive so all views see the new artwork and layout.
+		*m_tiles->GetData() = result.tiles;
+		if (auto font = std::dynamic_pointer_cast<EndCreditFontEntry>(m_tiles))
+		{
+			for (size_t i = 0; i < result.tiles.GetTileCount(); ++i)
+				font->SetGlyphWidth(i, static_cast<uint8_t>(result.tiles.GetTileWidth()));
+		}
+		m_tileset->Open(m_tiles->GetData());
+		m_tileset->SelectTile(0);
+		m_mapedit->ReplaceMap(std::move(result.map));
+		SetActivePalette(palette->GetName());
+		InitCombos();
 	}
-	m_mapedit->RedrawAll();
-	FireEvent(EVT_PROPERTIES_UPDATE);
+	catch (const std::exception& e)
+	{
+		wxMessageBox(wxString::FromUTF8(e.what()), title, wxOK | wxICON_ERROR, this);
+	}
 }

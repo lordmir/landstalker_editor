@@ -17,13 +17,12 @@ public:
 		DOORS
 	};
 	TileSwapDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std::shared_ptr<Landstalker::GameData> gd);
-	virtual ~TileSwapDialog();
+	bool HasChanges() const;
 
 	void CommitAll();
 	void AddToCurrentList();
 	void DeleteFromCurrentList();
-	void MoveSelectedUpCurrentList();
-	void MoveSelectedDownCurrentList();
+	void MoveSelected(int delta);
 	void SetPage(PageType p);
 	void SelectRow(int row);
 	PageType GetLastPage() const;
@@ -37,13 +36,6 @@ private:
 
 	PageType GetSelectedTab() const;
 
-	void OnTabChange(wxBookCtrlEvent& e);
-	void OnOK(wxCommandEvent& evt);
-	void OnCancel(wxCommandEvent& evt);
-	void OnAdd(wxCommandEvent& evt);
-	void OnDelete(wxCommandEvent& evt);
-	void OnMoveUp(wxCommandEvent& evt);
-	void OnMoveDown(wxCommandEvent& evt);
 	void OnKeyPress(wxKeyEvent& evt);
 
 	std::shared_ptr<Landstalker::GameData> m_gd;

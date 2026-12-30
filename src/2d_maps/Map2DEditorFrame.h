@@ -9,7 +9,6 @@ class Map2DEditorFrame : public EditorFrame
 {
 public:
 	Map2DEditorFrame(wxWindow* parent, ImageList* imglst);
-	virtual ~Map2DEditorFrame();
 
 	void Open(const std::string& map_name);
 
@@ -18,8 +17,6 @@ public:
 
 	void SetActivePalette(const std::string& name);
 	void SetTileset(const std::string& name);
-	void SetDrawTile(const Landstalker::Tile& tile);
-	void Redraw();
 	void RedrawTiles(int index = -1) const;
 
 	bool ExportBin(const std::string& filename) const;
@@ -28,16 +25,15 @@ public:
 	bool ImportBin(const std::string& filename, uint16_t base, int width = 0, int height = 0) const;
 	bool ImportCsv(const std::string& filename) const;
 private:
-	enum class State
-	{
-		SELECT,
-		PENCIL
-	};
 	void OnZoomChange(wxCommandEvent& evt);
 	void OnTilesetZoomChange(wxCommandEvent& evt);
 	void OnTileChanged(wxCommandEvent& evt);
 	void OnTileHovered(wxCommandEvent& evt);
+	void OnTilePicked(wxCommandEvent& evt);
+	void OnKeyPress(wxKeyEvent& evt);
+	void CycleDrawTile(int delta);
 	void OnTileSelect(wxCommandEvent& evt);
+	void OnMapChanged(wxCommandEvent& evt);
 	void OnTileEditRequested(wxCommandEvent& evt);
 	void OnTilesetSelect(wxCommandEvent& evt);
 	void OnPaletteSelect(wxCommandEvent& evt);
@@ -60,9 +56,9 @@ private:
 	void OnExportCsv();
 	void OnImportBin();
 	void OnImportCsv();
+	void OnImportPng();
 
 	mutable wxAuiManager m_mgr;
-	std::string m_title;
 	TilesetEditor* m_tileset;
 	Map2DEditor* m_mapedit;
 	mutable wxSlider* m_zoomslider;
@@ -75,7 +71,6 @@ private:
 	std::shared_ptr<Landstalker::Tilemap2DEntry> m_map;
 	std::shared_ptr<Landstalker::TilesetEntry> m_tiles;
 	std::shared_ptr<Landstalker::PaletteEntry> m_palette;
-	Landstalker::Tile m_tile;
 	int m_zoom;
 
 	wxDECLARE_EVENT_TABLE();

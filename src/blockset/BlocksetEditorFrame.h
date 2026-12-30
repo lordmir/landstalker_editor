@@ -17,11 +17,11 @@ class BlocksetEditorFrame : public EditorFrame
 {
 public:
 	BlocksetEditorFrame(wxWindow* parent, ImageList* imglst);
-	~BlocksetEditorFrame();
+	~BlocksetEditorFrame() override;
 
 	void Open(const std::string& blockset_name);
-	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
-	virtual void ClearGameData();
+	void SetGameData(std::shared_ptr<Landstalker::GameData> gd) override;
+	void ClearGameData() override;
 
 	void SetActivePalette(const std::string& name);
 	void SetDrawTile(const Landstalker::Tile& tile);
@@ -34,43 +34,45 @@ public:
 	void ImportBin(const std::string& filename);
 	void ImportCsv(const std::string& filename);
 private:
-	virtual void InitProperties(wxPropertyGridManager& props) const;
+	void InitProperties(wxPropertyGridManager& props) const override;
 	void RefreshProperties(wxPropertyGridManager& props) const;
-	virtual void UpdateProperties(wxPropertyGridManager& props) const;
-	virtual void OnPropertyChange(wxPropertyGridEvent& evt);
+	void UpdateProperties(wxPropertyGridManager& props) const override;
+	void OnPropertyChange(wxPropertyGridEvent& evt) override;
 	void InitPaletteList() const;
 
 	void OnZoomChange(wxCommandEvent& evt);
 	void OnButtonClicked(wxCommandEvent& evt);
 	void OnPaletteSelect(wxCommandEvent& evt);
 	void OnBlockSelect(wxCommandEvent& evt);
+	void OnBlockHover(wxCommandEvent& evt);
 	void OnTileSelect(wxCommandEvent& evt);
 	void OnKeyPress(wxKeyEvent& evt);
-	void ProcessEvent(int id);
-	virtual void UpdateUI() const override;
+	void CycleDrawTile(int delta);
+	void ApplyImport(Landstalker::Blockset blocks);
+	void RunCommand(int id);
+	void UpdateUI() const override;
 
-	virtual void InitStatusBar(wxStatusBar& status) const;
+	void InitStatusBar(wxStatusBar& status) const override;
+	void UpdateStatusBar(wxStatusBar& status, wxCommandEvent& evt) const override;
 
-	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
-	virtual void OnMenuClick(wxMenuEvent& evt);
-	virtual void ClearMenu(wxMenuBar& menu) const;
+	void InitMenu(wxMenuBar& menu, ImageList& ilist) const override;
+	void OnMenuClick(wxMenuEvent& evt) override;
+	void ClearMenu(wxMenuBar& menu) const override;
 
+	void ShowBlocksetManagerDialog();
 	void OnExportBin();
 	void OnExportPng();
 	void OnExportCsv();
 	void OnImportBin();
 	void OnImportCsv();
 
-	void FireUpdateStatusEvent(const std::string& data, int pane = 0);
 
 	BlocksetEditorCtrl* m_editor = nullptr;
 	TilesetEditor* m_tileset = nullptr;
 	mutable wxAuiManager m_mgr;
-	std::string m_title;
 	std::shared_ptr<Landstalker::BlocksetEntry> m_blocks = nullptr;
 	std::shared_ptr<Landstalker::TilesetEntry> m_tiles = nullptr;
 	std::shared_ptr<Landstalker::PaletteEntry> m_palette = nullptr;
-	int m_zoom = 1;
 
 	std::optional<Landstalker::Tile> m_tileclipboard;
 	std::optional<Landstalker::MapBlock> m_blockclipboard;

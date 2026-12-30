@@ -77,6 +77,7 @@ void AnimationControlFrame::MoveDown()
 
 void AnimationControlFrame::OpenElement()
 {
+	Select();
 }
 
 std::wstring AnimationControlFrame::MakeLabel(int index) const
@@ -88,7 +89,11 @@ std::wstring AnimationControlFrame::MakeLabel(int index) const
 	return m_anims.at(index).ToStdWstring();
 }
 
-bool AnimationControlFrame::HandleKeyPress(unsigned int /*key*/, unsigned int /*modifiers*/)
+bool AnimationControlFrame::HandleKeyPress(unsigned int key, unsigned int modifiers)
 {
+	if (modifiers != wxMOD_NONE) return false;
+	if (key == WXK_DELETE) Delete();
+	else if (key == WXK_INSERT) Add();
+	else return false;
 	return true;
 }

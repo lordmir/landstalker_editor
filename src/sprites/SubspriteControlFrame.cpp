@@ -62,6 +62,7 @@ void SubspriteControlFrame::MoveDown()
 
 void SubspriteControlFrame::OpenElement()
 {
+	Select();
 }
 
 std::wstring SubspriteControlFrame::MakeLabel(int index) const
@@ -70,7 +71,11 @@ std::wstring SubspriteControlFrame::MakeLabel(int index) const
 		m_subsprites[index].y, m_subsprites[index].w, m_subsprites[index].h, m_subsprites[index].tile_idx);
 }
 
-bool SubspriteControlFrame::HandleKeyPress(unsigned int /*key*/, unsigned int /*modifiers*/)
+bool SubspriteControlFrame::HandleKeyPress(unsigned int key, unsigned int modifiers)
 {
+	if (modifiers != wxMOD_NONE) return false;
+	if (key == WXK_DELETE) Delete();
+	else if (key == WXK_INSERT) Add();
+	else return false;
 	return true;
 }
