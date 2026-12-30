@@ -10,6 +10,7 @@
 #include <landstalker/main/GameData.h>
 #include <script/ScriptTableTreeEditorCtrl.h>
 
+class LookupChoiceControl;
 class wxListBox;
 class wxButton;
 class wxCheckBox;
@@ -17,6 +18,14 @@ class wxSpinCtrl;
 class wxSpinCtrlDouble;
 class wxStaticText;
 class wxPanel;
+
+// Both surfaces reserve choice zero for an absent setting.
+namespace RoomShopSettings
+{
+	wxArrayString SaleFlags();
+	wxArrayString Locations(const Landstalker::StringData& strings);
+	void SetMapString(Landstalker::StringData& strings, uint16_t room, uint8_t id);
+}
 
 // Focused shop editor for one room, launched from the room editor (overlay link / toolbar). The left
 // pane lists the room's shop entry (Shop.room == room) and its custom item handlers (Item.shop ==
@@ -53,6 +62,10 @@ private:
 	std::shared_ptr<Landstalker::GameData> m_gd;
 	int m_room;
 	std::vector<Entry> m_entries;              // parallel to the list rows
+
+	LookupChoiceControl* m_sale_flag = nullptr;
+	LookupChoiceControl* m_map_string = nullptr;
+	LookupChoiceControl* m_save_string = nullptr;
 
 	wxListBox* m_list = nullptr;
 	wxButton* m_add_shop = nullptr;

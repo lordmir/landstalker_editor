@@ -45,8 +45,42 @@ namespace
 	}
 }
 
+wxArrayString RoomShopSettings::SaleFlags()
+{
+	wxArrayString choices;
+	choices.reserve(2049);
+	choices.Add("<NONE>");
+	for (int id = 0; id < 2048; ++id)
+		choices.Add(Landstalker::ScriptData::GetFlagDisplayName(id));
+	return choices;
+}
+
+wxArrayString RoomShopSettings::Locations(const Landstalker::StringData& strings)
+{
+	wxArrayString choices;
+	choices.Add("<NONE>");
+	// The game indexes the combined item and menu string table with one byte.
+	// Include the ID so identical names remain distinct in the searchable list.
+	const auto items = strings.GetItemNameCount();
+	const auto count = std::min<std::size_t>(items + strings.GetMenuStrCount(), 0xFF);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		const wxString text(i < items ? strings.GetItemName(i) : strings.GetMenuStr(i - items));
+		choices.Add(wxString::Format("[%02X] %s", static_cast<unsigned>(i), text));
+	}
+	return choices;
+}
+
+void RoomShopSettings::SetMapString(Landstalker::StringData& strings, uint16_t room, uint8_t id)
+{
+	if (strings.GetMapLocation(room) == id) return;
+	// 0xFF means no position and is rejected when adding a location.
+	const auto position = strings.GetMapPosition(room);
+	strings.SetMapLocation(room, id, position == 0xFF ? 0 : position);
+}
+
 RoomShopDialog::RoomShopDialog(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd, int room)
-	: wxDialog(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(820, 560),
+	: wxDialog(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(900, 640),
 		wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
 	m_gd(std::move(gd)),
 	m_room(room)
@@ -60,6 +94,57 @@ RoomShopDialog::RoomShopDialog(wxWindow* parent, std::shared_ptr<Landstalker::Ga
 	SetTitle(wxString::Format("Shop - Room %d %s", room, name));
 
 	auto* sizer = new wxBoxSizer(wxVERTICAL);
+	// Room metadata is independent of the selected script and of assembly support.
+	if (m_gd && m_gd->GetRoomData() && room >= 0 && room < static_cast<int>(m_gd->GetRoomData()->GetRoomCount()))
+	{
+		const auto rooms = m_gd->GetRoomData();
+		const auto strings = m_gd->GetStringData();
+		const auto id = static_cast<uint16_t>(room);
+		auto* fields = new wxFlexGridSizer(4, FromDIP(5), FromDIP(8));
+		fields->AddGrowableCol(1);
+		fields->AddGrowableCol(3);
+		auto* shop = new wxCheckBox(this, wxID_ANY, "Enable Shop Script Events");
+		shop->SetValue(rooms->IsShop(id));
+		shop->Bind(wxEVT_CHECKBOX, [rooms, id](wxCommandEvent& event) { rooms->SetShop(id, event.IsChecked()); });
+		fields->Add(shop, 0, wxALIGN_CENTER_VERTICAL);
+		fields->AddSpacer(0);
+
+		auto add_choice = [this, fields](const wxString& label, const wxArrayString& choices,
+			int selection, auto apply)
+		{
+			fields->Add(new wxStaticText(this, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+			auto* control = new LookupChoiceControl(this, wxID_ANY, wxEmptyString, choices);
+			if (selection < static_cast<int>(choices.size()))
+				control->SetSelection(selection);
+			else
+				control->ChangeValue(wxString::Format("[%d] (unavailable)", selection - 1));
+			control->Bind(wxEVT_CHOICE, [apply](wxCommandEvent& event) {
+				if (event.GetInt() >= 0) apply(event.GetInt() - 1);
+			});
+			fields->Add(control, 1, wxEXPAND);
+			return control;
+		};
+		const auto locations = strings ? RoomShopSettings::Locations(*strings) : wxArrayString();
+		if (strings)
+		{
+			const auto map = strings->GetMapLocation(id);
+			m_map_string = add_choice("Island Location String", locations, map == 0xFF ? 0 : map + 1,
+				[strings, id](int value) { RoomShopSettings::SetMapString(*strings, id, static_cast<uint8_t>(value)); });
+		}
+		const auto flag = rooms->GetLifestockSaleFlag(id);
+		m_sale_flag = add_choice("Lifestock Sale Flag", RoomShopSettings::SaleFlags(),
+			flag == 0xFFFF ? 0 : flag + 1, [rooms, id](int value) {
+				if (value < 0) rooms->ClearLifestockSaleFlag(id);
+				else rooms->SetLifestockSaleFlag(id, static_cast<uint16_t>(value));
+			});
+		if (strings)
+		{
+			const auto save = strings->GetSaveLocation(id);
+			m_save_string = add_choice("Save Location String", locations, save == 0xFF ? 0 : save + 1,
+				[strings, id](int value) { strings->SetSaveLocation(id, static_cast<uint8_t>(value)); });
+		}
+		sizer->Add(fields, 0, wxEXPAND | wxALL, FromDIP(8));
+	}
 	auto* top = new wxBoxSizer(wxHORIZONTAL);
 
 	// Left: the room's shop + custom item entries, with add/remove.
@@ -109,11 +194,11 @@ RoomShopDialog::RoomShopDialog(wxWindow* parent, std::shared_ptr<Landstalker::Ga
 	// The tree builder traverses all four script tables and their function pools.
 	// ROM-only projects can provide the records without assembly functions.
 	auto sd = m_gd ? m_gd->GetScriptData() : nullptr;
-	m_can_edit_scripts = sd && sd->GetShopTable() && sd->GetItemTable() &&
+	m_can_edit_scripts = sd && sd->HasTables() && sd->GetShopTablesError().empty() && sd->GetShopTable() && sd->GetItemTable() &&
 		sd->GetCharTable() && sd->GetCutsceneTable() && sd->GetShopFuncs() &&
 		sd->GetItemFuncs() && sd->GetCharFuncs() && sd->GetCutsceneFuncs();
 	if (!m_can_edit_scripts)
-		right->Add(new wxStaticText(this, wxID_ANY, "Open the assembly project to edit shop data."), 0, wxALL, 6);
+		right->Add(new wxStaticText(this, wxID_ANY, "Shop scripts require an assembly project with valid shop tables."), 0, wxALL, 6);
 	m_shop_panel->Enable(m_can_edit_scripts);
 	m_item_panel->Enable(m_can_edit_scripts);
 	m_tree = new ScriptTableTreeEditorCtrl(this, nullptr, false);
@@ -124,11 +209,11 @@ RoomShopDialog::RoomShopDialog(wxWindow* parent, std::shared_ptr<Landstalker::Ga
 	sizer->Add(top, 1, wxEXPAND | wxALL, 6);
 	// The shared script editor writes directly to game data, including shared functions.
 	auto* footer = new wxBoxSizer(wxHORIZONTAL);
-	footer->Add(new wxStaticText(this, wxID_ANY, m_can_edit_scripts ? "Changes are applied immediately." : "Read-only"), 1, wxALIGN_CENTER_VERTICAL);
+	footer->Add(new wxStaticText(this, wxID_ANY, "Changes are applied immediately."), 1, wxALIGN_CENTER_VERTICAL);
 	footer->Add(new wxButton(this, wxID_CANCEL, "Close"));
 	sizer->Add(footer, 0, wxEXPAND | wxALL, 6);
 	SetSizer(sizer);
-	SetMinClientSize(FromDIP(wxSize(760, 360)));
+	SetMinClientSize(FromDIP(wxSize(760, 460)));
 
 	m_list->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { OnListSelect(); });
 	m_add_shop->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnAddShop(); });
@@ -406,6 +491,8 @@ void RoomShopDialog::FinishEntry(bool detach)
 
 void RoomShopDialog::EndModal(int result)
 {
+	for (auto* control : {m_sale_flag, m_map_string, m_save_string})
+		if (control) control->CommitPendingSelection();
 	FinishEntry(false);
 	wxDialog::EndModal(result);
 }

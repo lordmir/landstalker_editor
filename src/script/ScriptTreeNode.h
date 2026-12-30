@@ -145,6 +145,8 @@ struct ScriptTreeNode
     }
 
     static ScriptTreeNode BuildTree(std::shared_ptr<Landstalker::GameData> gd);
+    static wxString ShopLabel(int index, const Landstalker::ScriptTable::Shop& shop);
+
     // Rebuilds just one top-level category (0=Shops, 1=Custom Items, 2=Characters, 3=Cutscenes),
     // matching BuildTree()'s per-category mapping calls - used to refresh a single category after
     // an entry is added/removed/moved without paying the cost of rebuilding every category.

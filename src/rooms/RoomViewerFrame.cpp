@@ -827,16 +827,22 @@ void RoomViewerFrame::InitProperties(wxPropertyGridManager& props) const
 		auto tree_prop = new wxBoolProperty("Has Tree", "HasTree", m_g->GetRoomData()->IsTree(m_roomnum));
 		tree_prop->SetAttribute("UseCheckbox", 1);
 		props.Append(tree_prop);
-		auto shop_prop = new wxBoolProperty("Is Shop/Church/Inn", "IsShop", m_g->GetRoomData()->IsShop(m_roomnum));
+		auto shop_prop = new wxBoolProperty("Enable Shop Script Events", "IsShop", m_g->GetRoomData()->IsShop(m_roomnum));
 		shop_prop->SetAttribute("UseCheckbox", 1);
 		props.Append(shop_prop);
 		auto ls_prop = new wxBoolProperty("Lifestock For Sale", "LifestockSale", m_g->GetRoomData()->HasLifestockSaleFlag(m_roomnum));
 		ls_prop->SetAttribute("UseCheckbox", 1);
 		props.Append(ls_prop);
-		props.Append(new wxIntProperty("Lifestock Sale Flag", "LifestockFlag", m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum)));
+		const auto flags = RoomShopSettings::SaleFlags();
+		wxArrayInt values;
+		values.Add(0xFFFF);
+		for (std::size_t i = 1; i < flags.size(); ++i) values.Add(static_cast<int>(i - 1));
+		props.Append(new wxEnumProperty("Lifestock Sale Flag", "LifestockFlag", flags, values, 0xFFFF));
 		props.Append(new wxEnumProperty("Save Location String", "SLS", m_menustrings));
 		props.Append(new wxEnumProperty("Island Location String", "ILS", m_menustrings));
-		props.Append(new wxIntProperty("Island Position", "ILP", -1));
+		auto* position = props.Append(new wxIntProperty("Island Position", "ILP", 0));
+		position->SetAttribute(wxPG_ATTR_MIN, 0);
+		position->SetAttribute(wxPG_ATTR_MAX, 254);
 		EditorFrame::InitProperties(props);
 		RefreshProperties(props);
 	}
@@ -890,16 +896,7 @@ void RoomViewerFrame::RefreshLists() const
 	{
 		m_rooms.Add(wxString(room->GetDisplayName()));
 	}
-	m_menustrings.Clear();
-	m_menustrings.Add("<NONE>");
-	for (unsigned int i = 0; i < m_g->GetStringData()->GetItemNameCount(); ++i)
-	{
-		m_menustrings.Add(m_g->GetStringData()->GetItemName(i));
-	}
-	for (unsigned int i = 0; i < m_g->GetStringData()->GetMenuStrCount(); ++i)
-	{
-		m_menustrings.Add(m_g->GetStringData()->GetMenuStr(i));
-	}
+	m_menustrings = wxPGChoices(RoomShopSettings::Locations(*m_g->GetStringData()));
 }
 
 void RoomViewerFrame::UpdateProperties(wxPropertyGridManager& props) const
@@ -953,15 +950,24 @@ void RoomViewerFrame::RefreshProperties(wxPropertyGridManager& props) const
 		props.GetGrid()->GetProperty("FD")->SetChoiceSelection(fall);
 		props.GetGrid()->GetProperty("CD")->SetChoiceSelection(climb);
 		props.GetGrid()->SetPropertyValue("VF", m_g->GetStringData()->GetRoomVisitFlag(m_roomnum));
-		int save_loc = m_g->GetStringData()->GetSaveLocation(m_roomnum);
-		save_loc = save_loc == 0xFF ? 0 : save_loc + 1;
-		int map_loc = m_g->GetStringData()->GetMapLocation(m_roomnum);
-		map_loc = map_loc == 0xFF ? 0 : map_loc + 1;
-		props.GetGrid()->GetProperty("SLS")->SetChoiceSelection(save_loc);
-		props.GetGrid()->GetProperty("ILS")->SetChoiceSelection(map_loc);
+		const auto save_loc = m_g->GetStringData()->GetSaveLocation(m_roomnum);
+		const auto map_loc = m_g->GetStringData()->GetMapLocation(m_roomnum);
+		auto update_location = [&](const wxString& key, int location)
+		{
+			auto* property = props.GetGrid()->GetProperty(key);
+			if (property->GetChoices().GetLabels() != m_menustrings.GetLabels())
+				property->SetChoices(m_menustrings);
+			const int selection = location == 0xFF ? 0 : location + 1;
+			if (selection < static_cast<int>(m_menustrings.GetCount()))
+				property->SetChoiceSelection(selection);
+			else
+				property->SetValueToUnspecified();
+		};
+		update_location("SLS", save_loc);
+		update_location("ILS", map_loc);
 		props.GetGrid()->SetPropertyValue("IsShop", m_g->GetRoomData()->IsShop(m_roomnum));
 		props.GetGrid()->SetPropertyValue("HasTree", m_g->GetRoomData()->IsTree(m_roomnum));
-		if (map_loc == 0)
+		if (map_loc == 0xFF)
 		{
 			props.GetGrid()->GetProperty("ILP")->Enable(false);
 			props.GetGrid()->SetPropertyValue("ILP", 0);
@@ -996,18 +1002,12 @@ void RoomViewerFrame::RefreshProperties(wxPropertyGridManager& props) const
 			props.GetGrid()->SetPropertyValue("LanternFlag", 0xFFFF);
 			props.GetGrid()->SetPropertyValue("LanternRoom", false);
 		}
-		if (m_g->GetRoomData()->HasLifestockSaleFlag(m_roomnum))
-		{
-			props.GetGrid()->GetProperty("LifestockFlag")->Enable(true);
-			props.GetGrid()->SetPropertyValue("LifestockFlag", m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum));
-			props.GetGrid()->SetPropertyValue("LifestockSale", true);
-		}
-		else
-		{
-			props.GetGrid()->GetProperty("LifestockFlag")->Enable(false);
-			props.GetGrid()->SetPropertyValue("LifestockFlag", 0xFFFF);
-			props.GetGrid()->SetPropertyValue("LifestockSale", false);
-		}
+		const auto flag = m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum);
+		auto* flag_property = props.GetGrid()->GetProperty("LifestockFlag");
+		if (flag_property->GetChoices().Index(flag) == wxNOT_FOUND)
+			flag_property->AddChoice(Landstalker::ScriptData::GetFlagDisplayName(flag), flag);
+		props.GetGrid()->SetPropertyValue("LifestockFlag", static_cast<int>(flag));
+		props.GetGrid()->SetPropertyValue("LifestockSale", flag != 0xFFFF);
 		props.GetGrid()->Thaw();
 	}
 }
@@ -1199,8 +1199,7 @@ void RoomViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	}
 	else if (name == "SLS")
 	{
-		bool enabled = property->GetChoiceSelection() != 0;
-		uint8_t string = enabled ? property->GetChoiceSelection() - 1 : 0xFF;
+		const uint8_t string = property->GetChoiceSelection() > 0 ? property->GetChoiceSelection() - 1 : 0xFF;
 		if (m_g->GetStringData()->GetSaveLocation(m_roomnum) != string)
 		{
 			m_g->GetStringData()->SetSaveLocation(m_roomnum, string);
@@ -1208,12 +1207,10 @@ void RoomViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	}
 	else if (name == "ILS")
 	{
-		bool enabled = property->GetChoiceSelection() != 0;
-		uint8_t string = enabled ? property->GetChoiceSelection() - 1 : 0xFF;
-		auto position = enabled ? m_g->GetStringData()->GetMapPosition(m_roomnum) : 0xFF;
+		const uint8_t string = property->GetChoiceSelection() > 0 ? property->GetChoiceSelection() - 1 : 0xFF;
 		if (m_g->GetStringData()->GetMapLocation(m_roomnum) != string)
 		{
-			m_g->GetStringData()->SetMapLocation(m_roomnum, string, position);
+			RoomShopSettings::SetMapString(*m_g->GetStringData(), m_roomnum, string);
 			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
 	}
@@ -1260,12 +1257,11 @@ void RoomViewerFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 	}
 	else if (name == "LifestockFlag")
 	{
-		uint16_t flag = property->GetValuePlain().GetLong() & 0xFFFF;
-		if (flag != 0xFFFF &&
-			m_g->GetRoomData()->HasLifestockSaleFlag(m_roomnum) &&
-			m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum) != flag)
+		const auto flag = static_cast<uint16_t>(property->GetValuePlain().GetLong());
+		if (m_g->GetRoomData()->GetLifestockSaleFlag(m_roomnum) != flag)
 		{
 			m_g->GetRoomData()->SetLifestockSaleFlag(m_roomnum, flag);
+			FireEvent(EVT_PROPERTIES_UPDATE);
 		}
 	}
 	else if (name == "LanternRoom")
@@ -3353,19 +3349,16 @@ void RoomViewerFrame::ShowRoomShop(int room)
 {
 	if (!m_g || !m_g->GetRoomData() || room < 0 || room >= static_cast<int>(m_g->GetRoomData()->GetRoomCount())) return;
 	auto sd = m_g->GetScriptData();
-	if (!sd) return;
-	if (!sd->GetShopTablesError().empty())
-	{
+	if (sd && !sd->GetShopTablesError().empty())
 		wxMessageBox(wxString::FromUTF8(sd->GetShopTablesError()), "Shop", wxOK | wxICON_WARNING, this);
-		return;
-	}
-	auto shops = sd->GetShopTable();
+	auto shops = sd ? sd->GetShopTable() : nullptr;
 	auto has_shop = [&] {
 		return shops && std::any_of(shops->begin(), shops->end(), [room](const auto& shop) { return shop.room == room; });
 	};
 	const bool before = has_shop();
 	RoomShopDialog dlg(this, m_g, room);
 	dlg.ShowModal();
+	if (room == m_roomnum) FireEvent(EVT_PROPERTIES_UPDATE);
 	if (m_gpuview && before != has_shop()) m_gpuview->Refresh();
 }
 

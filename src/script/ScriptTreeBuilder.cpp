@@ -1014,6 +1014,12 @@ void AddCsMapping(ScriptTreeNode* root, std::shared_ptr<ScriptFunctionTable> dat
     }
 }
 
+wxString ScriptTreeNode::ShopLabel(int index, const ScriptTable::Shop& shop)
+{
+    return StrWPrintf("Shop %02d: %03d - Markup: %.2lf%%, Lifestock: %.2lf%%",
+        index, shop.room, shop.markup * 6.25 - 100.0, shop.lifestock_markup * 6.25 - 100.0);
+}
+
 void AddShopMapping(ScriptTreeNode* root, std::shared_ptr<ScriptFunctionTable> data, std::shared_ptr<std::vector<ScriptTable::Shop>> table, const std::string& desc, std::shared_ptr<GameData> gd)
 {
     // Shares one function namespace with every other file (see AddChrMapping / BuildFullPool).
@@ -1033,7 +1039,7 @@ void AddShopMapping(ScriptTreeNode* root, std::shared_ptr<ScriptFunctionTable> d
     int shop_idx = 0;
     for (const auto& entry : *table)
     {
-        auto chr = chr_root->AddChild(ScriptTreeNodeType::SHOP, StrWPrintf("Shop %02d: %03d - Markup: %lf%%, Lifestock: %lf%%", shop_idx, entry.room, (entry.markup * 100.0) / 16.0 - 100.0, (entry.lifestock_markup * 100.0) / 16.0 - 100.0));
+        auto chr = chr_root->AddChild(ScriptTreeNodeType::SHOP, ScriptTreeNode::ShopLabel(shop_idx, entry));
         std::vector<std::string> entries = { "On Enter:", "On Exit:", "On Pick Up:", "On Pay:", "On Steal:" };
         std::set<std::string> nested_in_object;
         for (std::size_t i = 0; i < entry.actions.size(); ++i)

@@ -228,14 +228,11 @@ void ScriptTableTreeEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
             m_editor->RebuildCategory(index);
             FireEvent(EVT_PROPERTIES_UPDATE);
         }
-        else if (property->GetName() == "Discount/Markup")
+        else if (property->GetName() == "Discount/Markup" || property->GetName() == "Lifestock Discount/Markup")
         {
-            shop.markup = static_cast<uint8_t>(std::lround((property->GetValue().GetDouble() + 100.0) * 0.16));
-            FireEvent(EVT_PROPERTIES_UPDATE);
-        }
-        else if (property->GetName() == "Lifestock Discount/Markup")
-        {
-            shop.lifestock_markup = static_cast<uint8_t>(std::lround((property->GetValue().GetDouble() + 100.0) * 0.16));
+            auto& markup = property->GetName() == "Discount/Markup" ? shop.markup : shop.lifestock_markup;
+            markup = static_cast<uint8_t>(std::lround((property->GetValue().GetDouble() + 100.0) * 0.16));
+            m_editor->RefreshShopLabel(index, shop);
             FireEvent(EVT_PROPERTIES_UPDATE);
         }
     }

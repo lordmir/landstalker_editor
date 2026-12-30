@@ -437,6 +437,18 @@ void ScriptTableTreeEditorCtrl::SelectScriptEntry(int entry_index)
     UpdateEditButtons();
 }
 
+void ScriptTableTreeEditorCtrl::RefreshShopLabel(int index, const ScriptTable::Shop& shop)
+{
+    if (m_category != ScriptTableTreeCategory::SHOP || !m_entry_list || index < 0 ||
+        static_cast<std::size_t>(index) >= m_entries.size() || m_entries[index]->type != ScriptTreeNodeType::SHOP)
+        return;
+
+    const auto label = ScriptTreeNode::ShopLabel(index, shop);
+    if (m_entries[index]->name == label) return;
+    m_entries[index]->name = label;
+    m_entry_list->SetString(index, label);
+}
+
 void ScriptTableTreeEditorCtrl::RebuildCategory(int select_entry)
 {
     if (!m_gd || !m_open)

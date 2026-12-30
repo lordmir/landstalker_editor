@@ -88,6 +88,7 @@ public:
     // Refreshes the current category's tree/entry list after its underlying table was mutated
     // (also called internally after every reference-affecting edit).
     void RebuildCategory(int select_entry);
+    void RefreshShopLabel(int index, const Landstalker::ScriptTable::Shop& shop);
 
     // Invoked whenever the selection or edit-capability state changes - the owning frame uses
     // it to refresh its toolbar enable states and the properties pane.
