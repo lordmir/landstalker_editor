@@ -367,3 +367,7 @@ Make sure that Visual Studio has been restarted so that it picks up the new envi
 ### Build
 
 Open the VS2019 solution file in landstalker_gfx\VC2019. Make sure that the appropriate configuration has been set (e.g. "Debug x64") and hit Ctrl+Shift+B to build.
+
+## Disclaimer
+
+AI tooling was used to assist in the development of this project. The overall design and most of the logic was created by hand. AI tool use has enabled this project to be developed and debugged much quicker, allowing for more frequent updates and new features - especially as I am only able to commit a small amount of time to this project amongst my other commitments.

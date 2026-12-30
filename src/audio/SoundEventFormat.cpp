@@ -23,7 +23,7 @@ namespace
 		case 0x60: return "Play Once (B)";
 		case 0x80: return "Marker";
 		case 0xA0: return (n & 1) ? "Jump to A" : "Jump to B";
-		case 0xC0: return wxString::Format("Begin Loop x%u", n + 1);
+		case 0xC0: return wxString::Format("Bgn Loop x%u", n + 1);
 		case 0xE0: return "End Loop";
 		default:   return wxString::Format("Loop %02Xh", control);
 		}
