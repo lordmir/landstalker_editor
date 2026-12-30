@@ -29,10 +29,6 @@ protected:
 	static constexpr int IND_TOKEN_ERR = 9;
 	static constexpr int HINT_STYLE = 40;
 
-	// Re-run the decorations (hints + token colouring) now. Called after a load and, coalesced via
-	// CallAfter, after each edit.
-	void RefreshDecorations();
-
 	// ---- customisation points (defaults give a plain asm editor with no tokens or links) ----
 	// Whether a <...> span (including the angle brackets) is a valid token, for colouring.
 	virtual bool IsTokenValid(const std::string& /*span*/) const { return false; }
@@ -49,8 +45,8 @@ protected:
 
 private:
 	void Style();
-	void ApplyHints();
-	void ColourTokens();
+	void RefreshDecorations(int first, int last);
+	void ColourTokens(int start, const std::string& text);
 	void AutoIndentNewLine();
 	void OnModified(wxStyledTextEvent& evt);
 	void OnCharAdded(wxStyledTextEvent& evt);
@@ -62,6 +58,8 @@ private:
 	bool m_loading = false;
 	// True while a deferred decoration refresh is queued, so bursts of edits coalesce into one.
 	bool m_refresh_pending = false;
+	int m_first_dirty = -1;
+	int m_last_dirty = -1;
 };
 
 #endif // _CODE_EDITOR_CTRL_H_

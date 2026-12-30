@@ -2,6 +2,7 @@
 #define _CHARSET_EDITOR_FRAME_H_
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include <wx/dataview.h>
@@ -17,10 +18,9 @@ public:
 	virtual ~CharsetEditorFrame();
 
 	bool Open();
-	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
+	void CommitPendingEdits() override;
 	virtual void ClearGameData();
 	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
-	virtual void ClearMenu(wxMenuBar& menu) const;
 	virtual void OnMenuClick(wxMenuEvent& evt);
 
 private:
@@ -46,14 +46,15 @@ private:
 	static int GlyphIndexForCode(FontPage page, int code);
 
 	void Populate();
+	void ShowFontPage(int selection);
+	void UpdateConstantRow(int row);
+	void UpdateControlValues();
 	void PopulateFontPage(FontPage page);
 	void PopulateControlChars();
 	void PopulateConstants();
 	void PopulateDiacritics();
 
 	Landstalker::LSString::CharacterSet& GetCharsetFor(FontPage page);
-	std::shared_ptr<Landstalker::Tileset> GetFontFor(FontPage page) const;
-	std::vector<std::shared_ptr<Landstalker::Palette>> GetPalettesFor(FontPage page) const;
 	wxBitmap RenderGlyph(const std::shared_ptr<Landstalker::Tileset>& font,
 	                     const std::vector<std::shared_ptr<Landstalker::Palette>>& palettes, int glyph_index) const;
 
@@ -70,6 +71,8 @@ private:
 
 	wxNotebook* m_notebook = nullptr;
 	std::map<FontPage, wxDataViewListCtrl*> m_font_views;
+	std::set<FontPage> m_loaded_fonts;
+	wxButton* m_delete = nullptr;
 	wxDataViewListCtrl* m_control_view = nullptr;
 	wxDataViewListCtrl* m_constant_view = nullptr;
 	wxDataViewListCtrl* m_diacritic_view = nullptr;

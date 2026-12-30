@@ -1,5 +1,6 @@
 #include <rooms/RoomConstantsCtrl.h>
 #include <misc/DataViewModelAssociate.h>
+#include <wx/wupdlock.h>
 
 RoomConstantsEditorCtrl::RoomConstantsEditorCtrl(wxWindow* parent, ImageList* imglst)
 	: wxPanel(parent),
@@ -25,57 +26,57 @@ RoomConstantsEditorCtrl::RoomConstantsEditorCtrl(wxWindow* parent, ImageList* im
 
 	GetSizer()->Fit(this);
 
-	m_ctrl_add->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomConstantsEditorCtrl::OnAdd), nullptr, this);
-	m_ctrl_delete->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomConstantsEditorCtrl::OnDelete), nullptr, this);
-	m_dvc_ctrl->Connect(wxEVT_DATAVIEW_SELECTION_CHANGED, wxDataViewEventHandler(RoomConstantsEditorCtrl::OnSelectionChange), nullptr, this);
-}
-
-RoomConstantsEditorCtrl::~RoomConstantsEditorCtrl()
-{
-	m_ctrl_add->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomConstantsEditorCtrl::OnAdd), nullptr, this);
-	m_ctrl_delete->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomConstantsEditorCtrl::OnDelete), nullptr, this);
-	m_dvc_ctrl->Disconnect(wxEVT_DATAVIEW_SELECTION_CHANGED, wxDataViewEventHandler(RoomConstantsEditorCtrl::OnSelectionChange), nullptr, this);
+	m_ctrl_add->Bind(wxEVT_BUTTON, &RoomConstantsEditorCtrl::OnAdd, this);
+	m_ctrl_delete->Bind(wxEVT_BUTTON, &RoomConstantsEditorCtrl::OnDelete, this);
+	m_dvc_ctrl->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, &RoomConstantsEditorCtrl::OnSelectionChange, this);
+	UpdateUI();
 }
 
 void RoomConstantsEditorCtrl::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	ClearGameData();
+	if (!gd || !gd->GetRoomData()) return;
 	m_gd = gd;
-	m_dvc_ctrl->ClearColumns();
-	AssociateDataViewModel(m_dvc_ctrl, nullptr);
 	m_model = new RoomConstantsDataViewModel(gd);
-
-	m_model->Initialise();
 	AssociateDataViewModel(m_dvc_ctrl, m_model);
 	m_model->DecRef();
 	m_model->InitControl(m_dvc_ctrl);
-	m_dvc_ctrl->SetSelections({});
 	UpdateUI();
 }
 
 void RoomConstantsEditorCtrl::ClearGameData()
 {
+	if (!m_model) return;
 	m_gd.reset();
+	m_model = nullptr;
 	m_dvc_ctrl->ClearColumns();
 	AssociateDataViewModel(m_dvc_ctrl, nullptr);
-	m_model = nullptr;
 	UpdateUI();
 }
 
 void RoomConstantsEditorCtrl::Open(int row)
 {
-	if (m_model)
+	if (!m_model || row < 0 || static_cast<unsigned>(row) >= m_model->GetCount()) return;
+#ifdef __WXGTK__
+	// EnsureVisible queues a second scroll that can outlive the model.
+	auto* path = gtk_tree_path_new_from_indices(row, -1);
+	gtk_tree_view_set_cursor(GTK_TREE_VIEW(m_dvc_ctrl->GtkGetTreeView()), path, nullptr, FALSE);
+	gtk_tree_path_free(path);
+#else
+	const auto item = m_model->GetItem(row);
+	m_dvc_ctrl->SetCurrentItem(item);
+	m_dvc_ctrl->Select(item);
+	m_dvc_ctrl->EnsureVisible(item);
+#endif
+	UpdateUI();
+}
+
+void RoomConstantsEditorCtrl::CommitPendingEdits()
+{
+	for (unsigned i = 0; i < m_dvc_ctrl->GetColumnCount(); ++i)
 	{
-		Freeze();
-		for (unsigned int i = 0; i < m_dvc_ctrl->GetColumnCount(); ++i)
-		{
-			m_dvc_ctrl->GetColumn(i)->SetTitle(m_model->GetColumnHeader(i));
-		}
-		Thaw();
-		UpdateUI();
-		if (row >= 0)
-		{
-			m_dvc_ctrl->EnsureVisible(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(row + 1))));
-		}
+		auto* renderer = m_dvc_ctrl->GetColumn(i)->GetRenderer();
+		if (renderer->GetEditorCtrl()) renderer->FinishEditing();
 	}
 }
 
@@ -85,7 +86,30 @@ void RoomConstantsEditorCtrl::RefreshData()
 	{
 		// The room list may have grown since the page was last shown, so rebuild the
 		// choices rather than just resetting the row count.
+		CommitPendingEdits();
+		wxWindowUpdateLocker lock(m_dvc_ctrl);
+		const auto selected = m_dvc_ctrl->HasSelection()
+			? m_model->GetRowName(m_model->GetRow(m_dvc_ctrl->GetSelection())) : std::string();
+		const auto previous = m_model->GetColumnChoices(1);
 		m_model->Initialise();
+		if (previous != m_model->GetColumnChoices(1))
+		{
+			// LookupDataViewRenderer owns a copy of the choices.
+			m_dvc_ctrl->ClearColumns();
+			m_model->InitControl(m_dvc_ctrl);
+		}
+		// Sorting by room number may have moved the selected constant.
+		if (!selected.empty())
+		{
+			for (unsigned row = 0; row < m_model->GetRowCount(); ++row)
+			{
+				if (m_model->GetRowName(row) == selected)
+				{
+					Open(row);
+					break;
+				}
+			}
+		}
 		UpdateUI();
 	}
 }
@@ -93,56 +117,29 @@ void RoomConstantsEditorCtrl::RefreshData()
 void RoomConstantsEditorCtrl::UpdateUI()
 {
 	const bool has_data = m_gd != nullptr && m_model != nullptr;
-	m_ctrl_add->Enable(has_data);
+	m_ctrl_add->Enable(has_data && m_gd->GetRoomData()->GetRoomCount() > 0);
 	m_ctrl_delete->Enable(has_data && m_dvc_ctrl->HasSelection());
 }
 
 void RoomConstantsEditorCtrl::OnAdd(wxCommandEvent& evt)
 {
-	if (m_model)
-	{
-		const unsigned int row = m_model->GetRowCount();
-		if (m_model->AddRow(row))
-		{
-			// Deferred: the control has not processed the row insertion yet.
-			CallAfter([this, row]()
-			{
-				const auto item = wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(row + 1)));
-				m_dvc_ctrl->Select(item);
-				m_dvc_ctrl->EnsureVisible(item);
-				UpdateUI();
-			});
-		}
-	}
+	CommitPendingEdits();
+	if (!m_model) return;
+	const auto row = m_model->GetRowCount();
+	if (m_model->AddRow(row)) Open(row);
 	evt.Skip();
 }
 
 void RoomConstantsEditorCtrl::OnDelete(wxCommandEvent& evt)
 {
-	if (m_model && m_dvc_ctrl->HasSelection())
+	CommitPendingEdits();
+	if (!m_model || !m_dvc_ctrl->HasSelection()) return;
+	const auto row = m_model->GetRow(m_dvc_ctrl->GetSelection());
+	if (m_model->DeleteRow(row))
 	{
-		const auto selected_id = reinterpret_cast<intptr_t>(m_dvc_ctrl->GetSelection().GetID());
-		if (selected_id > 0)
-		{
-			const unsigned int row = static_cast<unsigned int>(selected_id - 1);
-			if (m_model->DeleteRow(row))
-			{
-				const unsigned int row_count = m_model->GetRowCount();
-				CallAfter([this, row, row_count]()
-				{
-					if (row_count == 0)
-					{
-						m_dvc_ctrl->UnselectAll();
-					}
-					else
-					{
-						const auto next = row < row_count ? row : row_count - 1;
-						m_dvc_ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(next + 1))));
-					}
-					UpdateUI();
-				});
-			}
-		}
+		const auto count = m_model->GetRowCount();
+		if (count) Open(std::min(row, count - 1));
+		UpdateUI();
 	}
 	evt.Skip();
 }

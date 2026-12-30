@@ -27,7 +27,8 @@ inline wxString KeyType(const Landstalker::RoomActionTable::Branch& b)
 {
 	switch (b.key)
 	{
-	case Landstalker::RoomActionTable::KeyType::ROOM: return "Room";
+	case Landstalker::RoomActionTable::KeyType::ROOM: return "Current Room";
+	case Landstalker::RoomActionTable::KeyType::ORIGINAL_ROOM: return "Original Room";
 	case Landstalker::RoomActionTable::KeyType::BGM:  return "BGM";
 	default:                                          return "Helper";
 	}
@@ -37,7 +38,7 @@ inline wxString KeyName(const Landstalker::RoomActionTable::Branch& b,
 	const std::shared_ptr<Landstalker::GameData>& gd)
 {
 	using KT = Landstalker::RoomActionTable::KeyType;
-	if (b.key == KT::ROOM && gd && gd->GetRoomData()
+	if ((b.key == KT::ROOM || b.key == KT::ORIGINAL_ROOM) && gd && gd->GetRoomData()
 		&& b.value >= 0 && b.value < static_cast<int>(gd->GetRoomData()->GetRoomCount()))
 	{
 		return wxString::FromUTF8(Landstalker::wstr_to_utf8(

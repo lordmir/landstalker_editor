@@ -9,11 +9,6 @@ class RoomErrorDialog : public wxDialog
 {
 public:
 	RoomErrorDialog(wxWindow* parent, const std::vector<std::string>& errors);
-
-	virtual ~RoomErrorDialog();
-private:
-	void OnOK(wxCommandEvent& evt);
-	wxButton* m_ok;
 };
 
 #endif // _ROOM_ERROR_DIALOG_H_

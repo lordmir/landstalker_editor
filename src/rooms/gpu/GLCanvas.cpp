@@ -57,7 +57,6 @@ wxBEGIN_EVENT_TABLE(GLCanvas, wxGLCanvas)
     EVT_LEAVE_WINDOW(GLCanvas::OnMouseLeave)
     EVT_MOUSEWHEEL(GLCanvas::OnMouseWheel)
     EVT_SIZE(GLCanvas::OnSize)
-    EVT_IDLE(GLCanvas::OnIdle)
 wxEND_EVENT_TABLE()
 
 GLCanvas::GLCanvas(wxWindow* parent, std::shared_ptr<GameData> gd)
@@ -70,20 +69,38 @@ GLCanvas::GLCanvas(wxWindow* parent, std::shared_ptr<GameData> gd)
       m_spriteRenderer(gd),
       m_room_info_overlay(*this)
 {
+    Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) {
+        m_dragging_pan = false;
+        if (IsLayerEditMode()) {
+            if (m_layer_dragging_select) FinishLayerSelectionDrag();
+            ResetLayerEditState();
+            m_background_has_hover = false;
+            UpdateStatusBar();
+        } else if (IsHeightmapEditMode()) {
+            EndHeightmapGesture();
+            m_heightmapRenderer.ClearHover();
+        } else {
+            GLCanvasRoomMode(*this).FinishActiveDrag();
+        }
+        SetCursor(wxCursor(wxCURSOR_ARROW));
+        Refresh(false);
+    });
     m_fps_stopwatch.Start();
     m_anim_stopwatch.Start();
     m_last_anim_ms = m_anim_stopwatch.Time();
-    m_last_frame_ms = m_last_anim_ms;
+    m_animation_timer.SetOwner(this);
+    Bind(wxEVT_TIMER, &GLCanvas::OnAnimationTimer, this, m_animation_timer.GetId());
+    m_animation_timer.Start(1000 / 60);
 }
 
 GLCanvas::~GLCanvas() {
     if (m_gd) {
         PersistCurrentRoomEdits();
     }
-    delete m_context;
 }
 
 void GLCanvas::SetRoomNum(uint16_t roomnum) {
+    if (!m_gd || !m_gd->GetRoomData() || roomnum >= m_gd->GetRoomData()->GetRoomCount()) return;
     if (m_initialized && m_current_room == roomnum) {
         SetFocus();
         Refresh();
@@ -110,6 +127,8 @@ void GLCanvas::SetHeightmapZScale(float scale) {
     m_heightmap_z_scale = clamped;
     if (IsHeightmapEditMode()) {
         ApplyHeightmapEditZExtent();
+        m_heightmapRenderer.SetHoverPoint(ScreenToWorldX(m_last_mouse_pos.x), ScreenToWorldY(m_last_mouse_pos.y));
+        NotifyHeightmapTargetChanged();
         RefreshObjectPlacementsFromHeightmap();
         UpdateStatusBar();
         Refresh();
@@ -227,6 +246,20 @@ void GLCanvas::ToggleLayerPriorityHighlight() {
     SetLayerPriorityHighlight(!m_layer_priority_highlight);
 }
 
+bool GLCanvas::LayerDragActive() const {
+    return m_layer_dragging_select || m_layer_dragging_draw ||
+           m_layer_dragging_selection_move || m_layer_dragging_line;
+}
+
+void GLCanvas::CancelLayerGesture() {
+    if (!LayerDragActive()) return;
+    if (m_layer_dragging_select) FinishLayerSelectionDrag();
+    // Pencil and stamp changes are already in the map. Discard only previews.
+    ResetLayerEditState();
+    if (HasCapture()) ReleaseMouse();
+    Refresh(false);
+}
+
 void GLCanvas::ResetLayerEditState() {
     m_layer_dragging_select = false;
     m_layer_selection_add = false;
@@ -246,9 +279,22 @@ void GLCanvas::ResetLayerEditState() {
     m_layer_last_draw_y = -1;
     m_layer_line_start_x = -1;
     m_layer_line_start_y = -1;
-    m_layer_line_end_x = -1;
-    m_layer_line_end_y = -1;
+    m_layer_stamp_source.clear();
     m_layer_line_preview_cells.clear();
+}
+
+bool GLCanvas::HeightmapDragActive() const {
+    return m_heightmap_dragging_select || m_heightmap_dragging_draw ||
+           m_heightmap_dragging_line || m_heightmap_dragging_selection_move;
+}
+
+void GLCanvas::EndHeightmapGesture() {
+    if (!HeightmapDragActive()) return;
+    if (m_heightmap_dragging_draw) CommitHeightmapDrawStroke();
+    if (m_heightmap_dragging_select) FinishHeightmapSelectionDrag();
+    ResetHeightmapEditState();
+    if (HasCapture()) ReleaseMouse();
+    Refresh(false);
 }
 
 void GLCanvas::ResetHeightmapEditState() {
@@ -257,14 +303,14 @@ void GLCanvas::ResetHeightmapEditState() {
     m_heightmap_dragging_line = false;
     m_heightmap_dragging_selection_move = false;
     m_heightmap_draw_dirty = false;
+    m_heightmap_placement_dirty = false;
     m_heightmap_selection_add = false;
     m_heightmap_selection_subtract = false;
     m_heightmap_last_draw_x = -1;
     m_heightmap_last_draw_y = -1;
     m_heightmap_line_start_x = -1;
     m_heightmap_line_start_y = -1;
-    m_heightmap_line_end_x = -1;
-    m_heightmap_line_end_y = -1;
+    m_heightmap_stamp_source.clear();
     m_heightmap_selection_move_anchor_x = -1;
     m_heightmap_selection_move_anchor_y = -1;
     m_heightmap_selection_move_delta_x = 0;
@@ -278,10 +324,16 @@ void GLCanvas::SetDrawingTool(DrawingTool tool) {
     if (m_drawing_tool == tool) {
         return;
     }
-    if (m_layer_dragging_draw) {
-        CommitLayerDrawStroke();
-    }
+    EndHeightmapGesture();
+    m_dragging_pan = false;
     m_drawing_tool = tool;
+    if (IsHeightmapEditMode() && IsHeightmapBrushTool() && !m_heightmap_clipboard_valid) {
+        if (HasSelectedHeightmapCell()) CopySelectedHeightmapCell();
+        else {
+            m_heightmap_clipboard_cell = kClearedHeightmapCell;
+            m_heightmap_clipboard_valid = true;
+        }
+    }
     ResetHeightmapEditState();
     ResetLayerEditState();
     if (HasCapture()) {
@@ -302,7 +354,7 @@ void GLCanvas::LoadRoom(uint16_t roomnum) {
 }
 
 void GLCanvas::NavigateToRoom(uint16_t roomnum) {
-    if (!m_gd || roomnum >= m_gd->GetRoomData()->GetRoomCount()) {
+    if (!m_gd || !m_gd->GetRoomData() || roomnum >= m_gd->GetRoomData()->GetRoomCount()) {
         return;
     }
     LoadRoom(roomnum);
@@ -406,15 +458,16 @@ void GLCanvas::NotifyLayerBlockSelected() {
 }
 
 void GLCanvas::LoadRoomFromGameData(uint16_t roomnum, bool persist_edits, bool center_camera) {
-    if (!m_gd) {
-        return;
-    }
+    if (!m_gd || !m_gd->GetRoomData() || roomnum >= m_gd->GetRoomData()->GetRoomCount()) return;
+    CancelLayerGesture();
+    EndHeightmapGesture();
     const bool room_changed = !m_initialized || m_current_room != roomnum;
     if (persist_edits && m_initialized) {
         PersistCurrentRoomEdits();
     }
     // Cancel any in-progress insertion or drag before switching rooms.
     GLCanvasObjectCoordinator objects(*this);
+    m_room_info_overlay.ClearLinks();
     objects.PrepareForRoomLoad();
     GLCanvasRoomMode(*this).CancelActiveDrag();
     ResetHeightmapEditState();
@@ -425,8 +478,11 @@ void GLCanvas::LoadRoomFromGameData(uint16_t roomnum, bool persist_edits, bool c
     }
     m_mapRenderer.LoadRoom(roomnum);
     m_heightmapRenderer.LoadRoom(roomnum);
-    m_spriteRenderer.LoadRoom(roomnum);
+    m_room_palette_dirty = true;
     if (room_changed) {
+        if (IsHeightmapEditMode()) m_drawing_tool = DrawingTool::Select;
+        m_layer_selected_cells.clear();
+        m_background_has_hover = false;
         m_background_has_selection = false;
         m_background_selected_x = 0;
         m_background_selected_y = 0;
@@ -453,7 +509,9 @@ void GLCanvas::UpdateStatusBar() {
         return;
     }
 
-    auto name = m_gd->GetRoomData()->GetRoomDisplayName(m_current_room);
+    auto rooms = m_gd ? m_gd->GetRoomData() : nullptr;
+    if (!rooms || m_current_room >= rooms->GetRoomCount()) return;
+    auto name = rooms->GetRoomDisplayName(m_current_room);
     const char* mode_name = "ROOM";
     if (m_editor_mode == EditorMode::BackgroundLayer) {
         mode_name = "BG_EDIT";
@@ -549,11 +607,27 @@ void GLCanvas::SetEditorMode(EditorMode mode) {
         return;
     }
 
+    if (!IsAnyEditMode()) {
+        GLCanvasRoomMode(*this).FinishActiveDrag();
+        if (HasPendingObjectAdd()) CancelPendingObjectAdd();
+    }
+    if (m_dragging_pan) {
+        m_dragging_pan = false;
+        if (HasCapture()) ReleaseMouse();
+    }
+    CancelLayerGesture();
+    EndHeightmapGesture();
+    if (mode == EditorMode::Heightmap || mode == EditorMode::BackgroundLayer || mode == EditorMode::ForegroundLayer) {
+        ClearTileSwapPreview();
+    }
+    m_layer_selected_cells.clear();
+    m_background_has_hover = false;
     if (m_editor_mode != EditorMode::Heightmap && mode == EditorMode::Heightmap) {
         m_non_heightmap_z_extent = m_heightmapRenderer.GetZExtent();
         ApplyHeightmapEditZExtent();
     } else if (m_editor_mode == EditorMode::Heightmap && mode != EditorMode::Heightmap) {
         m_heightmapRenderer.SetZExtent(m_non_heightmap_z_extent);
+        RefreshObjectPlacementsFromHeightmap();
     }
 
     m_editor_mode = mode;
@@ -566,16 +640,11 @@ void GLCanvas::SetEditorMode(EditorMode mode) {
         m_layer_selection_move_values.clear();
         m_heightmap_selection_move_values.clear();
         NotifyHeightmapTargetChanged();
-        if (m_drawing_tool != DrawingTool::Select) {
-            SetDrawingTool(DrawingTool::Select);
-        }
+        m_drawing_tool = DrawingTool::Select;
         if (IsHeightmapEditMode()) {
             m_heightmapRenderer.SetHoverPoint(ScreenToWorldX(m_last_mouse_pos.x), ScreenToWorldY(m_last_mouse_pos.y));
         } else {
             m_heightmapRenderer.ClearHover();
-        }
-        if (!IsLayerEditMode()) {
-            m_background_has_hover = false;
         }
         SetCursor(wxCursor(wxCURSOR_ARROW));
     }
@@ -594,6 +663,7 @@ void GLCanvas::SetEditorMode(EditorMode mode) {
 bool GLCanvas::HeightmapCellAt(const wxPoint& point, int& cell_x, int& cell_y) {
     auto map = CurrentRoomMap();
     if (!map || point == wxDefaultPosition) {
+        m_heightmapRenderer.ClearHover();
         return false;
     }
 
@@ -636,13 +706,12 @@ bool GLCanvas::BackgroundCellAt(const wxPoint& point, int& cell_x, int& cell_y) 
     float cell_h = 32.0f * zoom;
     float x_offset = CurrentEditLayer() == Tilemap3D::Layer::FG ? -32.0f : 0.0f;
 
-    bool found = false;
-    int best_x = -1;
-    int best_y = -1;
-
-    // Match draw order so overlap resolves to the top-most rendered cell.
-    for (int y = 0; y < m_mapRenderer.GetRoomHeight(); ++y) {
-        for (int x = 0; x < m_mapRenderer.GetRoomWidth(); ++x) {
+    // A 32x32 block extends at most 0.75 cells from its projected centre
+    // along either axis. Check nearby candidates in reverse draw order.
+    int cx, cy;
+    if (!BackgroundVirtualCellAt(point, cx, cy)) return false;
+    for (int y = std::min(cy + 1, int(map->GetHeight()) - 1); y >= std::max(0, cy - 1); --y) {
+        for (int x = std::min(cx + 1, int(map->GetWidth()) - 1); x >= std::max(0, cx - 1); --x) {
             float world_x = 32.0f * static_cast<float>(x) - 32.0f * static_cast<float>(y) + 512.0f + x_offset;
             float world_y = 16.0f * static_cast<float>(x) + 16.0f * static_cast<float>(y) + 100.0f;
             float left = world_x * zoom + m_cam_x;
@@ -653,20 +722,13 @@ bool GLCanvas::BackgroundCellAt(const wxPoint& point, int& cell_x, int& cell_y) 
                 static_cast<float>(point.x) <= right &&
                 static_cast<float>(point.y) >= top &&
                 static_cast<float>(point.y) <= bottom) {
-                found = true;
-                best_x = x;
-                best_y = y;
+                cell_x = x;
+                cell_y = y;
+                return true;
             }
         }
     }
-
-    if (!found) {
-        return false;
-    }
-
-    cell_x = best_x;
-    cell_y = best_y;
-    return true;
+    return false;
 }
 
 bool GLCanvas::BackgroundVirtualCellAt(const wxPoint& point, int& cell_x, int& cell_y) const {

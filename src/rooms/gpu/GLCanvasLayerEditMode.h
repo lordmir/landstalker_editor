@@ -25,6 +25,7 @@ public:
     void Render(int width, int height);
 
 private:
+    void ContinueStroke(int x, int y);
     // Shared canvas owning room data, tilemap preview state, and renderers.
     GLCanvas& m_canvas;
 };

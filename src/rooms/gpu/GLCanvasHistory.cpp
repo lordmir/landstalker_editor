@@ -1,4 +1,6 @@
 #include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/GLCanvasRoomMode.h>
+#include <rooms/gpu/RoomMapHistory.h>
 #include <rooms/gpu/GLCanvasObjectSupport.h>
 #include <algorithm>
 #include <cmath>
@@ -11,15 +13,19 @@ namespace {
 constexpr std::size_t kMaxUndoStates = 100;
 }
 
+// Structural changes reset the opposite layer's history. Any subsequent
+// edits there must be undone before restoring a snapshot of both layers.
 bool GLCanvas::CanUndo() const {
     if (IsObjectHistoryMode()) {
         return !m_object_undo_stack.empty();
     }
     if (IsBackgroundLayerHistoryMode()) {
-        return !m_bg_layer_undo_stack.empty();
+        return !m_bg_layer_undo_stack.empty() &&
+               (!m_bg_layer_undo_stack.back().full_map || m_fg_layer_undo_stack.empty());
     }
     if (IsForegroundLayerHistoryMode()) {
-        return !m_fg_layer_undo_stack.empty();
+        return !m_fg_layer_undo_stack.empty() &&
+               (!m_fg_layer_undo_stack.back().full_map || m_bg_layer_undo_stack.empty());
     }
     return !m_map_undo_stack.empty();
 }
@@ -29,10 +35,12 @@ bool GLCanvas::CanRedo() const {
         return !m_object_redo_stack.empty();
     }
     if (IsBackgroundLayerHistoryMode()) {
-        return !m_bg_layer_redo_stack.empty();
+        return !m_bg_layer_redo_stack.empty() &&
+               (!m_bg_layer_redo_stack.back().full_map || m_fg_layer_undo_stack.empty());
     }
     if (IsForegroundLayerHistoryMode()) {
-        return !m_fg_layer_redo_stack.empty();
+        return !m_fg_layer_redo_stack.empty() &&
+               (!m_fg_layer_redo_stack.back().full_map || m_bg_layer_undo_stack.empty());
     }
     return !m_map_redo_stack.empty();
 }
@@ -86,7 +94,11 @@ void GLCanvas::RestoreUndoState(const std::shared_ptr<Tilemap3D>& state) {
         return;
     }
 
-    *map = *state;
+    if (IsHeightmapEditMode()) {
+        RoomMapHistory::RestoreHeightmap(*map, *state);
+    } else {
+        RoomMapHistory::RestoreTilemap(*map, *state);
+    }
     m_tileswap_preview_active = false;
     m_tileswap_preview_swap_index = -1;
     m_door_preview_active = false;
@@ -96,7 +108,8 @@ void GLCanvas::RestoreUndoState(const std::shared_ptr<Tilemap3D>& state) {
     ResetHeightmapEditState();
 
     ClampBackgroundSelection();
-    ReloadCurrentRoomMapView();
+    if (IsHeightmapEditMode()) m_mapRenderer.SetRoomOrigin(map->GetLeft(), map->GetTop());
+    else ReloadCurrentRoomMapView();
     m_heightmapRenderer.LoadRoom(m_current_room);
     RefreshObjectPlacementsFromHeightmap();
     UpdateHeightmapClipboardFromSelectedCell();
@@ -169,33 +182,20 @@ void GLCanvas::RestoreLayerUndoState(const LayerUndoState& state) {
         ResetLayerEditState();
         InvalidateCrossLayerHistory();
         RestoreUndoState(state.full_map);
-        // The map dimensions may have changed; drop selection cells that now
-        // fall outside the grid.
-        const int width = m_mapRenderer.GetRoomWidth();
-        const int height = m_mapRenderer.GetRoomHeight();
-        for (auto it = m_layer_selected_cells.begin(); it != m_layer_selected_cells.end(); ) {
-            if (it->first < 0 || it->second < 0 || it->first >= width || it->second >= height) {
-                it = m_layer_selected_cells.erase(it);
-            } else {
-                ++it;
-            }
-        }
         return;
     }
 
     int count = map->GetWidth() * map->GetHeight();
     int restore_count = std::min<int>(count, static_cast<int>(state.blocks.size()));
     for (int i = 0; i < restore_count; ++i) {
-        map->SetBlock(state.blocks[static_cast<std::size_t>(i)], static_cast<uint16_t>(i), state.layer);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetBlock(state.blocks[static_cast<std::size_t>(i)], static_cast<uint16_t>(i), state.layer);
-        }
+        const auto block = state.blocks[static_cast<std::size_t>(i)];
+        if (map->GetBlock(i, state.layer).value == block) continue;
+        map->SetBlock(block, i, state.layer);
+        m_mapRenderer.InvalidateBlock(i % map->GetWidth(), i / map->GetWidth(), state.layer);
     }
 
     ResetLayerEditState();
-
     ClampBackgroundSelection();
-    ReloadCurrentRoomMapView();
     NotifyLayerBlockSelected();
     UpdateStatusBar();
     Refresh();
@@ -259,9 +259,12 @@ std::vector<WarpList::Warp> GLCanvas::BuildCurrentRoomWarps() const {
     return warps;
 }
 
-GLCanvas::ObjectUndoState GLCanvas::BuildObjectUndoState() const {
+GLCanvas::ObjectUndoState GLCanvas::BuildObjectUndoState(const EntityRoomEdits& edits) const {
     auto rd = m_gd ? m_gd->GetRoomData() : nullptr;
     ObjectUndoState state{};
+    if (m_gd && !edits.Empty()) {
+        state.room_edits = edits.Snapshot(*m_gd, m_current_room);
+    }
     state.entities = BuildCurrentRoomEntities();
     state.warps = BuildCurrentRoomWarps();
     state.swaps = rd ? rd->GetTileSwaps(m_current_room) : std::vector<TileSwap>{};
@@ -277,12 +280,12 @@ GLCanvas::ObjectUndoState GLCanvas::BuildObjectUndoState() const {
     return state;
 }
 
-void GLCanvas::CaptureObjectUndoState() {
+void GLCanvas::CaptureObjectUndoState(const EntityRoomEdits& edits) {
     if (!m_gd) {
         return;
     }
 
-    m_object_undo_stack.push_back(BuildObjectUndoState());
+    m_object_undo_stack.push_back(BuildObjectUndoState(edits));
     if (m_object_undo_stack.size() > kMaxUndoStates) {
         m_object_undo_stack.erase(m_object_undo_stack.begin());
     }
@@ -298,6 +301,7 @@ void GLCanvas::RestoreObjectUndoState(const ObjectUndoState& state) {
     }
 
     sd->SetRoomEntities(m_current_room, state.entities);
+    state.room_edits.Apply(*m_gd, m_current_room);
     rd->SetWarpsForRoom(m_current_room, state.warps);
     rd->SetTileSwaps(m_current_room, state.swaps);
     rd->SetDoors(m_current_room, state.doors);
@@ -342,12 +346,15 @@ void GLCanvas::ClearUndoRedoHistory() {
 }
 
 void GLCanvas::Undo() {
+    if (!IsAnyEditMode()) GLCanvasRoomMode(*this).FinishActiveDrag();
+    EndHeightmapGesture();
+    CancelLayerGesture();
     if (!CanUndo()) {
         return;
     }
 
     if (IsObjectHistoryMode()) {
-        m_object_redo_stack.push_back(BuildObjectUndoState());
+        m_object_redo_stack.push_back(BuildObjectUndoState(m_object_undo_stack.back().room_edits));
         auto previous = m_object_undo_stack.back();
         m_object_undo_stack.pop_back();
         RestoreObjectUndoState(previous);
@@ -380,12 +387,15 @@ void GLCanvas::Undo() {
 }
 
 void GLCanvas::Redo() {
+    if (!IsAnyEditMode()) GLCanvasRoomMode(*this).FinishActiveDrag();
+    EndHeightmapGesture();
+    CancelLayerGesture();
     if (!CanRedo()) {
         return;
     }
 
     if (IsObjectHistoryMode()) {
-        m_object_undo_stack.push_back(BuildObjectUndoState());
+        m_object_undo_stack.push_back(BuildObjectUndoState(m_object_redo_stack.back().room_edits));
         if (m_object_undo_stack.size() > kMaxUndoStates) {
             m_object_undo_stack.erase(m_object_undo_stack.begin());
         }

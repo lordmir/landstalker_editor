@@ -11,35 +11,19 @@ class ProgressFlagsEditorFrame : public EditorFrame
 public:
 
 	ProgressFlagsEditorFrame(wxWindow* parent, ImageList* imglst);
-	virtual ~ProgressFlagsEditorFrame();
 
-	bool Open(int index = -1, int row = -1);
-	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
-	virtual void ClearGameData();
+	bool Open(int quest = -1, int row = -1);
+	void SetGameData(std::shared_ptr<Landstalker::GameData> gd) override;
+	void ClearGameData() override;
+	void CommitPendingEdits() override;
 
-	void UpdateUI() const;
 private:
-	virtual void InitProperties(wxPropertyGridManager& props) const;
-	void RefreshLists() const;
-	virtual void UpdateProperties(wxPropertyGridManager& props) const;
-	void RefreshProperties(wxPropertyGridManager& props) const;
-	virtual void OnPropertyChange(wxPropertyGridEvent& evt);
-	virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
-	virtual void OnMenuClick(wxMenuEvent& evt);
-	virtual void ClearMenu(wxMenuBar& menu) const;
-
+	void InitProperties(wxPropertyGridManager& props) const override;
+	void InitMenu(wxMenuBar& menu, ImageList& ilist) const override;
+	void OnMenuClick(wxMenuEvent& evt) override;
 	void OnExportYml();
 	void OnImportYml();
 
-	mutable bool m_reset_props = false;
-	int m_quest = -1;
-	int m_index = -1;
-
-	mutable wxPGChoices m_rooms;
-	mutable wxPGChoices m_rooms_plus_empty;
-	mutable wxPGChoices m_items;
-
-	mutable wxAuiManager m_mgr;
 	ProgressFlagsEditorCtrl* m_editor = nullptr;
 };
 

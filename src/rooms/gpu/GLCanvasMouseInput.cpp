@@ -54,6 +54,11 @@ void GLCanvasMouseInput::HandleMouseWheel(wxMouseEvent& evt)
 
 void GLCanvasMouseInput::HandleMouseMove(wxMouseEvent& evt)
 {
+    if (!m_canvas.IsAnyEditMode() && !m_canvas.RoomDragActive() &&
+        m_canvas.m_room_info_overlay.LinkAt(m_canvas.m_last_mouse_pos) !=
+        m_canvas.m_room_info_overlay.LinkAt(evt.GetPosition())) {
+        m_canvas.Refresh(false);
+    }
     m_canvas.m_last_mouse_pos = evt.GetPosition();
     if (m_canvas.m_dragging_pan) {
         m_canvas.m_cam_x = m_canvas.m_drag_pan_start_cam_x +
@@ -79,6 +84,7 @@ void GLCanvasMouseInput::HandleMouseMove(wxMouseEvent& evt)
 
 void GLCanvasMouseInput::HandleLeftDown(wxMouseEvent& evt)
 {
+    if (m_canvas.RoomDragActive()) return;
     m_canvas.SetFocus();
     m_canvas.m_last_mouse_pos = evt.GetPosition();
     if (m_canvas.IsHeightmapEditMode()) {
@@ -86,6 +92,7 @@ void GLCanvasMouseInput::HandleLeftDown(wxMouseEvent& evt)
     } else if (m_canvas.IsLayerEditMode()) {
         GLCanvasLayerEditMode(m_canvas).HandleLeftDown(evt);
     } else {
+        m_canvas.m_drag_button = wxMOUSE_BTN_LEFT;
         GLCanvasRoomMode(m_canvas).HandleLeftDown(evt);
     }
     m_canvas.UpdateStatusBar();
@@ -93,6 +100,7 @@ void GLCanvasMouseInput::HandleLeftDown(wxMouseEvent& evt)
 
 void GLCanvasMouseInput::HandleLeftDClick(wxMouseEvent& evt)
 {
+    if (m_canvas.RoomDragActive()) return;
     m_canvas.SetFocus();
     m_canvas.m_last_mouse_pos = evt.GetPosition();
     if (m_canvas.IsAnyEditMode()) {
@@ -109,15 +117,21 @@ void GLCanvasMouseInput::HandleLeftUp(wxMouseEvent& evt)
     } else if (m_canvas.IsLayerEditMode()) {
         GLCanvasLayerEditMode(m_canvas).HandleLeftUp(evt);
     } else {
-        GLCanvasRoomMode(m_canvas).HandleLeftUp(evt);
+        if (m_canvas.RoomDragActive() && m_canvas.m_drag_button == wxMOUSE_BTN_LEFT) {
+            if (evt.GetPosition() != m_canvas.m_last_mouse_pos) HandleMouseMove(evt);
+            GLCanvasRoomMode(m_canvas).FinishActiveDrag();
+        }
     }
     evt.Skip();
 }
 
 void GLCanvasMouseInput::HandleMiddleDown(wxMouseEvent& evt)
 {
+    if (m_canvas.RoomDragActive()) return;
     m_canvas.SetFocus();
     m_canvas.m_last_mouse_pos = evt.GetPosition();
+    if (m_canvas.LayerDragActive() || m_canvas.HeightmapDragActive()) return;
+    m_canvas.m_drag_button = wxMOUSE_BTN_MIDDLE;
     m_canvas.m_dragging_pan = true;
     m_canvas.m_drag_pan_start_mouse = evt.GetPosition();
     m_canvas.m_drag_pan_start_cam_x = m_canvas.m_cam_x;
@@ -130,7 +144,8 @@ void GLCanvasMouseInput::HandleMiddleDown(wxMouseEvent& evt)
 
 void GLCanvasMouseInput::HandleMiddleUp(wxMouseEvent& evt)
 {
-    if (m_canvas.m_dragging_pan) {
+    if (m_canvas.m_dragging_pan && m_canvas.m_drag_button == wxMOUSE_BTN_MIDDLE) {
+        if (evt.GetPosition() != m_canvas.m_last_mouse_pos) HandleMouseMove(evt);
         m_canvas.m_dragging_pan = false;
         if (m_canvas.HasCapture()) {
             m_canvas.ReleaseMouse();
@@ -143,6 +158,7 @@ void GLCanvasMouseInput::HandleMiddleUp(wxMouseEvent& evt)
 
 void GLCanvasMouseInput::HandleRightDown(wxMouseEvent& evt)
 {
+    if (m_canvas.RoomDragActive()) return;
     m_canvas.SetFocus();
     m_canvas.m_last_mouse_pos = evt.GetPosition();
     if (m_canvas.IsHeightmapEditMode()) {
@@ -150,6 +166,7 @@ void GLCanvasMouseInput::HandleRightDown(wxMouseEvent& evt)
     } else if (m_canvas.IsLayerEditMode()) {
         GLCanvasLayerEditMode(m_canvas).HandleRightDown(evt);
     } else {
+        m_canvas.m_drag_button = wxMOUSE_BTN_RIGHT;
         GLCanvasRoomMode(m_canvas).HandleRightDown(evt);
     }
     m_canvas.UpdateStatusBar();
@@ -158,7 +175,10 @@ void GLCanvasMouseInput::HandleRightDown(wxMouseEvent& evt)
 void GLCanvasMouseInput::HandleRightUp(wxMouseEvent& evt)
 {
     if (!m_canvas.IsAnyEditMode()) {
-        GLCanvasRoomMode(m_canvas).HandleRightUp(evt);
+        if (m_canvas.RoomDragActive() && m_canvas.m_drag_button == wxMOUSE_BTN_RIGHT) {
+            if (evt.GetPosition() != m_canvas.m_last_mouse_pos) HandleMouseMove(evt);
+            GLCanvasRoomMode(m_canvas).FinishActiveDrag();
+        }
     }
     evt.Skip();
 }
@@ -170,6 +190,10 @@ void GLCanvasMouseInput::HandleMouseLeave(wxMouseEvent& evt)
     } else if (m_canvas.IsLayerEditMode()) {
         GLCanvasLayerEditMode(m_canvas).HandleMouseLeave(evt);
     } else {
+        if (!m_canvas.RoomDragActive()) {
+            if (m_canvas.m_room_info_overlay.LinkAt(m_canvas.m_last_mouse_pos) >= 0) m_canvas.Refresh(false);
+            m_canvas.m_last_mouse_pos = wxDefaultPosition;
+        }
         GLCanvasRoomMode(m_canvas).HandleMouseLeave(evt);
     }
     evt.Skip();

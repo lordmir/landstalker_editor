@@ -410,7 +410,30 @@ void MainFrame::InitUI()
     InsertNavItem(L"Entities", ent_img, TreeNodeData::Node::ENTITY, -1);
     const auto nodeSprites = InsertNavItem(L"Sprites", spr_img);
     wxTreeItemId nodeAudio = m_browser->AppendItem(nodeRoot, "Audio", sound_img, sound_img, new TreeNodeData());
-    wxTreeItemId nodeAsm = m_browser->AppendItem(nodeRoot, "Assembly", asm_img, asm_img, new TreeNodeData());
+    if (m_asmfile)
+    {
+        wxTreeItemId nodeAsm = m_browser->AppendItem(nodeRoot, "Assembly", asm_img, asm_img, new TreeNodeData());
+        // The cutscene action code (dialogueactions.asm) - the actual code a cutscene index runs.
+        if (m_g->GetScriptData()->GetCutsceneActions() && m_g->GetScriptData()->GetCutsceneActions()->IsValid())
+        {
+            m_browser->AppendItem(nodeAsm, "Cutscenes", asm_img, asm_img, new TreeNodeData(TreeNodeData::Node::CUTSCENE_ACTIONS));
+        }
+        // The behaviour trigger action code (triggeractions.asm) - what a WaitForCondition runs.
+        if (m_g->GetScriptData()->GetTriggerActions() && m_g->GetScriptData()->GetTriggerActions()->IsValid())
+        {
+            m_browser->AppendItem(nodeAsm, "Trigger Actions", asm_img, asm_img, new TreeNodeData(TreeNodeData::Node::TRIGGER_ACTIONS));
+        }
+        // The per-room fixup chain (customroomactions1/2.asm) - also reachable from the room editor overlay.
+        if (m_g->GetScriptData()->GetRoomActions() && m_g->GetScriptData()->GetRoomActions()->IsValid())
+        {
+            m_browser->AppendItem(nodeAsm, "Room Actions", asm_img, asm_img, new TreeNodeData(TreeNodeData::Node::ROOM_ACTIONS));
+        }
+        // The item pre-use / post-use handlers (itemuse1/2.asm + itempostuse.asm).
+        if (m_g->GetScriptData()->GetItemUse() && m_g->GetScriptData()->GetItemUse()->IsValid())
+        {
+            m_browser->AppendItem(nodeAsm, "Item Use", asm_img, asm_img, new TreeNodeData(TreeNodeData::Node::ITEM_USE));
+        }
+    }
     // A single leaf that opens the entity editor; -1 tells it to keep its current selection.
 
     // InsertNavItem resolves a path by walking the tree, scanning every sibling with a
@@ -486,27 +509,6 @@ void MainFrame::InitUI()
         // [[cutscene-two-layer-architecture]].
         m_browser->AppendItem(nodeScript, "Cutscene Scripts", scr_img, scr_img, new TreeNodeData(TreeNodeData::Node::SCRIPT_TABLE, static_cast<std::size_t>(ScriptTableTreeCategory::CUTSCENE) << 16));
         m_browser->AppendItem(nodeScript, "Progress Flags", dtable_img, dtable_img, new TreeNodeData(TreeNodeData::Node::PROGRESS_FLAGS));
-    }
-    // The cutscene action code (dialogueactions.asm) - the actual code a cutscene index runs.
-    // Lives under a top-level "Assembly" section, alongside future asm-code editors.
-    if (m_g->GetScriptData()->GetCutsceneActions() && m_g->GetScriptData()->GetCutsceneActions()->IsValid())
-    {
-        m_browser->AppendItem(nodeAsm, "Cutscenes", asm_img, asm_img, new TreeNodeData(TreeNodeData::Node::CUTSCENE_ACTIONS));
-    }
-    // The behaviour trigger action code (triggeractions.asm) - what a WaitForCondition runs.
-    if (m_g->GetScriptData()->GetTriggerActions() && m_g->GetScriptData()->GetTriggerActions()->IsValid())
-    {
-        m_browser->AppendItem(nodeAsm, "Trigger Actions", asm_img, asm_img, new TreeNodeData(TreeNodeData::Node::TRIGGER_ACTIONS));
-    }
-    // The per-room fixup chain (customroomactions1/2.asm) - also reachable from the room editor overlay.
-    if (m_g->GetScriptData()->GetRoomActions() && m_g->GetScriptData()->GetRoomActions()->IsValid())
-    {
-        m_browser->AppendItem(nodeAsm, "Room Actions", asm_img, asm_img, new TreeNodeData(TreeNodeData::Node::ROOM_ACTIONS));
-    }
-    // The item pre-use / post-use handlers (itemuse1/2.asm + itempostuse.asm).
-    if (m_g->GetScriptData()->GetItemUse() && m_g->GetScriptData()->GetItemUse()->IsValid())
-    {
-        m_browser->AppendItem(nodeAsm, "Item Use", asm_img, asm_img, new TreeNodeData(TreeNodeData::Node::ITEM_USE));
     }
     // A single top-level leaf (placed directly below "Script") that opens the behaviour script
     // editor; -1 tells it to keep its current selection (script navigation lives in the editor's
@@ -1799,6 +1801,13 @@ MainFrame::ReturnCode MainFrame::CloseFiles(bool force)
 
 bool MainFrame::CheckForFileChanges()
 {
+    if (m_g)
+    {
+        for (const auto& editor : m_editors)
+        {
+            editor.second->CommitPendingEdits();
+        }
+    }
     if (m_g && m_g->HasBeenModified())
     {
         // Name the datasets that report changes. A "do you want to save?" prompt the user

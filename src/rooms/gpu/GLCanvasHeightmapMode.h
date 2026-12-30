@@ -28,16 +28,13 @@ public:
 private:
     // Returns the currently selected movement restriction nibble.
     uint8_t SelectedRestriction() const;
-    // Writes a heightmap value and optionally refreshes object placement previews.
-    void SetSelectedHeightmapCell(uint16_t value, bool refresh_object_placements);
+    void ContinueStroke(int x, int y);
     // Adjusts the selected cell's height/type component.
     void AdjustSelectedHeightmapType(int delta);
     // Adjusts the selected cell's restriction component.
     void AdjustSelectedHeightmapRestriction(int delta);
     // Cycles through valid restriction values in the requested direction.
     void CycleSelectedHeightmapRestriction(int direction);
-    // Clears the selected cell back to the empty/no-height value.
-    void ClearSelectedHeightmapCell();
 
     // Shared canvas owning room data, heightmap selection, and renderers.
     GLCanvas& m_canvas;

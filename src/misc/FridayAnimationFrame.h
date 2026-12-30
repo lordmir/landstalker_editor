@@ -42,6 +42,11 @@ private:
 	void OnPaint(wxPaintEvent& evt);
 	void OnTimer(wxTimerEvent& evt);
 	void ComputeBounds();
+	wxPoint DotPosition() const;
+	void DrawPath(wxDC& dc, const wxSize& size);
+	wxBitmap m_background;
+	wxSize m_canvas_size;
+	std::vector<wxPoint> m_canvas;
 	void UpdateTimerState();
 	// The path points in order: the start position followed by each waypoint target.
 	std::vector<std::pair<double, double>> PathPoints() const;
@@ -50,11 +55,11 @@ private:
 	Landstalker::SpriteData::FridayAnimation m_anim;
 	wxTimer m_timer;
 	double m_frame = 0.0;   // current position along the path, in frames
-	int m_total_frames = 0; // sum of every segment's frame count (one full loop)
+	int64_t m_total_frames = 0; // sum of every segment's frame count (one full loop)
 	double m_min_x = 0.0, m_min_y = 0.0, m_max_x = 0.0, m_max_y = 0.0;
 	bool m_has_path = false;
 	bool m_playing = true;  // user play/pause state
-	bool m_shown = true;    // false while the editor is hidden
+	bool m_shown = false;    // false while the editor is hidden
 	double m_speed = 1.0;   // playback speed multiplier
 };
 
@@ -84,7 +89,7 @@ private:
 		wxSpinCtrl* x = nullptr;
 		wxSpinCtrl* y = nullptr;
 		wxSpinCtrl* frames = nullptr;
-		wxButton* del = nullptr;   // null on the trailing blank row
+		wxButton* del = nullptr;   // Add on the trailing blank row
 		bool is_blank = false;
 	};
 
@@ -93,11 +98,12 @@ private:
 	void LoadSelected();
 	void WriteBack();
 	void RebuildRows();
+	void AddRow(wxSizer* grid, std::size_t r);
 	FridayAnimation::Waypoint ReadRow(const WaypointRow& row) const;
 	bool RowIsBlank(const WaypointRow& row) const;
 	void OnAnimationSelected();
 	void OnStartChanged();
-	void OnRowEdited(std::size_t row);
+	void OnRowEdited(std::size_t row, bool explicit_add = false);
 	void OnDeleteRow(std::size_t row);
 	void OnPlayPause();
 	void OnSpeedChanged();

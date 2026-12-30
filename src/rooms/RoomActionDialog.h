@@ -8,6 +8,7 @@
 #include <wx/dialog.h>
 
 #include <landstalker/main/GameData.h>
+#include <landstalker/script/RoomActionTable.h>
 
 class wxListBox;
 class wxButton;
@@ -28,10 +29,11 @@ private:
 	void CommitCurrentEdit();
 	void OnAdd();
 	void OnRemove();
-	void OnOk(wxCommandEvent& evt);
+	bool TransferDataFromWindow() override;
 	void UpdateButtons();
 
 	std::shared_ptr<Landstalker::GameData> m_gd;
+	std::shared_ptr<Landstalker::RoomActionTable> m_table;
 	int m_room;
 	wxListBox* m_list = nullptr;
 	CutsceneCodeEditor* m_code = nullptr;

@@ -1,3 +1,4 @@
+#include <wx/wupdlock.h>
 #include <script/TriggerEditorFrame.h>
 
 #include <wx/listctrl.h>
@@ -171,6 +172,14 @@ void TriggerEditorFrame::BuildUI()
 	splitter->SplitVertically(left, right, 520);
 	m_mgr.AddPane(splitter, wxAuiPaneInfo().CenterPane());
 
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
+		if (!event.IsShown()) CommitCurrentEdit();
+		event.Skip();
+	});
+	m_list->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent& event) {
+		UpdateButtons();
+		event.Skip();
+	});
 	m_list->Bind(wxEVT_LIST_ITEM_SELECTED, &TriggerEditorFrame::OnSlotSelected, this);
 	m_add->Bind(wxEVT_BUTTON, &TriggerEditorFrame::OnAdd, this);
 	m_remove->Bind(wxEVT_BUTTON, &TriggerEditorFrame::OnRemove, this);
@@ -185,6 +194,7 @@ bool TriggerEditorFrame::Open(int slot)
 	{
 		return false;
 	}
+	CommitCurrentEdit();
 	RefreshList();
 	// Default to the first slot so the code pane is populated on open.
 	if (slot < 0 && m_list->GetItemCount() > 0)
@@ -202,6 +212,7 @@ bool TriggerEditorFrame::Open(int slot)
 
 void TriggerEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	CommitCurrentEdit();
 	m_gd = gd;
 	if (m_code)
 	{
@@ -248,6 +259,7 @@ void TriggerEditorFrame::RefreshList()
 	{
 		return;
 	}
+	wxWindowUpdateLocker lock(m_list);
 	m_current_slot = -1;
 	m_current_label.clear();
 	m_list->DeleteAllItems();
@@ -298,11 +310,13 @@ void TriggerEditorFrame::CommitCurrentEdit()
 		return;
 	}
 	auto table = GetTable(m_gd);
-	if (table)
-	{
-		table->SetBlockText(m_current_label, m_code->GetAsm());
-	}
+	if (!table || !table->SetBlockText(m_current_label, m_code->GetAsm())) return;
 	m_code->MarkClean();
+	// Multiple slots can reference the same code block.
+	for (long i = 0; i < m_list->GetItemCount() && i < static_cast<long>(table->SlotCount()); ++i)
+	{
+		if (table->GetSlotLabel(i) == m_current_label) RefreshRow(i);
+	}
 }
 
 void TriggerEditorFrame::CommitPendingEdits()
@@ -351,7 +365,7 @@ void TriggerEditorFrame::MoveSelection(int direction)
 	}
 	const long sel = SelectedSlot();
 	const long target = sel + direction;
-	if (sel < 0 || target < 0 || target >= static_cast<long>(table->SlotCount()))
+	if (sel < 0 || sel >= static_cast<long>(table->SlotCount()) || target < 0 || target >= static_cast<long>(table->SlotCount()))
 	{
 		return;
 	}
@@ -404,7 +418,7 @@ void TriggerEditorFrame::RemoveTrigger()
 {
 	auto table = GetTable(m_gd);
 	const long sel = SelectedSlot();
-	if (!table || sel < 0)
+	if (!table || sel < 0 || sel >= static_cast<long>(table->SlotCount()))
 	{
 		return;
 	}
@@ -472,6 +486,14 @@ void TriggerEditorFrame::RenameTrigger()
 
 void TriggerEditorFrame::OnSlotSelected(wxListEvent& evt)
 {
+	const auto table = GetTable(m_gd);
+	const long slot = evt.GetIndex();
+	if (!table || slot < 0 || slot != SelectedSlot() || slot >= static_cast<long>(table->SlotCount())) return;
+	if (slot == m_current_slot && table->GetSlotLabel(slot) == m_current_label)
+	{
+		UpdateButtons();
+		return;
+	}
 	CommitCurrentEdit();
 	ShowSlot(evt.GetIndex());
 	UpdateButtons();

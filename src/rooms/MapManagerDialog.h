@@ -2,6 +2,7 @@
 #define _MAP_MANAGER_DIALOG_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <wx/wx.h>
@@ -16,7 +17,6 @@ class MapManagerDialog : public wxDialog
 {
 public:
 	MapManagerDialog(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd, uint16_t roomnum);
-	virtual ~MapManagerDialog();
 
 	// True if any operation modified the game data, so the caller knows to refresh.
 	bool HasChanges() const { return m_changed; }
@@ -34,16 +34,9 @@ private:
 
 	std::string GetSelectedMap() const;
 	int GetSelectedMapIndex() const;
-	// "InternalName (Display Name)", or just the internal name when no label is set.
-	wxString MapListLabel(const std::string& name) const;
 	bool CanDeleteSelectedMap() const;
-	// Index of the first room drawing the given map, or -1 when nothing uses it.
-	int FirstRoomUsing(const std::string& map) const;
-	std::string SuggestMapName() const;
 	// Moves a freshly created map from the end of the order to just below the selection.
 	void PlaceAfterSelection(const std::string& name);
-	// Asks for an internal name for a new map, re-prompting until it is usable or cancelled.
-	bool PromptForName(const wxString& title, const std::string& initial, std::string& name);
 	void Move(int delta);
 
 	void OnMapSelected(wxCommandEvent& evt);
@@ -65,7 +58,7 @@ private:
 	// Room numbers behind each entry of the room list, in the same order.
 	std::vector<uint16_t> m_listed_rooms;
 	// Room the preview currently shows, so re-selecting it costs nothing.
-	int m_previewed_room;
+	std::optional<int> m_previewed_room;
 
 	wxListBox* m_map_list;
 	wxListBox* m_room_list;

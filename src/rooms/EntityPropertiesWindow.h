@@ -2,7 +2,7 @@
 #define _ENTITY_PROPERTIES_WINDOW_H_
 
 #include <wx/dialog.h>
-#include <wx/iconbndl.h>
+#include <rooms/EntityRoomEdits.h>
 #include <wx/artprov.h>
 #include <misc/LookupChoiceControl.h>
 #include <wx/sizer.h>
@@ -41,11 +41,12 @@ public:
 
     EntityPropertiesWindow(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd);
 
-    virtual ~EntityPropertiesWindow();
+    ~EntityPropertiesWindow() override;
 
     // Repoints the dialog at an entity, refreshing every control. Must be called before each
     // ShowModal().
-    void SetEntity(int id, uint16_t room, const std::vector<Landstalker::Entity>& entities);
+    bool SetEntity(int id, uint16_t room, const std::vector<Landstalker::Entity>& entities);
+    const EntityRoomEdits& GetRoomEdits() const { return m_edits; }
     const Landstalker::Entity& GetEntity() const { return m_entity; }
 
 private:
@@ -61,6 +62,7 @@ private:
     // Shows the selected character's script tree, or disables the tree when the Script combo
     // is on "<None>" or names a character without a script table entry.
     void UpdateCharScriptTree();
+    void DetachCharScriptModel();
     // Commits any in-place edit open on the character script tree, pushing its value through
     // the model into the script tables. The floating editor doesn't commit itself when focus
     // moves elsewhere, so anything that swaps the model or closes the dialog must flush first.
@@ -80,7 +82,7 @@ private:
     void RefreshDialogueNames();
 
     void OnClickOK(wxCommandEvent& e);
-    void OnClickCancel(wxCommandEvent& e);
+    void EndModal(int result) override;
     void OnChange(wxCommandEvent& e);
     void OnApplyBehaviourName(wxCommandEvent& e);
     void OnCancelBehaviourName(wxCommandEvent& e);
@@ -93,14 +95,17 @@ private:
 
     // The cached dialog outlives the caller's room entity list.
     Landstalker::Entity m_entity;
-    std::shared_ptr<Landstalker::GameData> m_gd_shared;
-    const Landstalker::GameData* m_gd;
+    std::shared_ptr<Landstalker::GameData> m_gd;
+    EntityRoomEdits m_edits;
+    int m_entity_id = 0;
+    int m_chest_count = 0;
+    bool m_was_chest = false;
+    int m_loaded_behaviour = wxNOT_FOUND;
+    unsigned m_tree_generation = 0;
     uint16_t m_room;
     
     int m_chest_id;
-    bool m_disabled_for_room;
     uint8_t m_chest_contents;
-    uint8_t m_orig_chest_contents;
     int m_chest_flag;
     int m_prev_chest_flag;
     uint8_t m_prev_chest_contents;
@@ -159,13 +164,11 @@ private:
     wxButton* m_btn_char_remove = nullptr;
     wxButton* m_btn_char_move_up = nullptr;
     wxButton* m_btn_char_move_down = nullptr;
-    wxStdDialogButtonSizer* m_sizer_btn;
     wxStaticText* m_chest_label;
     wxCheckBox* m_ctrl_chest_prev;
     wxTextCtrl* m_ctrl_chest_idx;
     LookupChoiceControl* m_ctrl_chest_content;
     wxButton* m_btn_ok;
-    wxButton* m_btn_cancel;
 
 };
 

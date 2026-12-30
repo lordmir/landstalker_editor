@@ -1,6 +1,7 @@
 #include <script/ScriptEditorCtrl.h>
 #include <misc/DataViewModelAssociate.h>
-#include <script/ScriptEditorFrame.h>
+#include <wx/wupdlock.h>
+#include <wx/wrapsizer.h>
 #include <script/ScriptDataViewRenderer.h>
 #include <script/ScriptTableTreeEditorDialog.h>
 #include <script/CutsceneEditorDialog.h>
@@ -44,12 +45,7 @@ enum
 	ID_CTX_EDIT,
 	ID_CTX_CHANGE_TYPE_BASE,
 	ID_CTX_ADD_ABOVE_BASE = ID_CTX_CHANGE_TYPE_BASE + static_cast<int>(kTypeOptions.size()),
-	ID_CTX_ADD_BELOW_BASE = ID_CTX_ADD_ABOVE_BASE + static_cast<int>(kTypeOptions.size()),
-
-	ID_KB_INSERT = ID_CTX_ADD_BELOW_BASE + static_cast<int>(kTypeOptions.size()) + 1,
-	ID_KB_DELETE,
-	ID_KB_MOVE_UP,
-	ID_KB_MOVE_DOWN
+	ID_CTX_ADD_BELOW_BASE = ID_CTX_ADD_ABOVE_BASE + static_cast<int>(kTypeOptions.size())
 };
 }
 
@@ -65,7 +61,7 @@ ScriptEditorCtrl::ScriptEditorCtrl(wxWindow* parent)
 	wxBoxSizer* vsizer = new wxBoxSizer(wxVERTICAL);
 	this->SetSizer(vsizer);
 
-	wxBoxSizer* button_sizer = new wxBoxSizer(wxHORIZONTAL);
+	wxBoxSizer* button_sizer = new wxWrapSizer(wxHORIZONTAL);
 	m_append_button = new wxButton(this, wxID_ANY, "Append");
 	m_insert_button = new wxButton(this, wxID_ANY, "Insert");
 	m_delete_button = new wxButton(this, wxID_ANY, "Delete");
@@ -81,7 +77,7 @@ ScriptEditorCtrl::ScriptEditorCtrl(wxWindow* parent)
 	button_sizer->Add(m_delete_button, 0, wxRIGHT, 4);
 	button_sizer->Add(m_move_up_button, 0, wxRIGHT, 4);
 	button_sizer->Add(m_move_down_button, 0);
-	vsizer->Add(button_sizer, 0, wxALL, 4);
+	vsizer->Add(button_sizer, 0, wxALL | wxEXPAND, 4);
 
 	m_dvc_ctrl = new wxDataViewCtrl(this, wxID_ANY);
 	vsizer->Add(m_dvc_ctrl, 1, wxALL | wxEXPAND, 5);
@@ -130,80 +126,117 @@ ScriptEditorCtrl::ScriptEditorCtrl(wxWindow* parent)
 	m_dvc_ctrl->GetMainWindow()->Bind(wxEVT_LEFT_DOWN, &ScriptEditorCtrl::OnLeftDown, this);
 #endif
 
-	wxAcceleratorEntry accel_entries[4];
-	accel_entries[0].Set(wxACCEL_NORMAL, WXK_INSERT, ID_KB_INSERT);
-	accel_entries[1].Set(wxACCEL_NORMAL, WXK_DELETE, ID_KB_DELETE);
-	accel_entries[2].Set(wxACCEL_CTRL, WXK_UP, ID_KB_MOVE_UP);
-	accel_entries[3].Set(wxACCEL_CTRL, WXK_DOWN, ID_KB_MOVE_DOWN);
-	SetAcceleratorTable(wxAcceleratorTable(4, accel_entries));
-	Bind(wxEVT_MENU, [this](wxCommandEvent&) { InsertRow(); }, ID_KB_INSERT);
-	Bind(wxEVT_MENU, [this](wxCommandEvent&) { DeleteRow(); }, ID_KB_DELETE);
-	Bind(wxEVT_MENU, [this](wxCommandEvent&) { MoveRowUp(); }, ID_KB_MOVE_UP);
-	Bind(wxEVT_MENU, [this](wxCommandEvent&) { MoveRowDown(); }, ID_KB_MOVE_DOWN);
-
-	GetSizer()->Fit(this);
+	m_dvc_ctrl->GetMainWindow()->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent& event) {
+		SetHandCursor(false);
+		event.Skip();
+	});
+	m_dvc_ctrl->Bind(wxEVT_DATAVIEW_ITEM_VALUE_CHANGED, [this](wxDataViewEvent& event) {
+		UpdateButtonStates();
+		event.Skip();
+	});
+	// Keep row shortcuts out of text controls and searchable dropdowns.
+	m_dvc_ctrl->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
+		if (m_model && !EditingRenderer())
+		{
+			const auto key = event.GetKeyCode();
+			if (event.GetModifiers() == wxMOD_NONE && key == WXK_INSERT) return InsertRow();
+			if (event.GetModifiers() == wxMOD_NONE && key == WXK_DELETE) return DeleteRow();
+			if (event.GetModifiers() == wxMOD_CONTROL && key == WXK_UP) return MoveRowUp();
+			if (event.GetModifiers() == wxMOD_CONTROL && key == WXK_DOWN) return MoveRowDown();
+		}
+		event.Skip();
+	});
+	UpdateButtonStates();
 }
 
 ScriptEditorCtrl::~ScriptEditorCtrl()
 {
+#ifdef __WXGTK__
+	g_signal_handlers_disconnect_by_data(m_dvc_ctrl->GtkGetTreeView(), this);
+#endif
+	if (auto* renderer = EditingRenderer()) renderer->CancelEditing();
+}
+
+wxDataViewRenderer* ScriptEditorCtrl::EditingRenderer() const
+{
+	if (m_dvc_ctrl->GetColumnCount() < 2) return nullptr;
+	auto* renderer = m_dvc_ctrl->GetColumn(1)->GetRenderer();
+	return renderer->GetEditorCtrl() ? renderer : nullptr;
+}
+
+void ScriptEditorCtrl::CommitPendingEdits()
+{
+	if (auto* renderer = EditingRenderer()) renderer->FinishEditing();
 }
 
 void ScriptEditorCtrl::SetGameData(std::shared_ptr<Landstalker::GameData> gd, int start, int count)
 {
-	// Freeze BOTH this panel AND m_dvc_ctrl explicitly - freezing a parent isn't guaranteed to
-	// reach a wxDataViewCtrl's own internal GTK treeview on every platform, and that control's own
-	// intermediate repaints (during ClearColumns()/InsertColumn() x2/AssociateModel(), each
-	// independently triggering their own layout pass) turned out to still be visible even with just
-	// the panel frozen. The button row above it (a sibling in the same sizer) reflows in response
-	// to each of those, which is what looked like the buttons "taking a moment to load" - Thaw()
-	// at the end collapses everything to a single final layout.
-	Freeze();
-	m_dvc_ctrl->Freeze();
+	// Lock the native view too, as GTK can lay out its columns independently.
+	wxWindowUpdateLocker panel_lock(this);
+	wxWindowUpdateLocker view_lock(m_dvc_ctrl);
+	ClearGameData();
+	if (!gd || !gd->GetStringData() || !gd->GetScriptData() || !gd->GetScriptData()->GetScript()) return;
 	m_gd = gd;
-	m_dvc_ctrl->ClearColumns();
-	AssociateDataViewModel(m_dvc_ctrl, nullptr);
 	m_model = (start >= 0 && count >= 0)
 		? new ScriptDataViewModel(gd, static_cast<unsigned int>(start), static_cast<unsigned int>(count))
 		: new ScriptDataViewModel(gd);
 
-	m_model->Initialise();
 	AssociateDataViewModel(m_dvc_ctrl, m_model);
 	m_model->DecRef();
 	m_model->InitControl(m_dvc_ctrl);
-	m_dvc_ctrl->SetSelections({});
 	UpdateUI();
-	m_dvc_ctrl->Thaw();
-	Thaw();
 }
 
 void ScriptEditorCtrl::ClearGameData()
 {
+	if (auto* renderer = EditingRenderer()) renderer->CancelEditing();
+	SetHandCursor(false);
+	m_model = nullptr;
 	m_gd.reset();
 	m_dvc_ctrl->ClearColumns();
+	if (m_dvc_ctrl->GetModel()) AssociateDataViewModel(m_dvc_ctrl, nullptr);
+	UpdateButtonStates();
+}
+
+void ScriptEditorCtrl::SelectRow(int row)
+{
+	const auto item = ItemFromRow(row);
+	if (!item.IsOk()) return;
+#ifdef __WXGTK__
+	// Avoid GTK's deferred EnsureVisible scroll after a reset or project close.
+	auto* path = gtk_tree_path_new_from_indices(row, -1);
+	gtk_tree_view_set_cursor(GTK_TREE_VIEW(m_dvc_ctrl->GtkGetTreeView()), path, nullptr, FALSE);
+	gtk_tree_path_free(path);
+#else
+	m_dvc_ctrl->SetCurrentItem(item);
+	m_dvc_ctrl->Select(item);
+	m_dvc_ctrl->EnsureVisible(item);
+#endif
 }
 
 void ScriptEditorCtrl::Open(int row)
 {
-	// A segment popup can resize the shared script while this view is hidden.
-	if (m_model->GetCount() != m_model->GetRowCount())
-	{
-		RefreshData();
-	}
-	if (row >= 0 && static_cast<unsigned int>(row) < m_model->GetRowCount())
-	{
-		m_dvc_ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(row + 1))));
-		m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
-	}
+	if (!m_model) return;
+	if (m_model->GetCount() != m_model->GetRowCount()) RefreshData();
+	SelectRow(row);
+	UpdateUI();
 }
 
 void ScriptEditorCtrl::RefreshData()
 {
-	m_model->Reset(m_model->GetRowCount());
+	if (!m_model) return;
+	if (auto* renderer = EditingRenderer()) renderer->CancelEditing();
+	if (m_model->GetCount() != m_model->GetRowCount())
+		m_model->Reset(m_model->GetRowCount());
+	else
+		m_dvc_ctrl->Refresh(false);
 	UpdateUI();
 }
 
 void ScriptEditorCtrl::AppendRow()
 {
+	if (!m_model) return;
+	CommitPendingEdits();
 	AddRowAt(m_model->AppendPosition(), false, Landstalker::ScriptTableEntryType::STRING);
 }
 
@@ -239,17 +272,7 @@ void ScriptEditorCtrl::MoveRowDown()
 
 bool ScriptEditorCtrl::IsRowSelected() const
 {
-	return m_dvc_ctrl->HasSelection();
-}
-
-bool ScriptEditorCtrl::IsSelTop() const
-{
-	return reinterpret_cast<std::intptr_t>(m_dvc_ctrl->GetSelection().GetID()) < 2;
-}
-
-bool ScriptEditorCtrl::IsSelBottom() const
-{
-	return reinterpret_cast<std::intptr_t>(m_dvc_ctrl->GetSelection().GetID()) >= static_cast<intptr_t>(m_model->GetRowCount());
+	return RowFromItem(m_dvc_ctrl->GetSelection()) >= 0;
 }
 
 void ScriptEditorCtrl::UpdateUI()
@@ -268,21 +291,16 @@ void ScriptEditorCtrl::UpdateUI()
 			}
 		}
 	}
-	// The parent is only a ScriptEditorFrame when hosted in the main editor - the segment popup
-	// (ScriptEditorDialog) hosts this control directly in a wxDialog.
-	if (auto* frame = dynamic_cast<ScriptEditorFrame*>(GetParent()))
-	{
-		frame->UpdateUI();
-	}
 }
 
 void ScriptEditorCtrl::UpdateButtonStates()
 {
-	const bool loaded = m_gd != nullptr;
+	const bool loaded = m_model && m_gd;
 	const bool selected = loaded && IsRowSelected();
-	m_append_button->Enable(loaded);
-	m_insert_button->Enable(loaded);
 	const int row = selected ? RowFromItem(m_dvc_ctrl->GetSelection()) : -1;
+	const auto type = Landstalker::ScriptTableEntryType::STRING;
+	m_append_button->Enable(loaded && m_model->CanAddRow(m_model->AppendPosition(), type));
+	m_insert_button->Enable(loaded && m_model->CanAddRow(std::max(row, 0), type));
 	m_delete_button->Enable(selected && m_model->CanDeleteRow(row));
 	m_move_up_button->Enable(row > 0 && m_model->CanSwapRows(row, row - 1));
 	m_move_down_button->Enable(selected && m_model->CanSwapRows(row, row + 1));
@@ -290,22 +308,21 @@ void ScriptEditorCtrl::UpdateButtonStates()
 
 void ScriptEditorCtrl::OnSelectionChange(wxDataViewEvent& evt)
 {
-	UpdateUI();
+	UpdateButtonStates();
 	evt.Skip();
 }
 
 int ScriptEditorCtrl::RowFromItem(const wxDataViewItem& item) const
 {
-	if (!item.IsOk())
-	{
-		return -1;
-	}
-	return static_cast<int>(reinterpret_cast<std::intptr_t>(item.GetID()) - 1);
+	if (!m_model || !item.IsOk()) return -1;
+	const auto row = m_model->GetRow(item);
+	return row < m_model->GetRowCount() ? static_cast<int>(row) : -1;
 }
 
 wxDataViewItem ScriptEditorCtrl::ItemFromRow(int row) const
 {
-	return wxDataViewItem(reinterpret_cast<void*>(static_cast<std::intptr_t>(row + 1)));
+	if (!m_model || row < 0 || static_cast<unsigned>(row) >= m_model->GetCount()) return {};
+	return m_model->GetItem(row);
 }
 
 void ScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
@@ -319,6 +336,7 @@ void ScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
 	{
 		return;
 	}
+	CommitPendingEdits();
 	m_dvc_ctrl->Select(evt.GetItem());
 	UpdateUI();
 
@@ -349,7 +367,7 @@ void ScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
 	menu.AppendSubMenu(type_menu, "Change Type");
 
 	const int selection = GetPopupMenuSelectionFromUser(menu);
-	if (selection < ID_CTX_DELETE)
+	if (!m_model || selection < ID_CTX_DELETE)
 	{
 		return;
 	}
@@ -408,18 +426,21 @@ void ScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
 
 void ScriptEditorCtrl::AddRowAt(int row, bool below, Landstalker::ScriptTableEntryType type)
 {
+	if (!m_model || row < 0) return;
+	CommitPendingEdits();
 	const int insert_pos = below ? row + 1 : row;
 	if (!m_model->AddRow(insert_pos, type))
 	{
 		return;
 	}
-	m_dvc_ctrl->Select(ItemFromRow(insert_pos));
-	m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
+	SelectRow(insert_pos);
 	UpdateUI();
 }
 
 void ScriptEditorCtrl::DeleteRowAt(int row)
 {
+	if (!m_model || row < 0) return;
+	CommitPendingEdits();
 	if (!m_model->DeleteRow(row))
 	{
 		return;
@@ -427,14 +448,15 @@ void ScriptEditorCtrl::DeleteRowAt(int row)
 	if (m_model->GetRowCount() > 0)
 	{
 		const int new_sel = std::min(row, static_cast<int>(m_model->GetRowCount()) - 1);
-		m_dvc_ctrl->Select(ItemFromRow(new_sel));
-		m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
+		SelectRow(new_sel);
 	}
 	UpdateUI();
 }
 
 void ScriptEditorCtrl::MoveRowAt(int row, int direction)
 {
+	if (!m_model || row < 0) return;
+	CommitPendingEdits();
 	const int other = row + direction;
 	if (other < 0 || other >= static_cast<int>(m_model->GetRowCount()))
 	{
@@ -444,30 +466,34 @@ void ScriptEditorCtrl::MoveRowAt(int row, int direction)
 	{
 		return;
 	}
-	m_dvc_ctrl->Select(ItemFromRow(other));
-	m_dvc_ctrl->EnsureVisible(m_dvc_ctrl->GetSelection());
+	SelectRow(other);
 	UpdateUI();
 }
 
 void ScriptEditorCtrl::EditRowAt(int row)
 {
-	m_dvc_ctrl->EditItem(ItemFromRow(row), m_dvc_ctrl->GetColumn(1));
+	if (!m_model || row < 0) return;
+	CommitPendingEdits();
+	if (ItemFromRow(row).IsOk()) m_dvc_ctrl->EditItem(ItemFromRow(row), m_dvc_ctrl->GetColumn(1));
 }
 
 void ScriptEditorCtrl::ChangeRowTypeAt(int row, Landstalker::ScriptTableEntryType type)
 {
+	if (!m_model || row < 0) return;
+	CommitPendingEdits();
 	m_model->ChangeRowType(row, type);
 	UpdateUI();
 }
 
 std::optional<ScriptEntryLink::Target> ScriptEditorCtrl::ResolveLinkForCell(int row, const wxPoint& cell_pos) const
 {
-	if (!m_gd || !m_model || row < 0 || m_dvc_ctrl->GetColumnCount() < 2)
+	if (!m_gd || !m_model || row < 0 || static_cast<unsigned>(row) >= m_model->GetRowCount() || m_dvc_ctrl->GetColumnCount() < 2)
 	{
 		return std::nullopt;
 	}
 	const long line = m_model->ToScriptLine(row);
-	auto* renderer = static_cast<ScriptDataViewRenderer*>(m_dvc_ctrl->GetColumn(1)->GetRenderer());
+	auto* renderer = dynamic_cast<ScriptDataViewRenderer*>(m_dvc_ctrl->GetColumn(1)->GetRenderer());
+	if (!renderer) return std::nullopt;
 	const auto link_rect = renderer->GetLinkHitRect(line);
 	if (!link_rect || !link_rect->Contains(cell_pos))
 	{
@@ -496,8 +522,10 @@ void ScriptEditorCtrl::OpenLinkPopup(const ScriptEntryLink::Target& link)
 {
 	// Deferred via CallAfter so the click's own event processing fully unwinds before a modal
 	// event loop starts - opening the dialog mid-click leaves the dataview's mouse state stale.
-	CallAfter([this, link]()
+	CallAfter([this, link, project = m_gd]()
 	{
+		if (!m_model || !project || project != m_gd || IsBeingDeleted()) return;
+		CommitPendingEdits();
 		// Snapshot the viewport before the refresh - the model Reset() inside RefreshData()
 		// scrolls the view back to the top otherwise. Captured as row indices, not items: rows
 		// can be deleted by editors nested inside the popup, so both are re-clamped afterwards.
@@ -516,25 +544,23 @@ void ScriptEditorCtrl::OpenLinkPopup(const ScriptEntryLink::Target& link)
 			ScriptTableTreeEditorDialog dlg(this, m_gd, ScriptTableTreeCategory::CHARACTER, link.entry);
 			dlg.ShowModal();
 		}
-		// The popup (or editors nested within it) can change script lines this view displays.
+		if (!m_model || project != m_gd || IsBeingDeleted()) return;
+		const bool resized = m_model->GetCount() != m_model->GetRowCount();
+		wxWindowUpdateLocker lock(m_dvc_ctrl);
 		RefreshData();
-
+		if (!resized) return;
 		const int count = static_cast<int>(m_model->GetRowCount());
-		if (sel_row >= 0 && sel_row < count)
-		{
-			m_dvc_ctrl->Select(ItemFromRow(sel_row));
-		}
+		if (sel_row >= 0) SelectRow(std::min(sel_row, count - 1));
 		if (top_row >= 0 && count > 0)
 		{
-			// EnsureVisible() only scrolls the minimum needed, so from the post-reset top the
-			// old top row would end up parked at the *bottom* edge of the view. Overshoot to
-			// the last row first so the second call approaches from below, which lands the old
-			// top row back at the top edge - i.e. the exact viewport the user left. Frozen so
-			// the intermediate jump to the bottom never paints.
-			m_dvc_ctrl->Freeze();
+#ifdef __WXGTK__
+			auto* path = gtk_tree_path_new_from_indices(std::min(top_row, count - 1), -1);
+			gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(m_dvc_ctrl->GtkGetTreeView()), path, nullptr, TRUE, 0, 0);
+			gtk_tree_path_free(path);
+#else
 			m_dvc_ctrl->EnsureVisible(ItemFromRow(count - 1));
 			m_dvc_ctrl->EnsureVisible(ItemFromRow(std::min(top_row, count - 1)));
-			m_dvc_ctrl->Thaw();
+#endif
 		}
 	});
 }

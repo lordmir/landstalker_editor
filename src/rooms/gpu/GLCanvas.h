@@ -14,6 +14,7 @@
 #include <landstalker/3d_maps/TileSwaps.h>
 #include <landstalker/rooms/WarpList.h>
 #include <rooms/gpu/SpriteInstance.h>
+#include <rooms/EntityRoomEdits.h>
 #include <rooms/gpu/MapRenderer.h>
 #include <rooms/gpu/HeightmapRenderer.h>
 #include <rooms/gpu/SpriteRenderer.h>
@@ -65,8 +66,7 @@ public:
         FilledCircle,
         OutlineCircle,
         FloodFill,
-        Stamp,
-        Clear
+        Stamp
     };
 
     GLCanvas(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd);
@@ -132,7 +132,7 @@ public:
     bool CanRedo() const;
     void Undo();
     void Redo();
-    void CaptureObjectUndoState();
+    void CaptureObjectUndoState(const EntityRoomEdits& edits = {});
     void SetSelectedBlockId(int block);
     bool HasSelectedLayerCell() const;
     bool HasSelectedHeightmapCell() const;
@@ -142,6 +142,8 @@ public:
     bool CanDeleteSelectedHeightmapColumn() const;
     bool CanIncreaseSelectedHeightmapHeight() const;
     bool CanDecreaseSelectedHeightmapHeight() const;
+    bool CanInsertSelectedTilemapRow() const;
+    bool CanInsertSelectedTilemapColumn() const;
     bool CanDeleteSelectedTilemapRow() const;
     bool CanDeleteSelectedTilemapColumn() const;
     bool HasHeightmapEditTarget() const;
@@ -200,6 +202,7 @@ private:
     };
 
     struct ObjectUndoState {
+        EntityRoomEdits room_edits;
         std::vector<Landstalker::Entity> entities;
         std::vector<Landstalker::WarpList::Warp> warps;
         std::vector<Landstalker::TileSwap> swaps;
@@ -236,7 +239,7 @@ private:
     friend class GLCanvasKeyboardInput;
     friend class GLCanvasMouseInput;
 
-    void OnIdle(wxIdleEvent& evt);
+    void OnAnimationTimer(wxTimerEvent&);
     void OnKeyDown(wxKeyEvent& evt);
     void OnKeyUp(wxKeyEvent& evt);
     void OnKillFocus(wxFocusEvent& evt);
@@ -263,6 +266,8 @@ private:
     void NotifyLayerOpacityChanged();
     void NotifyLayerBlockSelected();
     wxWindow* EventTarget() const;
+    bool LayerDragActive() const;
+    void CancelLayerGesture();
     void ResetLayerEditState();
     void ResetHeightmapEditState();
     void CaptureUndoState(bool structural = false);
@@ -276,7 +281,7 @@ private:
     void RestoreLayerUndoState(const LayerUndoState& state);
     std::vector<Landstalker::Entity> BuildCurrentRoomEntities() const;
     std::vector<Landstalker::WarpList::Warp> BuildCurrentRoomWarps() const;
-    ObjectUndoState BuildObjectUndoState() const;
+    ObjectUndoState BuildObjectUndoState(const EntityRoomEdits& edits) const;
     void RestoreObjectUndoState(const ObjectUndoState& state);
     void ClearUndoRedoHistory();
     int SelectedEntityListIndex() const;
@@ -399,14 +404,12 @@ private:
     std::vector<std::pair<int, int>> BuildHeightmapLineCells(int start_x, int start_y, int end_x, int end_y) const;
     std::vector<std::pair<int, int>> BuildHeightmapRectCells(int start_x, int start_y, int end_x, int end_y, bool filled) const;
     std::vector<std::pair<int, int>> BuildHeightmapCircleCells(int start_x, int start_y, int end_x, int end_y, bool filled) const;
-    std::vector<std::pair<int, int>> BuildHeightmapFloodFillCells(int x, int y) const;
     std::map<std::pair<int, int>, uint16_t> BuildHeightmapStampCells(int x, int y) const;
     void ApplyHeightmapStampAt(int x, int y);
     void ApplyHeightmapFloodFillAt(int x, int y);
     void BeginHeightmapLineDrag(int x, int y, bool shift_down);
     void UpdateHeightmapLineDrag(int x, int y, bool shift_down);
     void CommitHeightmapLineDrag();
-    void CancelHeightmapLineDrag();
     void ClampBackgroundSelection();
     // Collapses the layer/heightmap selection to a single cell, clamped to the
     // current map dimensions, keeping every selection representation in sync
@@ -421,10 +424,9 @@ private:
     int PrimaryHeightmapCellX() const;
     int PrimaryHeightmapCellY() const;
     uint16_t SelectedHeightmapCellValue() const;
-    void SetSelectedHeightmapCell(uint16_t value, bool refresh_object_placements);
-    void ApplyPrimaryHeightmapTypeToSelection();
-    void ApplyPrimaryHeightmapPropsToSelection();
-    void ApplyPrimaryHeightmapHeightToSelection();
+    void EditHeightmapFields(uint16_t value, uint16_t mask);
+    bool HeightmapDragActive() const;
+    void EndHeightmapGesture();
     void UpdateHeightmapClipboardFromSelectedCell();
     void CopySelectedBackgroundBlock();
     void CopyBackgroundBlockAt(int x, int y);
@@ -435,14 +437,16 @@ private:
     std::map<std::pair<int, int>, uint16_t> BuildLayerStampCells(int x, int y) const;
     void ApplyLayerStampAt(int x, int y);
     void PasteSelectedBackgroundBlock();
-    bool PasteBackgroundBlockAt(int x, int y, bool defer_updates = false);
+    void WriteLayerBlock(Landstalker::Tilemap3D& map, int x, int y, uint16_t block);
+    void PasteBackgroundBlockAt(int x, int y);
     void CommitLayerDrawStroke();
     void PasteSelectedHeightmapCell();
-    bool PasteHeightmapCellAt(int x, int y, bool defer_updates = false);
+    void WriteHeightmapCell(Landstalker::Tilemap3D& map, int x, int y, uint16_t value);
     void CommitHeightmapDrawStroke();
     void ReloadCurrentRoomMapView();
     void RenderBackgroundEditorOverlay(int width, int height);
-    void RenderHeightmapEditorOverlay(int width, int height);
+    void RenderHeightmapEditorOverlay(int width, int height,
+        const std::vector<std::pair<int, int>>& preview_cells, const Landstalker::Tilemap3D& preview);
     float ScreenToWorldX(int screen_x) const;
     float ScreenToWorldY(int screen_y) const;
     void PanCameraByStep(int dx, int dy, float speed = 20.0f);
@@ -451,7 +455,9 @@ private:
     void RecordRenderedFrame();
 
     std::shared_ptr<Landstalker::GameData> m_gd;
-    wxGLContext* m_context = nullptr;
+    // This context is unshared. It owns all renderer GL resources and outlives the renderers.
+    std::unique_ptr<wxGLContext> m_context;
+    bool m_room_palette_dirty = false;
     std::unique_ptr<GLCanvasKeyboardInput> m_keyboard_input;
     std::unique_ptr<GLCanvasMouseInput> m_mouse_input;
 
@@ -472,9 +478,8 @@ private:
     wxStopWatch m_fps_stopwatch;
     wxStopWatch m_anim_stopwatch;
     long m_last_anim_ms = 0;
-    long m_last_frame_ms = 0;
+    wxTimer m_animation_timer;
     long m_frame_count = 0;
-    long m_animation_update_count = 0;
     float m_fps = 0.0f;
     bool m_alpha = false;
     bool m_show_heightmap = false;
@@ -490,6 +495,13 @@ private:
     int m_selected_tileswap_region_idx = -1;
     int m_hovered_door_idx = -1;
     int m_selected_door_idx = -1;
+    bool RoomDragActive() const {
+        return m_dragging_entity || m_dragging_warp || m_dragging_door ||
+               m_dragging_tileswap_region || m_dragging_pan;
+    }
+    int m_drag_button = wxMOUSE_BTN_NONE;
+    bool m_entity_drag_changed = false;
+    bool m_drag_new_entity = false;
     bool m_dragging_entity = false;
     bool m_drag_z_axis_only = false;
     uint32_t m_drag_instance_id = 0;
@@ -569,8 +581,11 @@ private:
     int m_layer_last_draw_y = -1;
     int m_layer_line_start_x = -1;
     int m_layer_line_start_y = -1;
-    int m_layer_line_end_x = -1;
-    int m_layer_line_end_y = -1;
+    int m_layer_drag_cell_x = -1;
+    int m_layer_drag_cell_y = -1;
+    bool m_layer_drag_shift = false;
+    bool m_layer_drag_alt = false;
+    std::map<std::pair<int, int>, uint16_t> m_layer_stamp_source;
     bool m_heightmap_clipboard_valid = false;
     uint16_t m_heightmap_clipboard_cell = 0;
     bool m_heightmap_dragging_select = false;
@@ -578,6 +593,7 @@ private:
     bool m_heightmap_dragging_line = false;
     bool m_heightmap_dragging_selection_move = false;
     bool m_heightmap_draw_dirty = false;
+    bool m_heightmap_placement_dirty = false;
     bool m_heightmap_selection_add = false;
     bool m_heightmap_selection_subtract = false;
     int m_heightmap_selection_anchor_x = 0;
@@ -588,8 +604,10 @@ private:
     int m_heightmap_last_draw_y = -1;
     int m_heightmap_line_start_x = -1;
     int m_heightmap_line_start_y = -1;
-    int m_heightmap_line_end_x = -1;
-    int m_heightmap_line_end_y = -1;
+    int m_heightmap_drag_x = -1;
+    int m_heightmap_drag_y = -1;
+    bool m_heightmap_drag_shift = false;
+    std::map<std::pair<int, int>, uint16_t> m_heightmap_stamp_source;
     int m_heightmap_selection_move_anchor_x = -1;
     int m_heightmap_selection_move_anchor_y = -1;
     int m_heightmap_selection_move_delta_x = 0;
@@ -616,14 +634,7 @@ private:
     uint8_t m_pending_add_entity_id = Landstalker::Entity{}.GetType();
     uint8_t m_pending_add_entity_palette = Landstalker::Entity{}.GetPalette();
     Landstalker::Orientation m_pending_add_entity_orientation = Landstalker::Entity{}.GetOrientation();
-    float m_pending_add_entity_cursor_offset_x = 0.0f;
-    float m_pending_add_entity_cursor_offset_y = 0.0f;
     float m_pending_add_plane_z = 0.0f;
-    bool m_pending_add_floor_snap = true;
-    float m_pending_add_start_x = 0.0f;
-    float m_pending_add_start_y = 0.0f;
-    float m_pending_add_start_z = 0.0f;
-    wxPoint m_pending_add_mouse_start = wxDefaultPosition;
     Landstalker::TileSwap m_pending_add_swap;
     int m_pending_add_hover_x = -1;
     int m_pending_add_hover_y = -1;

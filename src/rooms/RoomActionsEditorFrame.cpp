@@ -1,3 +1,4 @@
+#include <wx/wupdlock.h>
 #include <rooms/RoomActionsEditorFrame.h>
 
 #include <wx/listctrl.h>
@@ -52,7 +53,7 @@ void RoomActionsEditorFrame::BuildUI()
 	auto* left_sizer = new wxBoxSizer(wxVERTICAL);
 	m_list = new wxListCtrl(left, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL);
 	m_list->InsertColumn(0, "Action", wxLIST_FORMAT_LEFT, 130);
-	m_list->InsertColumn(1, "Type", wxLIST_FORMAT_LEFT, 60);
+	m_list->InsertColumn(1, "Type", wxLIST_FORMAT_LEFT, FromDIP(130));
 	m_list->InsertColumn(2, "Key", wxLIST_FORMAT_LEFT, 200);
 	left_sizer->Add(m_list, 1, wxEXPAND);
 
@@ -73,6 +74,14 @@ void RoomActionsEditorFrame::BuildUI()
 	splitter->SplitVertically(left, right, 560);
 	m_mgr.AddPane(splitter, wxAuiPaneInfo().CenterPane());
 
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
+		if (!event.IsShown()) CommitCurrentEdit();
+		event.Skip();
+	});
+	m_list->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent& event) {
+		UpdateButtons();
+		event.Skip();
+	});
 	m_list->Bind(wxEVT_LIST_ITEM_SELECTED, &RoomActionsEditorFrame::OnRowSelected, this);
 	m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnAdd(); });
 	m_remove->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnRemove(); });
@@ -84,28 +93,27 @@ bool RoomActionsEditorFrame::Open(const std::string& select_label)
 	{
 		return false;
 	}
+	CommitCurrentEdit();
 	RefreshList();
-	long row = 0;
-	if (!select_label.empty())
-	{
-		auto table = GetTable(m_gd);
-		const auto& branches = table->GetBranches();
-		for (std::size_t i = 0; i < branches.size(); ++i)
-		{
-			if (branches[i].label == select_label) { row = static_cast<long>(i); break; }
-		}
-	}
+	SelectLabel(select_label);
+	return true;
+}
+
+void RoomActionsEditorFrame::SelectLabel(const std::string& label)
+{
+	const auto it = std::find(m_labels.begin(), m_labels.end(), label);
+	const long row = it == m_labels.end() ? 0 : static_cast<long>(it - m_labels.begin());
 	if (row < m_list->GetItemCount())
 	{
 		m_list->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
 			wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
 		m_list->EnsureVisible(row);
 	}
-	return true;
 }
 
 void RoomActionsEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	CommitCurrentEdit();
 	m_gd = gd;
 	if (m_code)
 	{
@@ -120,35 +128,31 @@ void RoomActionsEditorFrame::ClearGameData()
 	m_gd.reset();
 	m_current_row = -1;
 	m_current_label.clear();
+	m_labels.clear();
 	if (m_list) m_list->DeleteAllItems();
 	if (m_code) { m_code->SetGameData(nullptr); m_code->ClearAsm(); }
 	UpdateButtons();
 }
 
-void RoomActionsEditorFrame::RefreshRow(long row)
-{
-	auto table = GetTable(m_gd);
-	if (!table || row < 0 || row >= static_cast<long>(table->GetBranches().size())) return;
-	const auto& b = table->GetBranches()[static_cast<std::size_t>(row)];
-	m_list->SetItem(row, 0, RoomActionDisplay::ActionName(static_cast<int>(row)));
-	m_list->SetItem(row, 1, RoomActionDisplay::KeyType(b));
-	m_list->SetItem(row, 2, RoomActionDisplay::KeyName(b, m_gd));
-}
-
 void RoomActionsEditorFrame::RefreshList()
 {
 	if (!m_list) return;
+	wxWindowUpdateLocker lock(m_list);
 	m_current_row = -1;
 	m_current_label.clear();
+	m_labels.clear();
 	m_list->DeleteAllItems();
 	if (m_code) m_code->ClearAsm();
 	auto table = GetTable(m_gd);
 	if (!table) { UpdateButtons(); return; }
 	for (std::size_t i = 0; i < table->GetBranches().size(); ++i)
 	{
-		if (table->GetBranches()[i].is_boilerplate) continue; // the nop sentinel is not a user action
-		m_list->InsertItem(static_cast<long>(i), wxEmptyString);
-		RefreshRow(static_cast<long>(i));
+		const auto& branch = table->GetBranches()[i];
+		if (branch.is_boilerplate) continue;
+		const long row = m_list->InsertItem(m_list->GetItemCount(), RoomActionDisplay::ActionName(static_cast<int>(i)));
+		m_labels.push_back(branch.label);
+		m_list->SetItem(row, 1, RoomActionDisplay::KeyType(branch));
+		m_list->SetItem(row, 2, RoomActionDisplay::KeyName(branch, m_gd));
 	}
 	UpdateButtons();
 }
@@ -156,19 +160,19 @@ void RoomActionsEditorFrame::RefreshList()
 void RoomActionsEditorFrame::ShowRow(long row)
 {
 	auto table = GetTable(m_gd);
-	if (!table || row < 0 || row >= static_cast<long>(table->GetBranches().size())) return;
-	const auto& b = table->GetBranches()[static_cast<std::size_t>(row)];
+	if (!table || row < 0 || row >= static_cast<long>(m_labels.size())) return;
+	const auto* branch = table->FindByLabel(m_labels[row]);
+	if (!branch) return;
 	m_current_row = row;
-	m_current_label = b.label;
-	m_code->LoadAsm(b.body, true);
+	m_current_label = branch->label;
+	m_code->LoadAsm(branch->body, true);
 }
 
 void RoomActionsEditorFrame::CommitCurrentEdit()
 {
 	if (m_current_label.empty() || !m_code || !m_code->IsDirty()) return;
 	auto table = GetTable(m_gd);
-	if (table) table->SetBody(m_current_label, m_code->GetAsm());
-	m_code->MarkClean();
+	if (table && table->SetBody(m_current_label, m_code->GetAsm())) m_code->MarkClean();
 }
 
 void RoomActionsEditorFrame::CommitPendingEdits()
@@ -186,9 +190,9 @@ void RoomActionsEditorFrame::UpdateButtons()
 	auto table = GetTable(m_gd);
 	const long sel = SelectedRow();
 	bool removable = false;
-	if (table && sel >= 0 && sel < static_cast<long>(table->GetBranches().size()))
+	if (table && sel >= 0 && sel < static_cast<long>(m_labels.size()))
 	{
-		removable = table->IsRemovable(table->GetBranches()[static_cast<std::size_t>(sel)].label);
+		removable = table->IsRemovable(m_labels[sel]);
 	}
 	if (m_add) m_add->Enable(table != nullptr);
 	if (m_remove) m_remove->Enable(removable);
@@ -201,32 +205,22 @@ void RoomActionsEditorFrame::OnAdd()
 	RoomActionAddDialog dlg(this, m_gd);
 	if (dlg.ShowModal() != wxID_OK) return;
 	CommitCurrentEdit();
-	const auto label = dlg.IsBgm() ? table->AddBgmBranch(dlg.GetValue()) : table->AddRoomBranch(dlg.GetValue());
+	const auto label = dlg.AddTo(*table);
 	if (!label)
 	{
 		wxMessageBox("Could not add the room action.", "Add Room Action", wxOK | wxICON_ERROR, this);
 		return;
 	}
 	RefreshList();
-	const auto& branches = table->GetBranches();
-	for (std::size_t i = 0; i < branches.size(); ++i)
-	{
-		if (branches[i].label == *label)
-		{
-			m_list->SetItemState(static_cast<long>(i), wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
-				wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
-			m_list->EnsureVisible(static_cast<long>(i));
-			break;
-		}
-	}
+	SelectLabel(*label);
 }
 
 void RoomActionsEditorFrame::OnRemove()
 {
 	auto table = GetTable(m_gd);
 	const long sel = SelectedRow();
-	if (!table || sel < 0 || sel >= static_cast<long>(table->GetBranches().size())) return;
-	const std::string label = table->GetBranches()[static_cast<std::size_t>(sel)].label;
+	if (!table || sel < 0 || sel >= static_cast<long>(m_labels.size())) return;
+	const std::string label = m_labels[sel];
 	if (wxMessageBox("Remove this room action?\n\nThe preceding branch will skip straight past it.",
 		"Remove Room Action", wxYES_NO | wxICON_QUESTION, this) != wxYES)
 	{
@@ -250,6 +244,12 @@ void RoomActionsEditorFrame::OnRemove()
 
 void RoomActionsEditorFrame::OnRowSelected(wxListEvent& evt)
 {
+	if (evt.GetIndex() != SelectedRow()) return;
+	if (evt.GetIndex() == m_current_row)
+	{
+		UpdateButtons();
+		return;
+	}
 	CommitCurrentEdit();
 	ShowRow(evt.GetIndex());
 	UpdateButtons();

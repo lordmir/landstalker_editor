@@ -87,7 +87,7 @@ std::vector<RoomInfoRow> BuildRoomInfoRows(const std::shared_ptr<GameData>& gd, 
     auto scd = gd ? gd->GetScriptData() : nullptr;
     auto ra = scd ? scd->GetRoomActions() : nullptr;
     if (ra && ra->IsValid()) {
-        const std::size_t n = ra->FindByRoom(room).size();
+        const std::size_t n = ra->FindByRoom(room, rd->GetWarpList().GetPossibleOriginalRooms(room)).size();
         if (n > 0) {
             RoomInfoRow action_row;
             action_row.label = "Room Actions";
@@ -169,7 +169,6 @@ void GLCanvasRoomInfoOverlay::Render(int width, int height)
     float table_height = padding * 2.0f + float(rows.size()) * row_height;
     float label_x = start_x + padding;
     float value_x = label_x + label_width + column_gap;
-    int hovered_room = HitTest(m_canvas.m_last_mouse_pos);
 
     glColor4f(0.02f, 0.02f, 0.03f, 0.78f);
     glBegin(GL_QUADS);
@@ -198,7 +197,7 @@ void GLCanvasRoomInfoOverlay::Render(int width, int height)
             static_cast<int>(std::ceil(value_text_width)),
             static_cast<int>(std::ceil(row_height)));
 
-        if (row.room == hovered_room) {
+        if (value_rect.Contains(m_canvas.m_last_mouse_pos)) {
             glColor4f(1.0f, 1.0f, 1.0f, 0.09f);
             glBegin(GL_QUADS);
             glVertex2f(float(value_rect.GetLeft()), float(value_rect.GetTop()));
@@ -217,6 +216,14 @@ void GLCanvasRoomInfoOverlay::Render(int width, int height)
             : row.is_action ? LinkKind::RoomActions : LinkKind::Navigate;
         m_links.push_back({value_rect, row.room, kind});
     }
+}
+
+int GLCanvasRoomInfoOverlay::LinkAt(const wxPoint& point) const
+{
+    for (std::size_t i = 0; i < m_links.size(); ++i) {
+        if (m_links[i].rect.Contains(point)) return static_cast<int>(i);
+    }
+    return -1;
 }
 
 int GLCanvasRoomInfoOverlay::HitTest(const wxPoint& point) const

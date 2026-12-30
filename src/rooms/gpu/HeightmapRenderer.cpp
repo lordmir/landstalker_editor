@@ -311,7 +311,10 @@ HeightmapRenderer::HeightmapRenderer(std::shared_ptr<GameData> gd)
 
 void HeightmapRenderer::LoadRoom(uint16_t roomnum)
 {
-    auto rd = m_gd->GetRoomData();
+    ClearHover();
+    m_room_w = m_room_h = 0;
+    auto rd = m_gd ? m_gd->GetRoomData() : nullptr;
+    if (!rd || roomnum >= rd->GetRoomCount() || !rd->GetRoom(roomnum)) return;
     auto map_entry = rd->GetMapForRoom(roomnum);
     if (!map_entry) {
         return;
@@ -326,7 +329,6 @@ void HeightmapRenderer::LoadRoom(uint16_t roomnum)
     m_room_h = map->GetHeight();
     m_room_left = map->GetLeft();
     m_room_top = map->GetTop();
-    ClearHover();
 }
 
 void HeightmapRenderer::SetPreviewMap(std::shared_ptr<Tilemap3D> map)
@@ -344,7 +346,10 @@ std::shared_ptr<Tilemap3D> HeightmapRenderer::CurrentMap() const
     if (m_preview_map) {
         return m_preview_map;
     }
-    return m_gd->GetRoomData()->GetMapForRoom(m_current_room)->GetData();
+    auto rooms = m_gd ? m_gd->GetRoomData() : nullptr;
+    if (!rooms || m_current_room >= rooms->GetRoomCount() || !rooms->GetRoom(m_current_room)) return nullptr;
+    auto entry = rooms->GetMapForRoom(m_current_room);
+    return entry ? entry->GetData() : nullptr;
 }
 
 void HeightmapRenderer::SetHoverPoint(float x, float y)
@@ -357,6 +362,7 @@ void HeightmapRenderer::SetHoverPoint(float x, float y)
     }
 
     auto map = CurrentMap();
+    if (!map) return;
     HeightmapPoint point{x, y};
     auto project = [&](float cell_x, float cell_y, uint8_t z) {
         float hmx = cell_x - m_room_left + 12.5f;
@@ -377,7 +383,12 @@ void HeightmapRenderer::SetHoverPoint(float x, float y)
     bool found = false;
     HeightmapCell best{};
     for (int y_cell = 0; y_cell < map->GetHeightmapHeight(); ++y_cell) {
-        for (int x_cell = 0; x_cell < map->GetHeightmapWidth(); ++x_cell) {
+        // Tops and walls lie within 32 pixels of the projected cell centre.
+        // Height only affects Y, so test at most three candidates per row.
+        const float column = (x - 512.0f) / 32.0f + y_cell + m_room_left - m_room_top;
+        const int start = std::max(0, static_cast<int>(std::ceil(column - 1.0f)));
+        const int end = std::min<int>(map->GetHeightmapWidth() - 1, static_cast<int>(std::floor(column + 1.0f)));
+        for (int x_cell = start; x_cell <= end; ++x_cell) {
             uint8_t z = map->GetHeight({x_cell, y_cell});
             uint16_t cell_value = map->GetHeightmapCell({x_cell, y_cell});
             HeightmapCell cell{
@@ -446,9 +457,9 @@ void HeightmapRenderer::SetZExtent(float value)
     m_z_extent = std::clamp(value, 0.0f, kMaxZExtent);
 }
 
-void HeightmapRenderer::Render(float opacity)
+void HeightmapRenderer::Render(float opacity, const Bounds* bounds)
 {
-    RenderInternal(opacity, true);
+    RenderInternal(opacity, true, bounds);
 }
 
 void HeightmapRenderer::RenderOverlay(float opacity)
@@ -456,7 +467,7 @@ void HeightmapRenderer::RenderOverlay(float opacity)
     RenderInternal(std::clamp(opacity, 0.0f, 1.0f), false);
 }
 
-void HeightmapRenderer::RenderInternal(float opacity, bool show_cell_text)
+void HeightmapRenderer::RenderInternal(float opacity, bool show_cell_text, const Bounds* bounds)
 {
     if (m_room_w <= 0 || m_room_h <= 0) {
         return;
@@ -470,6 +481,7 @@ void HeightmapRenderer::RenderInternal(float opacity, bool show_cell_text)
     };
 
     auto map = CurrentMap();
+    if (!map) return;
 
     auto project = [&](float x, float y, uint8_t z) {
         float hmx = x - m_room_left + 12.5f;
@@ -620,6 +632,10 @@ void HeightmapRenderer::RenderInternal(float opacity, bool show_cell_text)
     for (int y = 0; y < map->GetHeightmapHeight(); ++y) {
         for (int x = 0; x < map->GetHeightmapWidth(); ++x) {
             HeightmapCell cell = get_cell(x, y);
+            // Include the full vertical reach of the raised cell's walls.
+            if (bounds && (cell.center.x + 36 < bounds->left || cell.center.x - 36 > bounds->right ||
+                           cell.center.y - 20 > bounds->bottom ||
+                           cell.center.y + 20 + m_z_extent * cell.z < bounds->top)) continue;
             if (IsDrawableCell(cell)) {
                 cells.push_back(cell);
             }
@@ -700,6 +716,7 @@ void HeightmapRenderer::BuildDepthStencil()
     };
 
     auto map = CurrentMap();
+    if (!map) return;
 
     auto project = [&](float x, float y, uint8_t z) {
         float hmx = x - m_room_left + 12.5f;
@@ -826,6 +843,7 @@ void HeightmapRenderer::BuildEntityOcclusionStencil(
     };
 
     auto map = CurrentMap();
+    if (!map) return;
 
     auto project = [&](float x, float y, uint8_t z) {
         float hmx = x - m_room_left + 12.5f;

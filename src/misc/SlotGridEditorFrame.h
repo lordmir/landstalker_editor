@@ -26,6 +26,7 @@ public:
 	bool Open();
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
 	virtual void ClearGameData();
+	void CommitPendingEdits() override;
 
 protected:
 	// --- Configuration supplied by subclasses ---
@@ -46,7 +47,7 @@ protected:
 
 private:
 	void RebuildGrid();
-	void LoadValues();
+	void LoadValues(const wxArrayString& choices);
 	void OnSlotChanged(wxCommandEvent& evt);
 
 	wxAuiManager m_mgr;

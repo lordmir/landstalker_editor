@@ -12,7 +12,8 @@
 #include <landstalker/blockset/BlocksetCmp.h>
 #include <landstalker/misc/Labels.h>
 #include <landstalker/misc/Utils.h>
-#include <main/ImageBufferWx.h>
+#include <rooms/ManagerPreview.h>
+#include <wx/wupdlock.h>
 
 namespace
 {
@@ -255,16 +256,16 @@ BlocksetManagerDialog::BlocksetManagerDialog(wxWindow* parent,
 
 	PopulateTree(select);
 
-	m_tree->Connect(wxEVT_TREE_SEL_CHANGED, wxTreeEventHandler(BlocksetManagerDialog::OnSelectionChanged), nullptr, this);
-	m_tree->Connect(wxEVT_TREE_ITEM_ACTIVATED, wxTreeEventHandler(BlocksetManagerDialog::OnItemActivated), nullptr, this);
-	m_add->Connect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnAdd), nullptr, this);
-	m_add_set->Connect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnAddSet), nullptr, this);
-	m_import->Connect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnImport), nullptr, this);
-	m_export->Connect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnExport), nullptr, this);
-	m_remove->Connect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnRemove), nullptr, this);
-	m_move_up->Connect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnMoveUp), nullptr, this);
-	m_move_down->Connect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnMoveDown), nullptr, this);
-	m_rename->Connect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnRename), nullptr, this);
+	m_tree->Bind(wxEVT_TREE_SEL_CHANGED, &BlocksetManagerDialog::OnSelectionChanged, this);
+	m_tree->Bind(wxEVT_TREE_ITEM_ACTIVATED, &BlocksetManagerDialog::OnItemActivated, this);
+	m_add->Bind(wxEVT_BUTTON, &BlocksetManagerDialog::OnAdd, this);
+	m_add_set->Bind(wxEVT_BUTTON, &BlocksetManagerDialog::OnAddSet, this);
+	m_import->Bind(wxEVT_BUTTON, &BlocksetManagerDialog::OnImport, this);
+	m_export->Bind(wxEVT_BUTTON, &BlocksetManagerDialog::OnExport, this);
+	m_remove->Bind(wxEVT_BUTTON, &BlocksetManagerDialog::OnRemove, this);
+	m_move_up->Bind(wxEVT_BUTTON, &BlocksetManagerDialog::OnMoveUp, this);
+	m_move_down->Bind(wxEVT_BUTTON, &BlocksetManagerDialog::OnMoveDown, this);
+	m_rename->Bind(wxEVT_BUTTON, &BlocksetManagerDialog::OnRename, this);
 
 	if (initial_action != InitialAction::NONE)
 	{
@@ -300,24 +301,11 @@ void BlocksetManagerDialog::RunInitialAction(InitialAction action)
 	}
 }
 
-BlocksetManagerDialog::~BlocksetManagerDialog()
-{
-	m_tree->Disconnect(wxEVT_TREE_SEL_CHANGED, wxTreeEventHandler(BlocksetManagerDialog::OnSelectionChanged), nullptr, this);
-	m_tree->Disconnect(wxEVT_TREE_ITEM_ACTIVATED, wxTreeEventHandler(BlocksetManagerDialog::OnItemActivated), nullptr, this);
-	m_add->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnAdd), nullptr, this);
-	m_add_set->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnAddSet), nullptr, this);
-	m_import->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnImport), nullptr, this);
-	m_export->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnExport), nullptr, this);
-	m_remove->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnRemove), nullptr, this);
-	m_move_up->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnMoveUp), nullptr, this);
-	m_move_down->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnMoveDown), nullptr, this);
-	m_rename->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(BlocksetManagerDialog::OnRename), nullptr, this);
-}
-
 void BlocksetManagerDialog::PopulateTree(const std::string& select)
 {
 	const auto room_data = m_gd->GetRoomData();
-	m_tree->Freeze();
+	wxWindowUpdateLocker lock(m_tree);
+	wxEventBlocker suppress_selection(m_tree, wxEVT_TREE_SEL_CHANGED);
 	m_tree->DeleteAllItems();
 	const auto root = m_tree->AddRoot("");
 	wxTreeItemId to_select;
@@ -387,7 +375,6 @@ void BlocksetManagerDialog::PopulateTree(const std::string& select)
 			to_select = tileset_node;
 		}
 	}
-	m_tree->Thaw();
 
 	if (!to_select.IsOk())
 	{
@@ -401,6 +388,7 @@ void BlocksetManagerDialog::PopulateTree(const std::string& select)
 	}
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
 	UpdateUI();
 }
 
@@ -495,7 +483,6 @@ void BlocksetManagerDialog::PopulatePreview()
 		m_preview->Hide();
 		m_preview_message->SetLabel(message);
 		m_preview_message->Show();
-		Layout();
 	};
 
 	if (!previewable)
@@ -508,7 +495,8 @@ void BlocksetManagerDialog::PopulatePreview()
 	const auto entry = room_data->GetBlockset(selection.tileset, selection.primary, selection.sec);
 	const auto tileset_entry = room_data->GetTileset(selection.tileset);
 	const auto palette = PreviewPalette(selection.tileset);
-	if (!entry || !entry->GetData() || !tileset_entry || !tileset_entry->GetData() || !palette)
+	if (!entry || !entry->GetData() || !tileset_entry || !tileset_entry->GetData() ||
+		!tileset_entry->GetData()->GetTileCount() || !palette)
 	{
 		show_message("Preview unavailable.");
 		return;
@@ -538,26 +526,15 @@ void BlocksetManagerDialog::PopulatePreview()
 		buffer.InsertBlock(static_cast<int>(i % PREVIEW_COLUMNS) * block_w,
 			static_cast<int>(i / PREVIEW_COLUMNS) * block_h, 0, blocks[i], *tiles);
 	}
-	wxImage image = buffer.MakeImage({ palette });
-
-	const double scale = std::min({ 1.0,
-		static_cast<double>(PREVIEW_SIZE.GetWidth()) / image.GetWidth(),
-		static_cast<double>(PREVIEW_SIZE.GetHeight()) / image.GetHeight() });
-	if (scale < 1.0)
+	const auto bitmap = ManagerPreview::Fit(buffer.MakeImage({ palette }), PREVIEW_SIZE);
+	if (!bitmap.IsOk())
 	{
-		image.Rescale(std::max(1, static_cast<int>(image.GetWidth() * scale)),
-			std::max(1, static_cast<int>(image.GetHeight() * scale)), wxIMAGE_QUALITY_NORMAL);
+		show_message("Preview unavailable.");
+		return;
 	}
-
-	wxImage canvas(PREVIEW_SIZE.GetWidth(), PREVIEW_SIZE.GetHeight());
-	canvas.SetRGB(wxRect(0, 0, canvas.GetWidth(), canvas.GetHeight()), 0, 0, 0);
-	canvas.Paste(image, (canvas.GetWidth() - image.GetWidth()) / 2,
-		(canvas.GetHeight() - image.GetHeight()) / 2);
-
 	m_preview_message->Hide();
-	m_preview->SetBitmap(wxBitmap(canvas));
+	m_preview->SetBitmap(bitmap);
 	m_preview->Show();
-	Layout();
 }
 
 void BlocksetManagerDialog::SetDetail(std::size_t row, const wxString& caption, const wxString& value)
@@ -600,7 +577,6 @@ void BlocksetManagerDialog::PopulateDetails()
 	}
 	if (!selection.valid)
 	{
-		Layout();
 		return;
 	}
 
@@ -639,14 +615,12 @@ void BlocksetManagerDialog::PopulateDetails()
 				static_cast<int>(Landstalker::RoomData::MAX_PRIMARY_SETS)));
 			SetDetail(2, "Blocksets", wxString::Format("%d", static_cast<int>(total)));
 		}
-		Layout();
 		return;
 	}
 
 	const auto entry = room_data->GetBlockset(selection.tileset, selection.primary, selection.sec);
 	if (!entry || !entry->GetData())
 	{
-		Layout();
 		return;
 	}
 	const auto budget = CombinedBudget(selection.tileset, selection.primary, selection.sec);
@@ -669,7 +643,6 @@ void BlocksetManagerDialog::PopulateDetails()
 	SetDetail(4, "Tileset", tileset
 		? wxString::Format("%s, set %d", wxString::FromUTF8(tileset->GetName()), selection.primary)
 		: wxString("-"));
-	Layout();
 }
 
 void BlocksetManagerDialog::UpdateUI()
@@ -686,7 +659,9 @@ void BlocksetManagerDialog::UpdateUI()
 		(selection.kind == Kind::TILESET
 			? room_data->HasBlocksetGroup(selection.tileset, 0)
 			: !group.empty());
-	m_add->Enable(has_group && group.size() < Landstalker::RoomData::MAX_BLOCKSETS_PER_GROUP);
+	m_add->Enable(has_group && !group.empty() && group.front() && group.front()->GetData() &&
+		group.front()->GetData()->size() < Landstalker::RoomData::MAX_COMBINED_BLOCKS &&
+		group.size() < Landstalker::RoomData::MAX_BLOCKSETS_PER_GROUP);
 
 	// A tileset can be given its second set, and a tileset with none can be given its first.
 	bool can_add_set = false;
@@ -754,6 +729,7 @@ void BlocksetManagerDialog::OnSelectionChanged(wxTreeEvent& /*evt*/)
 {
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
 	UpdateUI();
 }
 
@@ -778,12 +754,12 @@ void BlocksetManagerDialog::OnAdd(wxCommandEvent& /*evt*/)
 	const auto room_data = m_gd->GetRoomData();
 	// A bare tileset node means its only set.
 	const uint8_t primary = selection.kind == Kind::TILESET ? 0 : selection.primary;
-	if (!room_data->HasBlocksetGroup(selection.tileset, primary))
+	const auto base = room_data->GetBlockset(selection.tileset, primary, 0);
+	if (!base || !base->GetData() || base->GetData()->size() >= Landstalker::RoomData::MAX_COMBINED_BLOCKS)
 	{
 		return;
 	}
 	const auto tileset = room_data->GetTileset(selection.tileset);
-	const auto base = room_data->GetBlocksetGroup(selection.tileset, primary).front();
 	const int remaining = static_cast<int>(Landstalker::RoomData::MAX_COMBINED_BLOCKS) -
 		static_cast<int>(base->GetData()->size());
 
@@ -867,6 +843,7 @@ void BlocksetManagerDialog::OnAddSet(wxCommandEvent& /*evt*/)
 }
 
 void BlocksetManagerDialog::OnImport(wxCommandEvent& /*evt*/)
+try
 {
 	const auto selection = GetSelection();
 	if (!selection.valid || selection.kind != Kind::BLOCKSET)
@@ -978,10 +955,16 @@ void BlocksetManagerDialog::OnImport(wxCommandEvent& /*evt*/)
 	m_previewed.clear();
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
 	UpdateUI();
+}
+catch (const std::exception& e)
+{
+	wxMessageBox(wxString::FromUTF8(e.what()), "Import Blockset", wxOK | wxICON_ERROR, this);
 }
 
 void BlocksetManagerDialog::OnExport(wxCommandEvent& /*evt*/)
+try
 {
 	const auto selection = GetSelection();
 	if (!selection.valid || selection.kind != Kind::BLOCKSET)
@@ -1013,6 +996,7 @@ void BlocksetManagerDialog::OnExport(wxCommandEvent& /*evt*/)
 	{
 		std::ofstream out(chosen.string(), std::ios::binary);
 		out << Landstalker::BlocksetCmp::ToCsv(blocks);
+		out.close();
 		if (!out)
 		{
 			wxMessageBox("Unable to write the blockset to the selected location.",
@@ -1024,7 +1008,8 @@ void BlocksetManagerDialog::OnExport(wxCommandEvent& /*evt*/)
 	{
 		const auto tileset_entry = room_data->GetTileset(selection.tileset);
 		const auto palette = PreviewPalette(selection.tileset);
-		if (!tileset_entry || !tileset_entry->GetData() || !palette || blocks.empty())
+		if (!tileset_entry || !tileset_entry->GetData() || !tileset_entry->GetData()->GetTileCount() ||
+			!palette || blocks.empty())
 		{
 			wxMessageBox("No tileset and palette are available to render this blockset with.",
 				"Export Blockset", wxOK | wxICON_ERROR, this);
@@ -1041,7 +1026,10 @@ void BlocksetManagerDialog::OnExport(wxCommandEvent& /*evt*/)
 			buffer.InsertBlock(static_cast<int>(i % PREVIEW_COLUMNS) * block_w,
 				static_cast<int>(i / PREVIEW_COLUMNS) * block_h, 0, blocks[i], *tiles);
 		}
-		buffer.WritePNG(chosen.string(), { palette });
+		if (!buffer.WritePNG(chosen.string(), { palette }))
+		{
+			wxMessageBox("Unable to write the PNG image.", "Export Blockset", wxOK | wxICON_ERROR, this);
+		}
 		return;
 	}
 
@@ -1054,6 +1042,10 @@ void BlocksetManagerDialog::OnExport(wxCommandEvent& /*evt*/)
 	}
 	bytes.resize(length);
 	Landstalker::WriteBytes(bytes, chosen.string());
+}
+catch (const std::exception& e)
+{
+	wxMessageBox(wxString::FromUTF8(e.what()), "Export Blockset", wxOK | wxICON_ERROR, this);
 }
 
 void BlocksetManagerDialog::OnRemove(wxCommandEvent& /*evt*/)

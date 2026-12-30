@@ -83,7 +83,13 @@ GLCanvasRoomMode::GLCanvasRoomMode(GLCanvas& canvas)
 
 bool GLCanvasRoomMode::HandleKeyDown(wxKeyEvent& evt)
 {
-    uint16_t room_count = m_canvas.m_gd->GetRoomData()->GetRoomCount();
+    const auto rooms = m_canvas.m_gd ? m_canvas.m_gd->GetRoomData() : nullptr;
+    if (!rooms || m_canvas.m_current_room >= rooms->GetRoomCount()) return false;
+    const auto room_count = rooms->GetRoomCount();
+    if (m_canvas.RoomDragActive()) {
+        if (evt.GetKeyCode() == WXK_ESCAPE) FinishActiveDrag();
+        return true;
+    }
     bool ctrl = evt.ControlDown();
     bool shift = evt.ShiftDown();
     bool alt = evt.AltDown();
@@ -110,56 +116,27 @@ bool GLCanvasRoomMode::HandleKeyDown(wxKeyEvent& evt)
 
     switch (evt.GetKeyCode()) {
         case '1':
-            if (!shift) {
-                m_canvas.SetEditorMode(GLCanvas::EditorMode::Room);
-                m_canvas.Refresh();
-                return true;
-            }
-            break;
         case '2':
-            if (!shift) {
-                m_canvas.SetEditorMode(GLCanvas::EditorMode::Heightmap);
-                m_canvas.Refresh();
-                return true;
-            }
-            break;
         case '3':
-            if (!shift) {
-                m_canvas.SetEditorMode(GLCanvas::EditorMode::BackgroundLayer);
-                m_canvas.Refresh();
-                return true;
-            }
-            break;
-        case '4':
-            if (!shift) {
-                m_canvas.SetEditorMode(GLCanvas::EditorMode::ForegroundLayer);
-                m_canvas.Refresh();
-                return true;
-            }
-            break;
-        case WXK_F4:
-            if (alt) {
-                auto* f = wxDynamicCast(m_canvas.GetParent(), wxFrame);
-                if (f) {
-                    f->Close();
-                }
-            }
-            break;
+        case '4': {
+            if (shift || ctrl || alt) return false;
+            constexpr GLCanvas::EditorMode modes[] = {
+                GLCanvas::EditorMode::Room, GLCanvas::EditorMode::Heightmap,
+                GLCanvas::EditorMode::BackgroundLayer, GLCanvas::EditorMode::ForegroundLayer
+            };
+            m_canvas.SetEditorMode(modes[evt.GetKeyCode() - '1']);
+            return true;
+        }
         case WXK_ESCAPE:
             if (m_canvas.HasPendingObjectAdd()) {
                 m_canvas.CancelPendingObjectAdd();
                 return true;
             }
-            if (m_canvas.m_dragging_entity || m_canvas.m_dragging_warp ||
-                m_canvas.m_dragging_door || m_canvas.m_dragging_tileswap_region) {
-                return true;
-            }
             GLCanvasObjectCoordinator(m_canvas).ClearSelection();
+            m_canvas.NotifySelectionChanged();
             break;
         case WXK_RETURN:
-            if (!m_canvas.m_dragging_entity && !m_canvas.m_dragging_warp &&
-                !m_canvas.m_dragging_door && !m_canvas.m_dragging_tileswap_region &&
-                !m_canvas.HasPendingObjectAdd()) {
+            if (!m_canvas.HasPendingObjectAdd()) {
                 GLCanvasObjectCoordinator(m_canvas).OpenSelectedProperties();
             }
             break;
@@ -176,24 +153,18 @@ bool GLCanvasRoomMode::HandleKeyDown(wxKeyEvent& evt)
             m_canvas.PanCameraByStep(0, -1);
             break;
         case WXK_PAGEUP:
-            if (!m_canvas.HasPendingObjectAdd() && !m_canvas.m_dragging_entity &&
-                !m_canvas.m_dragging_warp && !m_canvas.m_dragging_door &&
-                !m_canvas.m_dragging_tileswap_region) {
+            if (!m_canvas.HasPendingObjectAdd()) {
                 m_canvas.NavigateToRoom((m_canvas.m_current_room + 1) % room_count);
             }
             break;
         case WXK_PAGEDOWN:
-            if (!m_canvas.HasPendingObjectAdd() && !m_canvas.m_dragging_entity &&
-                !m_canvas.m_dragging_warp && !m_canvas.m_dragging_door &&
-                !m_canvas.m_dragging_tileswap_region) {
+            if (!m_canvas.HasPendingObjectAdd()) {
                 m_canvas.NavigateToRoom(m_canvas.m_current_room > 0 ? m_canvas.m_current_room - 1 : room_count - 1);
             }
             break;
         case WXK_TAB:
-            if (!m_canvas.HasPendingObjectAdd() && !m_canvas.m_dragging_entity &&
-                !m_canvas.m_dragging_warp && !m_canvas.m_dragging_door &&
-                !m_canvas.m_dragging_tileswap_region) {
-                m_canvas.SelectNextObject(ctrl ? -1 : 1);
+            if (!m_canvas.HasPendingObjectAdd()) {
+                m_canvas.SelectNextObject((ctrl || shift) ? -1 : 1);
             }
             break;
         case WXK_SPACE:
@@ -205,16 +176,14 @@ bool GLCanvasRoomMode::HandleKeyDown(wxKeyEvent& evt)
             break;
         case 'c':
         case 'C':
-            if (ctrl) {
-                m_canvas.CopySelectedEntity();
-            }
-            break;
+            if (!ctrl) return false;
+            m_canvas.CopySelectedEntity();
+            return true;
         case 'v':
         case 'V':
-            if (ctrl) {
-                m_canvas.PasteEntity();
-            }
-            break;
+            if (!ctrl) return false;
+            m_canvas.PasteEntity();
+            return true;
         case WXK_INSERT:
             if (shift) {
                 m_canvas.AddWarpHalf();
@@ -402,6 +371,8 @@ bool GLCanvasRoomMode::HandleKeyDown(wxKeyEvent& evt)
         case 'P':
             m_canvas.CycleSelectedEntityPalette();
             break;
+        default:
+            return false;
     }
 
     m_canvas.Refresh();
@@ -411,7 +382,10 @@ bool GLCanvasRoomMode::HandleKeyDown(wxKeyEvent& evt)
 void GLCanvasRoomMode::HandleMouseMove(const wxMouseEvent& evt)
 {
     if (m_canvas.HasPendingObjectAdd()) {
+        const int x = m_canvas.m_pending_add_hover_x;
+        const int y = m_canvas.m_pending_add_hover_y;
         m_canvas.UpdatePendingObjectAddHover();
+        if (x == m_canvas.m_pending_add_hover_x && y == m_canvas.m_pending_add_hover_y) return;
         m_canvas.SetCursor(wxCursor(wxCURSOR_CROSS));
         m_canvas.Refresh();
         return;
@@ -434,10 +408,8 @@ void GLCanvasRoomMode::HandleMouseMove(const wxMouseEvent& evt)
         return;
     }
 
-    if (m_canvas.HitTestRoomInfoLink(evt.GetPosition()) >= 0
-        || m_canvas.HitTestRoomActionLink(evt.GetPosition())
-        || m_canvas.HitTestRoomShopLink(evt.GetPosition())) {
-        m_canvas.SetCursor(wxCursor(wxCURSOR_HAND));
+    if (m_canvas.m_room_info_overlay.LinkAt(evt.GetPosition()) >= 0) {
+        HandleMouseLeave(evt);
         return;
     }
 
@@ -446,10 +418,9 @@ void GLCanvasRoomMode::HandleMouseMove(const wxMouseEvent& evt)
     m_canvas.m_heightmapRenderer.SetHoverPoint(
         m_canvas.ScreenToWorldX(evt.GetPosition().x),
         m_canvas.ScreenToWorldY(evt.GetPosition().y));
-    if (m_canvas.m_heightmapRenderer.GetHoverX() != prev_hover_x ||
-        m_canvas.m_heightmapRenderer.GetHoverY() != prev_hover_y) {
-        m_canvas.UpdateStatusBar();
-    }
+    bool redraw = m_canvas.m_show_heightmap &&
+        (m_canvas.m_heightmapRenderer.GetHoverX() != prev_hover_x ||
+         m_canvas.m_heightmapRenderer.GetHoverY() != prev_hover_y);
 
     int hovered_control = m_canvas.HitTestEntityZControl(evt.GetPosition());
     int hovered_body = hovered_control >= 0 ? hovered_control : m_canvas.HitTestEntityBody(evt.GetPosition());
@@ -470,6 +441,7 @@ void GLCanvasRoomMode::HandleMouseMove(const wxMouseEvent& evt)
 
     if (hovered != m_canvas.m_hovered_entity_idx || hovered_warp != m_canvas.m_hovered_warp_idx ||
         hovered_tileswap_region != m_canvas.m_hovered_tileswap_region_idx || hovered_door != m_canvas.m_hovered_door_idx) {
+        redraw = true;
         m_canvas.m_hovered_entity_idx = hovered;
         m_canvas.m_hovered_warp_idx = hovered_warp;
         m_canvas.m_hovered_tileswap_region_idx = hovered_tileswap_region;
@@ -490,7 +462,7 @@ void GLCanvasRoomMode::HandleMouseMove(const wxMouseEvent& evt)
             m_canvas.m_hovered_tileswap_region_idx >= 0 || m_canvas.m_hovered_door_idx >= 0) ? wxCURSOR_HAND : wxCURSOR_ARROW));
     }
 
-    m_canvas.Refresh();
+    if (redraw) m_canvas.Refresh(false);
 }
 
 void GLCanvasRoomMode::HandleLeftDown(const wxMouseEvent& evt)
@@ -498,10 +470,12 @@ void GLCanvasRoomMode::HandleLeftDown(const wxMouseEvent& evt)
     GLCanvasObjectCoordinator objects(m_canvas);
     if (m_canvas.HasPendingObjectAdd()) {
         bool pending_entity_add = m_canvas.m_pending_add_type == GLCanvas::PendingObjectAddType::Entity;
+        const auto before = m_canvas.m_instances.size();
         m_canvas.CommitPendingObjectAdd();
         m_canvas.SetFocus();
-        if (pending_entity_add && m_canvas.m_selected_entity_idx >= 0) {
+        if (pending_entity_add && m_canvas.m_instances.size() > before && m_canvas.m_selected_entity_idx >= 0) {
             GLCanvasEntityEditor(m_canvas).StartEntityDrag(m_canvas.m_selected_entity_idx, evt, evt.ControlDown());
+            m_canvas.m_drag_new_entity = true;
         }
         m_canvas.Refresh();
         objects.NotifySelectionChanged();
@@ -619,7 +593,7 @@ bool GLCanvasRoomMode::HandleLeftDClick(const wxMouseEvent& evt)
     return true;
 }
 
-void GLCanvasRoomMode::HandleLeftUp(const wxMouseEvent& /*evt*/)
+void GLCanvasRoomMode::FinishActiveDrag()
 {
     if (m_canvas.m_dragging_entity) {
         m_canvas.EndEntityDrag();
@@ -669,7 +643,9 @@ void GLCanvasRoomMode::HandleRightDown(const wxMouseEvent& evt)
         return;
     }
 
-    int warp_idx = m_canvas.HitTestWarp(evt.GetPosition());
+    int entity_idx = m_canvas.HitTestEntityZControl(evt.GetPosition());
+    if (entity_idx < 0) entity_idx = m_canvas.HitTestEntityBody(evt.GetPosition());
+    const int warp_idx = entity_idx < 0 ? m_canvas.HitTestWarp(evt.GetPosition()) : -1;
     if (warp_idx >= 0) {
         m_canvas.m_selected_warp_idx = warp_idx;
         m_canvas.m_selected_entity_idx = -1;
@@ -681,7 +657,7 @@ void GLCanvasRoomMode::HandleRightDown(const wxMouseEvent& evt)
         return;
     }
 
-    m_canvas.m_selected_entity_idx = m_canvas.HitTestEntityBody(evt.GetPosition());
+    m_canvas.m_selected_entity_idx = entity_idx;
     if (m_canvas.m_selected_entity_idx < 0) {
         m_canvas.m_selected_entity_idx = m_canvas.HitTestEntity(evt.GetPosition());
     }
@@ -715,28 +691,23 @@ void GLCanvasRoomMode::HandleRightDown(const wxMouseEvent& evt)
     objects.NotifySelectionChanged();
 }
 
-void GLCanvasRoomMode::HandleRightUp(const wxMouseEvent& /*evt*/)
+void GLCanvasRoomMode::HandleMouseLeave(const wxMouseEvent& evt)
 {
-    if (m_canvas.m_dragging_entity) {
-        m_canvas.EndEntityDrag();
-    }
-}
-
-void GLCanvasRoomMode::HandleMouseLeave(const wxMouseEvent& /*evt*/)
-{
-    if (m_canvas.m_dragging_entity || m_canvas.m_dragging_warp ||
-        m_canvas.m_dragging_door || m_canvas.m_dragging_tileswap_region ||
-        m_canvas.m_dragging_pan) {
-        return;
-    }
+    if (m_canvas.RoomDragActive()) return;
+    const bool redraw = m_canvas.m_hovered_entity_idx >= 0 || m_canvas.m_hovered_warp_idx >= 0 ||
+        m_canvas.m_hovered_tileswap_region_idx >= 0 || m_canvas.m_hovered_door_idx >= 0 ||
+        (m_canvas.m_show_heightmap && m_canvas.m_heightmapRenderer.GetHoverX() >= 0) ||
+        m_canvas.m_pending_add_hover_x >= 0;
+    m_canvas.m_pending_add_hover_x = m_canvas.m_pending_add_hover_y = -1;
     m_canvas.m_hovered_entity_idx = -1;
     m_canvas.m_hovered_warp_idx = -1;
     m_canvas.m_hovered_tileswap_region_idx = -1;
     m_canvas.m_hovered_door_idx = -1;
     m_canvas.m_heightmapRenderer.ClearHover();
-    m_canvas.SetCursor(wxCursor(wxCURSOR_ARROW));
-    m_canvas.UpdateStatusBar();
-    m_canvas.Refresh();
+    const bool leaving = evt.GetEventType() == wxEVT_LEAVE_WINDOW;
+    m_canvas.SetCursor(wxCursor(leaving ? wxCURSOR_ARROW : wxCURSOR_HAND));
+    if (leaving) m_canvas.UpdateStatusBar();
+    if (redraw) m_canvas.Refresh(false);
 }
 
 void GLCanvasRoomMode::CancelActiveDrag()
@@ -762,72 +733,24 @@ void GLCanvasRoomMode::ResizeSelectedTileSwapByDelta(int dw, int dh)
     GLCanvasObjectCoordinator(m_canvas).NotifyRoomDataChanged(false, false, true, false);
 }
 
-void GLCanvasRoomMode::UpdateAnimations(float dt)
+bool GLCanvasRoomMode::UpdateAnimations(float dt)
 {
-    // Recompute floors/projections periodically instead of every paint.
-    // This avoids heavy per-frame work, which is especially noticeable at high zoom.
-    if ((m_canvas.m_animation_update_count & 0x07) == 0) {
-        GLCanvasObjectCoordinator(m_canvas).RefreshPlacementsFromHeightmap();
-    }
-
-    auto sprite_data = m_canvas.m_gd->GetSpriteData();
+    const auto sd = m_canvas.m_gd ? m_canvas.m_gd->GetSpriteData() : nullptr;
+    if (!sd) return false;
+    bool changed = false;
     for (auto& inst : m_canvas.m_instances) {
-        if (!sprite_data->IsEntity(inst.entity_id)) {
-            continue;
-        }
-        uint8_t sprite_id = sprite_data->GetSpriteFromEntity(inst.entity_id);
-        auto flags = sprite_data->GetSpriteAnimationFlags(sprite_id);
-        auto animations = sprite_data->GetSpriteAnimations(sprite_id);
-        if (animations.empty()) {
-            continue;
-        }
-        bool has_away = !flags.do_not_rotate && !sprite_data->IsEntityItem(inst.entity_id);
-        int towards = 0;
-        int away = 0;
-        if (flags.has_full_animations) {
-            towards = 1;
-            away = 1;
-        }
-        if (has_away) {
-            towards = towards * 2 + 1;
-            away = away * 2;
-        }
-        int animation_id = inst.dy < 0 ? away : towards;
-        if (animation_id >= static_cast<int>(animations.size())) {
-            animation_id = 0;
-        }
-        const auto& frames = sprite_data->GetSpriteAnimationFrames(animations[animation_id]);
-        if (!frames.empty() && !sprite_data->IsEntityItem(inst.entity_id)) {
-            inst.anim_timer += inst.anim_speed * 8.0f * dt;
-            while (inst.anim_timer >= frames.size()) {
-                inst.anim_timer -= frames.size();
-            }
-        }
+        if (!sd->IsEntity(inst.entity_id) || sd->IsEntityItem(inst.entity_id)) continue;
+        const auto count = m_canvas.m_spriteRenderer.AnimationFrames(inst).size();
+        if (count < 2) continue;
+        const float previous = inst.anim_timer;
+        inst.anim_timer = std::fmod(previous + inst.anim_speed * 8.0f * dt, static_cast<float>(count));
+        if (std::floor(previous) != std::floor(inst.anim_timer)) changed = true;
     }
-
-    ++m_canvas.m_animation_update_count;
+    return changed;
 }
 
 void GLCanvasRoomMode::Render(int width, int height)
 {
-    uint32_t selected_entity_id = 0;
-    uint32_t hovered_entity_id = 0;
-    if (m_canvas.m_selected_entity_idx >= 0 &&
-        m_canvas.m_selected_entity_idx < static_cast<int>(m_canvas.m_instances.size())) {
-        selected_entity_id = m_canvas.m_instances[static_cast<std::size_t>(m_canvas.m_selected_entity_idx)].instance_id;
-    }
-    if (m_canvas.m_hovered_entity_idx >= 0 &&
-        m_canvas.m_hovered_entity_idx < static_cast<int>(m_canvas.m_instances.size())) {
-        hovered_entity_id = m_canvas.m_instances[static_cast<std::size_t>(m_canvas.m_hovered_entity_idx)].instance_id;
-    }
-    GLCanvasObjectSupport::SortEntitiesGeometrically(m_canvas.m_instances);
-    m_canvas.m_selected_entity_idx = selected_entity_id != 0
-        ? m_canvas.FindInstanceIndex(selected_entity_id)
-        : -1;
-    m_canvas.m_hovered_entity_idx = hovered_entity_id != 0
-        ? m_canvas.FindInstanceIndex(hovered_entity_id)
-        : -1;
-
     // Delegate drawing in strict layer order to keep occlusion deterministic.
     // Earlier passes also prepare stencil information used by later passes.
     m_canvas.m_mapRenderer.Render();
@@ -913,8 +836,9 @@ void GLCanvasRoomMode::Render(int width, int height)
             screen_max_y);
     };
 
+    const bool draw_entities = m_canvas.m_show_entities && m_canvas.m_sprite_opacity > 0.0f;
     bool pending_entity_preview = m_canvas.m_pending_add_type == GLCanvas::PendingObjectAddType::Entity;
-    if (m_canvas.m_show_entities || m_canvas.m_show_hitboxes || pending_entity_preview) {
+    if (draw_entities || m_canvas.m_show_hitboxes || pending_entity_preview) {
         std::set<uint32_t> collided_entities = FindCollidedEntities(m_canvas.m_instances);
         int selected_collision_warning = 0;
         if (m_canvas.m_selected_entity_idx >= 0 &&
@@ -927,7 +851,7 @@ void GLCanvasRoomMode::Render(int width, int height)
             }
         }
 
-        if (m_canvas.m_show_entities || m_canvas.m_show_hitboxes) {
+        if (draw_entities || m_canvas.m_show_hitboxes) {
             m_canvas.m_spriteRenderer.Render(
                 m_canvas.m_instances,
                 m_canvas.m_selected_entity_idx,

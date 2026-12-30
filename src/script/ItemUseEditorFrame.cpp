@@ -1,3 +1,4 @@
+#include <wx/wupdlock.h>
 #include <script/ItemUseEditorFrame.h>
 
 #include <algorithm>
@@ -42,7 +43,7 @@ namespace
 	{
 		wxArrayString choices;
 		auto strd = gd ? gd->GetStringData() : nullptr;
-		for (std::size_t i = 0; strd && i < strd->GetItemNameCount(); ++i)
+		for (std::size_t i = 0; strd && i < strd->GetItemNameCount() && i < 128; ++i)
 			choices.Add(ItemName(gd, static_cast<int>(i)));
 		if (choices.IsEmpty()) return -1;
 		wxDialog dlg(parent, wxID_ANY, "Add Item Handler", wxDefaultPosition, wxSize(320, -1));
@@ -102,6 +103,14 @@ void ItemUseEditorFrame::BuildUI()
 	splitter->SplitVertically(left, right, 420);
 	m_mgr.AddPane(splitter, wxAuiPaneInfo().CenterPane());
 
+	Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
+		if (!event.IsShown()) CommitCurrentEdit();
+		event.Skip();
+	});
+	m_list->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent& event) {
+		UpdateButtons();
+		event.Skip();
+	});
 	m_list->Bind(wxEVT_LIST_ITEM_SELECTED, &ItemUseEditorFrame::OnRowSelected, this);
 	m_add_pre->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnAdd(true); });
 	m_add_post->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnAdd(false); });
@@ -111,6 +120,7 @@ void ItemUseEditorFrame::BuildUI()
 bool ItemUseEditorFrame::Open()
 {
 	if (!GetTable(m_gd)) return false;
+	CommitCurrentEdit();
 	RefreshList();
 	if (m_list->GetItemCount() > 0)
 	{
@@ -121,6 +131,7 @@ bool ItemUseEditorFrame::Open()
 
 void ItemUseEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	CommitCurrentEdit();
 	m_gd = gd;
 	if (m_code) m_code->SetGameData(gd);
 	RefreshList();
@@ -141,6 +152,7 @@ void ItemUseEditorFrame::ClearGameData()
 void ItemUseEditorFrame::RefreshList()
 {
 	if (!m_list) return;
+	wxWindowUpdateLocker lock(m_list);
 	m_current_row = -1;
 	m_current_handler.clear();
 	m_rows.clear();
@@ -173,8 +185,7 @@ void ItemUseEditorFrame::CommitCurrentEdit()
 {
 	if (m_current_handler.empty() || !m_code || !m_code->IsDirty()) return;
 	auto table = GetTable(m_gd);
-	if (table) table->SetBlockBody(m_current_handler, m_code->GetAsm());
-	m_code->MarkClean();
+	if (table && table->SetBlockBody(m_current_handler, m_code->GetAsm())) m_code->MarkClean();
 }
 
 void ItemUseEditorFrame::CommitPendingEdits()
@@ -236,6 +247,12 @@ void ItemUseEditorFrame::OnRemove()
 
 void ItemUseEditorFrame::OnRowSelected(wxListEvent& evt)
 {
+	if (evt.GetIndex() != SelectedRow()) return;
+	if (evt.GetIndex() == m_current_row)
+	{
+		UpdateButtons();
+		return;
+	}
 	CommitCurrentEdit();
 	ShowRow(evt.GetIndex());
 	UpdateButtons();

@@ -412,14 +412,6 @@ SpriteRenderer::SpriteRenderer(std::shared_ptr<GameData> gd)
 {
 }
 
-SpriteRenderer::~SpriteRenderer()
-{
-    if (m_texture_id)
-        glDeleteTextures(1, &m_texture_id);
-    if (m_pal_texture_id)
-        glDeleteTextures(1, &m_pal_texture_id);
-}
-
 void SpriteRenderer::Init()
 {
     InitTexture();
@@ -433,14 +425,15 @@ void SpriteRenderer::LoadRoom(uint16_t roomnum)
         return;
     }
 
-    auto palette_entry = m_gd->GetRoomData()->GetPaletteForRoom(roomnum);
-    if (!palette_entry)
-    {
-        return;
-    }
-
+    const auto rooms = m_gd ? m_gd->GetRoomData() : nullptr;
+    if (!rooms || roomnum >= rooms->GetRoomCount()) return;
+    const auto room = rooms->GetRoom(roomnum);
+    const auto& palettes = rooms->GetRoomPalettes();
     std::vector<uint8_t> row(PALETTE_COLOURS * 4, 0);
-    WritePaletteRow(row, 0, *palette_entry->GetData());
+    if (room && room->room_palette < palettes.size()) {
+        const auto& entry = palettes[room->room_palette];
+        if (entry && entry->GetData()) WritePaletteRow(row, 0, *entry->GetData());
+    }
     glBindTexture(GL_TEXTURE_2D, m_pal_texture_id);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, ROOM_PALETTE_ROW, PALETTE_COLOURS, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
 }
@@ -576,30 +569,7 @@ void SpriteRenderer::Render(
 
             uint8_t sid = sd->GetSpriteFromEntity(inst.entity_id);
             auto flags = sd->GetSpriteAnimationFlags(sid);
-            auto anims = sd->GetSpriteAnimations(sid);
-
-            // Logic to determine which animation set (towards vs away) to use based on orientation
-            bool has_away = !flags.do_not_rotate && !sd->IsEntityItem(inst.entity_id);
-            int towards = 0, away = 0;
-            if (flags.has_full_animations)
-            {
-                towards = 1;
-                away = 1;
-            }
-            if (has_away)
-            {
-                towards = towards * 2 + 1;
-                away = away * 2;
-            }
-            int aid = (inst.orientation == Orientation::NE || inst.orientation == Orientation::NW) ? away : towards;
-            if(sd->IsEntityItem(inst.entity_id))
-            {
-                aid = sd->GetDefaultEntityAnimationId(inst.entity_id);
-            }
-            if (aid >= (int)anims.size())
-                aid = 0;
-
-            const auto &frames = m_sprite_meta[sid].animations[aid];
+            const auto& frames = AnimationFrames(inst);
             if (frames.empty())
                 return;
 
@@ -860,4 +830,27 @@ void SpriteRenderer::InitTexture()
 void SpriteRenderer::InitShaders()
 {
     m_shader_program = CompileShaderProgram("sprite.vert", GpuShaders::kSpriteVertex, "sprite.frag", GpuShaders::kSpriteFragment);
+}
+
+const std::vector<FrameMetadata>& SpriteRenderer::AnimationFrames(const SpriteInstance& inst) const
+{
+    static const std::vector<FrameMetadata> empty;
+    const auto sd = m_gd ? m_gd->GetSpriteData() : nullptr;
+    if (!sd || !sd->IsEntity(inst.entity_id)) return empty;
+    const auto sid = sd->GetSpriteFromEntity(inst.entity_id);
+    const auto sprite = m_sprite_meta.find(sid);
+    if (sprite == m_sprite_meta.end()) return empty;
+
+    const auto& animations = sprite->second.animations;
+    const auto flags = sd->GetSpriteAnimationFlags(sid);
+    int id = flags.has_full_animations ? 1 : 0;
+    if (sd->IsEntityItem(inst.entity_id)) {
+        id = sd->GetDefaultEntityAnimationId(inst.entity_id);
+    } else if (!flags.do_not_rotate) {
+        const bool away = inst.orientation == Orientation::NE || inst.orientation == Orientation::NW;
+        id = id * 2 + (away ? 0 : 1);
+    }
+    auto animation = animations.find(id);
+    if (animation == animations.end()) animation = animations.find(0);
+    return animation == animations.end() ? empty : animation->second;
 }

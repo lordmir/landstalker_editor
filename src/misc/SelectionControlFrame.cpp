@@ -44,6 +44,20 @@ SelectionControlFrame::SelectionControlFrame(wxWindow* parent, ImageList* imglst
     UpdateButtons();
 }
 
+void SelectionControlFrame::UseCompactButtons()
+{
+    const auto size = FromDIP(wxSize(24, 24));
+    for (auto* item : m_buttons_boxsizer->GetChildren())
+    {
+        if (auto* button = item->GetWindow())
+        {
+            button->SetMinSize(size);
+            button->SetMaxSize(size);
+        }
+    }
+    Layout();
+}
+
 void SelectionControlFrame::UpdateButtons()
 {
     const int row = m_ctrl_list->GetSelection();

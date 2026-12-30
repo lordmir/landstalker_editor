@@ -1,27 +1,15 @@
 #include <rooms/FlagDialog.h>
-#include <rooms/FlagDataViewModel.h>
-#include <rooms/TileSwapDataViewModel.h>
-#include <wx/listctrl.h>
-
+#include <rooms/RoomDialogRows.h>
 FlagDialog::FlagDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std::shared_ptr<Landstalker::GameData> gd)
 	: wxDialog(parent, wxID_ANY, "Flags", wxDefaultPosition, {800, 480},
 	           wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
 	  m_gd(gd),
-      m_imglst(imglst),
-	  m_roomnum(room),
-      m_tabs(nullptr),
-      m_button_sizer(nullptr),
-      m_ok(nullptr),
-      m_cancel(nullptr),
-      m_ctrl_add(nullptr),
-      m_ctrl_delete(nullptr),
-      m_ctrl_move_up(nullptr),
-	  m_ctrl_move_down(nullptr)
+      m_roomnum(room)
 {
-	const int plus_img = m_imglst->GetIdx("plus");
-    const int minus_img = m_imglst->GetIdx("minus");
-    const int up_img = m_imglst->GetIdx("up");
-    const int down_img = m_imglst->GetIdx("down");
+	const int plus_img = imglst->GetIdx("plus");
+    const int minus_img = imglst->GetIdx("minus");
+    const int up_img = imglst->GetIdx("up");
+    const int down_img = imglst->GetIdx("down");
 
     wxBoxSizer* szr1 = new wxBoxSizer(wxVERTICAL);
     this->SetSizer(szr1);
@@ -31,24 +19,16 @@ FlagDialog::FlagDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std::
 
     szr1->Add(m_tabs, 1, wxALL | wxEXPAND, 5);
 
-    // PageProperties third arg = rearrange_enabled (the up/down reorder buttons). Only enable it
-    // where the on-disk order is semantically significant. Room transitions are resolved by first
-    // match while the game scans the table in order, so their order matters (and the editor now
-    // preserves it - see WarpList::GetTransitionBytes). Every other flag list here is applied
-    // all-match (the game scans the whole table and acts on every entry matching the current room -
-    // CheckSpriteVisibleFlags / CheckForGraphicSwapFlags) or is a keyed per-room lookup, so
-    // reordering has no effect and the buttons would only mislead.
-    AddPage(Landstalker::FlagType::ROOM_TRANSITION, "Room Transitions", new RoomTransitionFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, true));
-    AddPage(Landstalker::FlagType::ENTITY_VISIBILITY, "Entity Visibility", new EntityVisibilityFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, false));
-    AddPage(Landstalker::FlagType::ONE_TIME_ENTITY_VISIBILITY, "One Time Entity Visibility", new OneTimeEventFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, false));
-    AddPage(Landstalker::FlagType::HIDE_MULTIPLE_ENTITIES, "Multiple Entity Visibility", new RoomClearFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, false));
-    AddPage(Landstalker::FlagType::LOCKED_DOOR, "Locked Door (Entity)", new LockedDoorFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, false));
-    AddPage(Landstalker::FlagType::PERMANENT_SWITCH, "Permanent Switches", new PermanentSwitchFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, false));
-    AddPage(Landstalker::FlagType::SACRED_TREE, "Sacred Trees", new SacredTreeFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, false));
-    AddPage(Landstalker::FlagType::TILESWAP, "Tile Swap Flags", new TileSwapFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, false));
-    AddPage(Landstalker::FlagType::LOCKED_DOOR_TILESWAP, "Locked Door (Tile Swap)", new LockedDoorTileSwapFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, false));
-    AddPage(Landstalker::FlagType::TREE_WARP, "Tree Warp Flag", new TreeWarpFlagViewModel(m_roomnum, m_gd), PageProperties(true, true, false));
-    m_tabs->GetListView()->SetColumnWidth(0, 150);
+    AddPage(Landstalker::FlagType::ROOM_TRANSITION, "Room Transitions", new RoomTransitionFlagViewModel(m_roomnum, m_gd));
+    AddPage(Landstalker::FlagType::ENTITY_VISIBILITY, "Entity Visibility", new EntityVisibilityFlagViewModel(m_roomnum, m_gd));
+    AddPage(Landstalker::FlagType::ONE_TIME_ENTITY_VISIBILITY, "One Time Entity Visibility", new OneTimeEventFlagViewModel(m_roomnum, m_gd));
+    AddPage(Landstalker::FlagType::HIDE_MULTIPLE_ENTITIES, "Multiple Entity Visibility", new RoomClearFlagViewModel(m_roomnum, m_gd));
+    AddPage(Landstalker::FlagType::LOCKED_DOOR, "Locked Door (Entity)", new LockedDoorFlagViewModel(m_roomnum, m_gd));
+    AddPage(Landstalker::FlagType::PERMANENT_SWITCH, "Permanent Switches", new PermanentSwitchFlagViewModel(m_roomnum, m_gd));
+    AddPage(Landstalker::FlagType::SACRED_TREE, "Sacred Trees", new SacredTreeFlagViewModel(m_roomnum, m_gd));
+    AddPage(Landstalker::FlagType::TILESWAP, "Tile Swap Flags", new TileSwapFlagViewModel(m_roomnum, m_gd));
+    AddPage(Landstalker::FlagType::LOCKED_DOOR_TILESWAP, "Locked Door (Tile Swap)", new LockedDoorTileSwapFlagViewModel(m_roomnum, m_gd));
+    AddPage(Landstalker::FlagType::TREE_WARP, "Tree Warp Flag", new TreeWarpFlagViewModel(m_roomnum, m_gd));
 
     wxBoxSizer* szr2b = new wxBoxSizer(wxHORIZONTAL);
     szr1->Add(szr2b, 0, wxEXPAND, 5);
@@ -64,17 +44,7 @@ FlagDialog::FlagDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std::
     szr3->Add(m_ctrl_move_up, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, 5);
     szr3->Add(m_ctrl_move_down, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, 5);
 
-    m_button_sizer = new wxStdDialogButtonSizer();
-
-    szr2b->Add(m_button_sizer, 0, wxALL, 5);
-
-    m_ok = new wxButton(this, wxID_OK, wxT(""), wxDefaultPosition, wxDefaultSize, 0);
-    m_cancel = new wxButton(this, wxID_CANCEL, wxT(""), wxDefaultPosition, wxDefaultSize, 0);
-    m_ok->SetDefault();
-    m_button_sizer->AddButton(m_ok);
-    m_button_sizer->AddButton(m_cancel);
-    m_button_sizer->Realize();
-
+    szr2b->Add(CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxALL, 5);
     SetMinClientSize(wxSize(800, 480));
     SetSize(wxSize(800, 480));
     GetSizer()->Fit(this);
@@ -95,150 +65,25 @@ FlagDialog::FlagDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std::
 
     UpdateUI();
 
-    for (auto& ctrl : m_dvc_ctrls)
+    for (auto& entry : m_dvc_ctrls)
     {
-        ctrl.second->Connect(wxEVT_KEY_DOWN, wxKeyEventHandler(FlagDialog::OnKeyPress), nullptr, this);
-    }
-    m_tabs->Connect(wxEVT_LISTBOOK_PAGE_CHANGED, wxBookCtrlEventHandler(FlagDialog::OnTabChange), nullptr, this);
-    m_ok->Connect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnOK), nullptr, this);
-    m_cancel->Connect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnCancel), nullptr, this);
-    m_ctrl_add->Connect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnAdd), nullptr, this);
-    m_ctrl_delete->Connect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnDelete), nullptr, this);
-    m_ctrl_move_up->Connect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnMoveUp), nullptr, this);
-    m_ctrl_move_down->Connect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnMoveDown), nullptr, this);
-}
-
-FlagDialog::~FlagDialog()
-{
-    for (auto& ctrl : m_dvc_ctrls)
-    {
-        ctrl.second->Disconnect(wxEVT_KEY_DOWN, wxKeyEventHandler(FlagDialog::OnKeyPress), nullptr, this);
-    }
-
-    m_tabs->Disconnect(wxEVT_LISTBOOK_PAGE_CHANGED, wxBookCtrlEventHandler(FlagDialog::OnTabChange), nullptr, this);
-    m_ok->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnOK), nullptr, this);
-    m_cancel->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnCancel), nullptr, this);
-    m_ctrl_add->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnAdd), nullptr, this);
-    m_ctrl_delete->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnDelete), nullptr, this);
-    m_ctrl_move_up->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnMoveUp), nullptr, this);
-    m_ctrl_move_down->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(FlagDialog::OnMoveDown), nullptr, this);
-}
-
-void FlagDialog::CommitAll()
-{
-    FinishDataViewEditors();
-
-    for (auto& model : m_models)
-    {
-        model.second->CommitData();
-    }
-}
-
-void FlagDialog::AddToCurrentList()
-{
-    FinishDataViewEditors();
-    if (m_page_properties[GetSelectedTab()].add_enabled == false)
-    {
-        return;
-    }
-    auto* model = m_models[GetSelectedTab()];
-    const unsigned int old_row_count = model->GetRowCount();
-    const bool added = model->AddRow(old_row_count);
-    if (!added)
-    {
-        return;
-    }
-    SelectRowAfterMutation(GetSelectedTab(), model->GetRowCount() - 1);
-}
-
-void FlagDialog::DeleteFromCurrentList()
-{
-    FinishDataViewEditors();
-    if (!m_dvc_ctrls[GetSelectedTab()]->HasSelection())
-    {
-        return;
-    }
-
-    if (m_page_properties[GetSelectedTab()].delete_enabled == false)
-    {
-        return;
-    }
-
-    auto* ctrl = m_dvc_ctrls[GetSelectedTab()];
-    auto* model = m_models[GetSelectedTab()];
-
-    const auto selected_item = ctrl->GetSelection();
-    const auto selected_id = reinterpret_cast<intptr_t>(selected_item.GetID());
-    if (selected_id <= 0)
-    {
-        return;
-    }
-
-    const unsigned int sel = static_cast<unsigned int>(selected_id - 1);
-    const bool deleted = model->DeleteRow(sel);
-    if (!deleted)
-    {
-        return;
-    }
-
-    const unsigned int row_count = model->GetRowCount();
-    if (row_count == 0)
-    {
-        CallAfter([this, type = GetSelectedTab()]()
+        entry.second->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent&) { UpdateUI(); });
+        entry.second->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& e)
         {
-            m_dvc_ctrls[type]->UnselectAll();
-            RefreshList(type);
+            const int key = e.GetKeyCode();
+            if (!e.HasAnyModifiers() && key == WXK_INSERT) ChangeRows(wxID_ADD);
+            else if (!e.HasAnyModifiers() && key == WXK_DELETE) ChangeRows(wxID_DELETE);
+            else if (e.ControlDown() && key == WXK_UP) ChangeRows(wxID_UP);
+            else if (e.ControlDown() && key == WXK_DOWN) ChangeRows(wxID_DOWN);
+            else e.Skip();
         });
-        return;
     }
-
-    const unsigned int next_sel = (sel < row_count) ? sel : (row_count - 1);
-    SelectRowAfterMutation(GetSelectedTab(), next_sel);
+    m_tabs->Bind(wxEVT_LISTBOOK_PAGE_CHANGED, [this](wxBookCtrlEvent& e) { UpdateUI(); e.Skip(); });
+    for (auto* button : {m_ctrl_add, m_ctrl_delete, m_ctrl_move_up, m_ctrl_move_down})
+        button->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) { ChangeRows(e.GetId()); });
 }
 
-void FlagDialog::MoveSelectedUpCurrentList()
-{
-    FinishDataViewEditors();
-    auto* ctrl = m_dvc_ctrls[GetSelectedTab()];
-    auto* model = m_models[GetSelectedTab()];
-    if (m_dvc_ctrls[GetSelectedTab()]->HasSelection() && m_models[GetSelectedTab()]->GetRowCount() >= 2)
-    {
-        if (m_page_properties[GetSelectedTab()].rearrange_enabled == false)
-        {
-            return;
-        }
-        int sel = reinterpret_cast<intptr_t>(ctrl->GetSelection().GetID()) - 1;
-        if (sel > 0)
-        {
-            model->SwapRows(sel - 1, sel);
-            ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(sel))));
-            RefreshCurrentList();
-        }
-    }
-}
-
-void FlagDialog::MoveSelectedDownCurrentList()
-{
-    FinishDataViewEditors();
-    auto* ctrl = m_dvc_ctrls[GetSelectedTab()];
-    auto* model = m_models[GetSelectedTab()];
-    if (m_dvc_ctrls[GetSelectedTab()]->HasSelection() && m_models[GetSelectedTab()]->GetRowCount() >= 2)
-    {
-        if (m_page_properties[GetSelectedTab()].rearrange_enabled == false)
-        {
-            return;
-        }
-        unsigned int sel = reinterpret_cast<intptr_t>(ctrl->GetSelection().GetID()) - 1;
-        if (sel < model->GetRowCount() - 1)
-        {
-            model->SwapRows(sel, sel + 1);
-            ctrl->Select(wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(sel + 2))));
-            RefreshCurrentList();
-        }
-    }
-}
-
-void FlagDialog::AddPage(Landstalker::FlagType type, const std::string& name, BaseDataViewModel* model, const FlagDialog::PageProperties& props)
+void FlagDialog::AddPage(Landstalker::FlagType type, const std::string& name, RoomFlagListModel* model)
 {
     auto* panel = new wxPanel(m_tabs, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
     m_tabs->AddPage(panel, wxString(name), false);
@@ -247,11 +92,9 @@ void FlagDialog::AddPage(Landstalker::FlagType type, const std::string& name, Ba
     m_dvc_ctrls[type] = new wxDataViewCtrl(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize);
     szr->Add(m_dvc_ctrls[type], 1, wxALL | wxEXPAND, 5);
     m_pages.push_back(type);
-    m_page_panels[type] = panel;
-    m_page_properties.insert({ type, props });
 
     auto* ctrl = m_dvc_ctrls[type];
-    ctrl->ClearColumns();
+    model->flag_choices = m_choices;
     m_models[type] = model;
     model->Initialise();
     ctrl->AssociateModel(model);
@@ -259,150 +102,79 @@ void FlagDialog::AddPage(Landstalker::FlagType type, const std::string& name, Ba
     model->InitControl(ctrl);
 }
 
-void FlagDialog::FinishDataViewEditors()
+Landstalker::FlagType FlagDialog::GetSelectedTab() const
 {
-    for (auto& ctrl : m_dvc_ctrls)
-    {
-        for (unsigned int col = 0; col < ctrl.second->GetColumnCount(); ++col)
-        {
-            auto* column = ctrl.second->GetColumn(col);
-            auto* renderer = column ? column->GetRenderer() : nullptr;
-            if (renderer && renderer->GetEditorCtrl())
-            {
-                renderer->FinishEditing();
-            }
-        }
-    }
-}
-
-void FlagDialog::SelectRowAfterMutation(Landstalker::FlagType type, unsigned int row)
-{
-    CallAfter([this, type, row]()
-    {
-        auto* ctrl = m_dvc_ctrls[type];
-        auto* model = m_models[type];
-        if (row >= model->GetRowCount())
-        {
-            return;
-        }
-
-        const auto item = wxDataViewItem(reinterpret_cast<void*>(static_cast<intptr_t>(row + 1)));
-        ctrl->Select(item);
-        ctrl->EnsureVisible(item);
-        RefreshList(type);
-    });
+    const int page = m_tabs->GetSelection();
+    return page < 0 ? m_pages.front() : m_pages.at(page);
 }
 
 void FlagDialog::UpdateUI()
 {
-    UpdateUI(GetSelectedTab());
+    using Landstalker::FlagType;
+    const auto type = GetSelectedTab();
+    auto* model = m_models.at(type);
+    const int row = RoomDialogRows::Selected(m_dvc_ctrls.at(type), model);
+    const int count = model->GetRowCount();
+    const bool swaps = type == FlagType::TILESWAP || type == FlagType::LOCKED_DOOR_TILESWAP;
+    m_ctrl_add->Enable((type != FlagType::TREE_WARP || !count) && (!swaps || count < 31));
+    m_ctrl_delete->Enable(row >= 0);
+    m_ctrl_move_up->Enable(type == FlagType::ROOM_TRANSITION && row > 0);
+    m_ctrl_move_down->Enable(type == FlagType::ROOM_TRANSITION && row >= 0 && row + 1 < count);
 }
 
-void FlagDialog::UpdateUI(Landstalker::FlagType type)
+void FlagDialog::ChangeRows(int action)
 {
-    const auto& props = m_page_properties[type];
-    m_ctrl_add->Enable(props.add_enabled);
-    m_ctrl_delete->Enable(props.delete_enabled);
-    m_ctrl_move_up->Enable(props.rearrange_enabled);
-    m_ctrl_move_down->Enable(props.rearrange_enabled);
-}
-
-void FlagDialog::RefreshList(Landstalker::FlagType type)
-{
-    auto* ctrl = m_dvc_ctrls[type];
-    ctrl->Layout();
-    ctrl->Refresh();
-    ctrl->Update();
-}
-
-void FlagDialog::RefreshCurrentList()
-{
-    RefreshList(GetSelectedTab());
-}
-
-Landstalker::FlagType FlagDialog::GetSelectedTab()
-{
-    return GetTabByIndex(m_tabs->GetSelection());
-}
-
-Landstalker::FlagType FlagDialog::GetTabByIndex(int selection) const
-{
-    if (selection < 0 || static_cast<std::size_t>(selection) >= m_pages.size())
+    const auto type = GetSelectedTab();
+    auto* model = m_models.at(type);
+    auto* ctrl = m_dvc_ctrls.at(type);
+    RoomDialogRows::Finish(ctrl);
+    int row = RoomDialogRows::Selected(ctrl, model);
+    if (action == wxID_ADD)
     {
-        return m_pages.front();
+        if (!model->AddRow(model->GetRowCount())) return;
+        row = static_cast<int>(model->GetRowCount()) - 1;
     }
-    return m_pages[static_cast<std::size_t>(selection)];
-}
-
-void FlagDialog::OnTabChange(wxBookCtrlEvent& evt)
-{
-    FinishDataViewEditors();
-    const int selection = evt.GetSelection();
-    const Landstalker::FlagType selected_type = GetTabByIndex(selection);
-    evt.Skip();
-    CallAfter([this, selected_type]()
+    else if (row < 0) return;
+    else if (action == wxID_DELETE)
     {
-        UpdateUI(selected_type);
-        RefreshList(selected_type);
-    });
-}
-
-void FlagDialog::OnOK(wxCommandEvent& /*evt*/)
-{
-    CommitAll();
-    EndModal(wxID_OK);
-}
-
-void FlagDialog::OnCancel(wxCommandEvent& /*evt*/)
-{
-    EndModal(wxID_CANCEL);
-}
-
-void FlagDialog::OnAdd(wxCommandEvent& evt)
-{
-    AddToCurrentList();
-    evt.Skip();
-}
-
-void FlagDialog::OnDelete(wxCommandEvent& evt)
-{
-    DeleteFromCurrentList();
-    evt.Skip();
-}
-
-void FlagDialog::OnMoveUp(wxCommandEvent& evt)
-{
-    MoveSelectedUpCurrentList();
-    evt.Skip();
-}
-
-void FlagDialog::OnMoveDown(wxCommandEvent& evt)
-{
-    MoveSelectedDownCurrentList();
-    evt.Skip();
-}
-
-void FlagDialog::OnKeyPress(wxKeyEvent& evt)
-{
-    switch (evt.GetKeyCode())
+        if (!model->DeleteRow(row)) return;
+        row = std::min(row, static_cast<int>(model->GetRowCount()) - 1);
+    }
+    else
     {
-    case WXK_DELETE:
-        DeleteFromCurrentList();
-        break;
-    case WXK_INSERT:
-        AddToCurrentList();
-        break;
-    case WXK_UP:
-        if (evt.ControlDown())
+        const int next = row + (action == wxID_UP ? -1 : 1);
+        if (type != Landstalker::FlagType::ROOM_TRANSITION || next < 0 ||
+            next >= static_cast<int>(model->GetRowCount()) || !model->SwapRows(row, next)) return;
+        row = next;
+    }
+    RoomDialogRows::Select(ctrl, model, row);
+    UpdateUI();
+}
+
+bool FlagDialog::HasChanges() const
+{
+    for (const auto& entry : m_models)
+        if (entry.second->HasChanges()) return true;
+    return false;
+}
+
+bool FlagDialog::TransferDataFromWindow()
+{
+    for (auto& entry : m_dvc_ctrls) RoomDialogRows::Finish(entry.second);
+    auto* tree = static_cast<TreeWarpFlagViewModel*>(m_models.at(Landstalker::FlagType::TREE_WARP));
+    if (tree->HasChanges() && !tree->GetData().empty())
+    {
+        const auto partner = tree->GetData().front().room2;
+        auto rooms = m_gd->GetRoomData();
+        if (partner == m_roomnum || partner >= rooms->GetRoomCount() ||
+            (rooms->HasTreeWarpFlag(partner) && rooms->GetTreeWarp(partner).room2 != m_roomnum))
         {
-            MoveSelectedUpCurrentList();
-        }
-        break;
-    case WXK_DOWN:
-        if (evt.ControlDown())
-        {
-            MoveSelectedDownCurrentList();
+            wxMessageBox("Choose another room that is not already paired with a different tree.",
+                         "Invalid tree warp", wxOK | wxICON_WARNING, this);
+            return false;
         }
     }
-    evt.Skip();
+    for (auto& entry : m_models)
+        if (entry.second->HasChanges()) entry.second->CommitData();
+    return true;
 }

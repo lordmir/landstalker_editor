@@ -64,6 +64,8 @@ public:
 
 	bool HandleKeyDown(unsigned int key, unsigned int modifiers);
 
+	void ShowRoomActions(int room);
+	void ShowRoomShop(int room);
 	void ShowFlagDialog();
 	void ShowChestsDialog();
 	void ShowCharDialog();
@@ -165,7 +167,7 @@ private:
 	void SyncGpuViewControls();
 	void SyncGpuViewLayerControls();
 	bool IsGpuViewSelected() const;
-	void SetGpuEditorMode(RoomEdit::Mode mode, bool select_gpu_page = true);
+	void SetGpuEditorMode(RoomEdit::Mode mode);
 	void SyncFrameModeFromGpuView();
 	std::vector<Landstalker::Entity> GetRoomEntities() const;
 	std::vector<Landstalker::WarpList::Warp> GetRoomWarps() const;

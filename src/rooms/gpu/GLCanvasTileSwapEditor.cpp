@@ -567,7 +567,7 @@ void GLCanvasTileSwapEditor::ToggleSelectedTileSwapPreview()
 
 	m_canvas.m_tileswap_preview_active = true;
 	m_canvas.m_tileswap_preview_swap_index = swap_index;
-	m_canvas.m_mapRenderer.LoadPreviewRoom(m_canvas.m_current_room, *m_canvas.m_tileswap_preview_map);
+	m_canvas.m_mapRenderer.LoadPreviewRoom(m_canvas.m_current_room, m_canvas.m_tileswap_preview_map);
 	m_canvas.m_heightmapRenderer.SetPreviewMap(m_canvas.m_tileswap_preview_map);
 	m_canvas.RefreshObjectPlacementsFromHeightmap();
 }

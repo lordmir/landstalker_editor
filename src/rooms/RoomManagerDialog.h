@@ -2,6 +2,7 @@
 #define _ROOM_MANAGER_DIALOG_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <wx/wx.h>
 #include <wx/statbmp.h>
@@ -31,7 +32,6 @@ public:
 
 	RoomManagerDialog(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd, uint16_t roomnum,
 		InitialAction initial_action = InitialAction::NONE);
-	virtual ~RoomManagerDialog();
 
 	// True if any operation modified the game data, so the caller knows to refresh.
 	bool HasChanges() const { return m_changed; }
@@ -75,7 +75,7 @@ private:
 	bool m_changed;
 	int m_room_to_open;
 	// Room the preview currently shows, so re-selecting it costs nothing.
-	int m_previewed_room;
+	std::optional<int> m_previewed_room;
 
 	wxListBox* m_room_list;
 	wxStaticBitmap* m_preview;

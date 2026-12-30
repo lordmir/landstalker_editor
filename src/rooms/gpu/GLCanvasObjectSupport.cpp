@@ -444,14 +444,8 @@ void SortEntitiesGeometrically(std::vector<SpriteInstance>& instances)
     // strictly place (e.g. identical position) are left as-is rather than swapped.
     // In-game this never matters because ProjectAllSprites rebuilds the draw list
     // from the fixed room-slot order fresh every frame before the sort runs, so
-    // its input - and therefore its output - never changes frame to frame. This
-    // is called every frame too (GLCanvasRoomMode::Render), but directly on the
-    // persistent, already-sorted `instances` vector; without re-deriving the same
-    // fixed base order first, a tied pair can flip back and forth forever as each
-    // frame's sort runs on the previous frame's output instead. Sorting by
-    // instance_id first (assigned once, never touched by this function) restores
-    // that fixed base order and makes the result idempotent regardless of the
-    // order `instances` arrived in.
+    // its input is stable. Restore that order before sorting after each edit
+    // so tied entities do not flip on successive edits.
     std::stable_sort(instances.begin(), instances.end(),
         [](const SpriteInstance& lhs, const SpriteInstance& rhs) { return lhs.instance_id < rhs.instance_id; });
 

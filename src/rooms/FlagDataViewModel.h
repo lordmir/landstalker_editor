@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <type_traits>
 #include <misc/BaseDataViewModel.h>
 #include <landstalker/main/GameData.h>
 #include <landstalker/rooms/Flags.h>
@@ -10,12 +11,19 @@
 #include <landstalker/rooms/RoomDialogueTable.h>
 #include <landstalker/rooms/WarpList.h>
 
+class RoomFlagListModel : public BaseDataViewModel
+{
+public:
+    virtual bool HasChanges() const = 0;
+    std::shared_ptr<wxArrayString> flag_choices = std::make_shared<wxArrayString>();
+};
+
 template <class T>
-class FlagDataViewModel : public BaseDataViewModel
+class FlagDataViewModel : public RoomFlagListModel
 {
 public:
     FlagDataViewModel(uint16_t roomnum, std::shared_ptr<Landstalker::GameData> gd)
-        : BaseDataViewModel(),
+        : RoomFlagListModel(),
           m_roomnum(roomnum),
           m_gd(gd)
     {
@@ -23,11 +31,14 @@ public:
 
     virtual void Initialise() override
     {
+        m_entities = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
         InitData();
+        m_original = m_data;
         Reset(GetRowCount());
     }
 
-    std::vector<T> GetData() { return m_data; }
+    bool HasChanges() const override { return m_data != m_original; }
+    const std::vector<T>& GetData() const { return m_data; }
 
     virtual unsigned int GetColumnCount() const override
     {
@@ -66,6 +77,14 @@ public:
     virtual bool SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col) override
     {
         return false;
+    }
+
+    bool IsEnabledByRow(unsigned int row, unsigned int col) const override
+    {
+        if (row >= GetRowCount()) return false;
+        if constexpr (std::is_same_v<T, Landstalker::TileSwapFlag>)
+            return col != 2 || !m_data[row].always;
+        return true;
     }
 
     virtual bool DeleteRow(unsigned int row) override
@@ -110,7 +129,19 @@ protected:
 
     uint16_t m_roomnum;
     std::shared_ptr<Landstalker::GameData> m_gd;
+    std::vector<Landstalker::Entity> m_entities;
+    std::vector<T> m_original;
     std::vector<T> m_data;
+    const wxArrayString& FlagChoices() const
+    {
+        if (flag_choices->empty())
+        {
+            flag_choices->reserve(2048);
+            for (unsigned i = 0; i < 2048; ++i)
+                flag_choices->Add(m_gd->GetScriptData()->GetFlagDisplayName(i));
+        }
+        return *flag_choices;
+    }
     mutable std::vector<wxArrayString> m_list;
 };
 
@@ -250,44 +281,43 @@ class ChestFlagViewModel : public FlagDataViewModel<Landstalker::ChestItem>
 {
 public:
     ChestFlagViewModel(uint16_t roomnum, std::shared_ptr<Landstalker::GameData> gd)
-        : FlagDataViewModel<Landstalker::ChestItem>(roomnum, gd), m_row_count(0), m_no_chest_flag(false) {}
+        : FlagDataViewModel<Landstalker::ChestItem>(roomnum, gd) {}
 
-    virtual unsigned int GetRowCount() const override
+    unsigned int GetRowCount() const override { return m_enabled ? m_data.size() : 0; }
+    bool HasChanges() const override
     {
-        auto ents = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
-        m_row_count = std::count_if(ents.begin(), ents.end(), [](const auto& ent) { return ent.GetType() == 0x12; });
-        return m_no_chest_flag ? m_row_count : 0;
+        return m_enabled != m_initial_enabled || (m_enabled && FlagDataViewModel::HasChanges());
     }
 
-    virtual void CommitData() override
+    void CommitData() override
     {
-        m_gd->GetRoomData()->SetChestsForRoom(m_roomnum, m_data);
-        m_gd->GetRoomData()->SetNoChestFlagForRoom(m_roomnum, !m_no_chest_flag);
-        m_gd->GetRoomData()->CleanupChests(*m_gd);
+        if (!HasChanges()) return;
+        auto rooms = m_gd->GetRoomData();
+        rooms->SetNoChestFlagForRoom(m_roomnum, !m_enabled);
+        if (m_enabled) rooms->SetChestsForRoom(m_roomnum, m_data);
     }
 
-    bool GetChestSetFlag() const
-    {
-        return m_no_chest_flag;
-    }
+    bool GetChestSetFlag() const { return m_enabled; }
 
-    void SetChestSetFlag(bool flag)
+    void SetChestSetFlag(bool enabled)
     {
-        m_no_chest_flag = flag;
-        Reset(flag ? m_row_count : 0);
+        if (enabled == m_enabled) return;
+        m_enabled = enabled;
+        Reset(GetRowCount());
     }
 
 protected:
-    virtual void InitData() override
+    void InitData() override
     {
-        m_gd->GetRoomData()->CleanupChests(*m_gd);
-        m_no_chest_flag = !m_gd->GetRoomData()->GetNoChestFlagForRoom(m_roomnum);
-        m_data = m_gd->GetRoomData()->GetChestsForRoom(m_roomnum);
-        m_data.resize(GetRowCount());
+        auto rooms = m_gd->GetRoomData();
+        m_initial_enabled = m_enabled = !rooms->GetNoChestFlagForRoom(m_roomnum);
+        m_data = rooms->GetChestsForRoom(m_roomnum);
+        m_data.resize(std::count_if(m_entities.begin(), m_entities.end(),
+            [](const auto& ent) { return ent.GetType() == 0x12; }));
     }
 private:
-    mutable unsigned int m_row_count;
-    bool m_no_chest_flag;
+    bool m_initial_enabled = false;
+    bool m_enabled = false;
 };
 
 class RoomDialogueFlagViewModel : public FlagDataViewModel<Landstalker::Character>
@@ -299,17 +329,6 @@ public:
     virtual void CommitData() override
     {
         m_gd->GetStringData()->SetRoomCharacters(m_roomnum, m_data);
-    }
-
-    virtual bool DeleteRow(unsigned int row) override
-    {
-        if (row < m_data.size())
-        {
-            m_data.erase(m_data.begin() + row);
-            Reset(GetRowCount());
-            return true;
-        }
-        return false;
     }
 
     virtual bool AddRow(unsigned int /*row*/) override
@@ -327,9 +346,9 @@ protected:
     virtual void InitData() override
     {
         m_data = m_gd->GetStringData()->GetRoomCharacters(m_roomnum);
-        m_list.push_back(wxArrayString());
+        m_list.resize(1);
         m_list[0].clear();
-        for (std::size_t i = 0; i < 0x400; ++i)
+        for (unsigned i = 0; i < 0x400; ++i)
         {
             m_list[0].Add(Landstalker::StrWPrintf("[%03X] %ls", i, m_gd->GetStringData()->GetCharacterDisplayName(i).c_str()));
         }
@@ -399,6 +418,7 @@ protected:
             m_data.push_back(m_gd->GetRoomData()->GetTreeWarp(m_roomnum));
         }
         m_list.resize(1);
+        m_list[0].clear();
         m_list[0].reserve(m_gd->GetRoomData()->GetRoomCount());
         for (std::size_t i = 0; i < m_gd->GetRoomData()->GetRoomCount(); ++i)
         {
@@ -560,8 +580,6 @@ unsigned int FlagDataViewModel<Landstalker::TileSwapFlag>::GetColumnCount() cons
 template <>
 bool FlagDataViewModel<Landstalker::TileSwapFlag>::AddRow(unsigned int row);
 
-template <>
-bool FlagDataViewModel<Landstalker::TileSwapFlag>::DeleteRow(unsigned int row);
 
 template <>
 wxString FlagDataViewModel<Landstalker::TileSwapFlag>::GetColumnHeader(unsigned int col) const;
@@ -587,8 +605,6 @@ unsigned int FlagDataViewModel<Landstalker::TreeWarpFlag>::GetColumnCount() cons
 template <>
 bool FlagDataViewModel<Landstalker::TreeWarpFlag>::AddRow(unsigned int row);
 
-template <>
-bool FlagDataViewModel<Landstalker::TreeWarpFlag>::DeleteRow(unsigned int row);
 
 template <>
 wxString FlagDataViewModel<Landstalker::TreeWarpFlag>::GetColumnHeader(unsigned int col) const;

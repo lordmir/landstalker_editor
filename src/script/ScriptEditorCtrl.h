@@ -33,10 +33,11 @@ public:
 	void MoveRowDown();
 
 	bool IsRowSelected() const;
-	bool IsSelTop() const;
-	bool IsSelBottom() const;
+	void CommitPendingEdits();
 
 private:
+	wxDataViewRenderer* EditingRenderer() const;
+	void SelectRow(int row);
 	void UpdateUI();
 	void UpdateButtonStates();
 
@@ -98,4 +99,4 @@ private:
 	wxDECLARE_EVENT_TABLE();
 };
 
-#endif // _BEHAVIOUR_SCRIPT_EDITOR_CTRL_H_
+#endif // _SCRIPT_EDITOR_CTRL_H_

@@ -1,4 +1,5 @@
 #include <rooms/gpu/MapRenderer.h>
+#include <rooms/RoomRenderAssets.h>
 #include <rooms/gpu/GLLoader.h>
 #include <rooms/gpu/ShaderSources.h>
 #include <landstalker/main/GameData.h>
@@ -17,45 +18,99 @@ MapRenderer::MapRenderer(std::shared_ptr<GameData> gd)
 {
 }
 
-MapRenderer::~MapRenderer() {
-    if (m_map_tex_id) glDeleteTextures(1, &m_map_tex_id);
-    if (m_fg_map_tex_id) glDeleteTextures(1, &m_fg_map_tex_id);
-    if (m_blockset_tex_id) glDeleteTextures(1, &m_blockset_tex_id);
-    if (m_tileset_tex_id) glDeleteTextures(1, &m_tileset_tex_id);
-    if (m_anim_meta_tex_id) glDeleteTextures(1, &m_anim_meta_tex_id);
-    if (m_anim_meta2_tex_id) glDeleteTextures(1, &m_anim_meta2_tex_id);
-    if (m_room_pal_tex_id) glDeleteTextures(1, &m_room_pal_tex_id);
-    if (m_editor_preview_map_tex_id) glDeleteTextures(1, &m_editor_preview_map_tex_id);
-}
-
 void MapRenderer::Init() {
     InitShaders();
 }
 
 void MapRenderer::LoadRoom(uint16_t roomnum) {
-    auto rd = m_gd->GetRoomData();
-    auto map_entry = rd->GetMapForRoom(roomnum);
-    if (!map_entry) return;
-    auto map = map_entry->GetData();
-    if (!map) return;
-    UploadRoomMap(roomnum, *map);
+    auto rd = m_gd ? m_gd->GetRoomData() : nullptr;
+    if (!rd || roomnum >= rd->GetRoomCount()) return;
+    auto entry = rd->GetMapForRoom(roomnum);
+    LoadPreviewRoom(roomnum, entry ? entry->GetData() : nullptr);
 }
 
-void MapRenderer::LoadPreviewRoom(uint16_t roomnum, const Tilemap3D& map) {
-    UploadRoomMap(roomnum, map);
+void MapRenderer::LoadPreviewRoom(uint16_t roomnum, std::shared_ptr<const Tilemap3D> map) {
+    // Picking and centering need the new bounds immediately. Texture updates
+    // wait until paint, when this canvas has made its GL context current.
+    m_current_room = roomnum;
+    m_room_w = map ? map->GetWidth() : 0;
+    m_room_h = map ? map->GetHeight() : 0;
+    m_room_left = map ? map->GetLeft() : 0;
+    m_room_top = map ? map->GetTop() : 0;
+    m_pending_map = std::move(map);
+    m_block_count = 0;
+    m_bg_changes = {};
+    m_fg_changes = {};
+    m_has_animated_tiles = false;
+}
+
+void MapRenderer::InvalidateBlock(int x, int y, Tilemap3D::Layer layer) {
+    if (x < 0 || y < 0 || x >= m_room_w || y >= m_room_h) return;
+    auto& area = layer == Tilemap3D::Layer::FG ? m_fg_changes : m_bg_changes;
+    if (area.right < 0) {
+        area = {x, y, x, y};
+    } else {
+        area.left = std::min(area.left, x);
+        area.top = std::min(area.top, y);
+        area.right = std::max(area.right, x);
+        area.bottom = std::max(area.bottom, y);
+    }
+}
+
+// Run once per paint with the canvas context current, including after a mode switch.
+void MapRenderer::FlushBlockChanges() {
+    if (m_pending_map) {
+        auto map = std::move(m_pending_map);
+        UploadRoomMap(m_current_room, *map);
+        return;
+    }
+    if (!m_block_count || (m_bg_changes.right < 0 && m_fg_changes.right < 0)) return;
+    auto rooms = m_gd ? m_gd->GetRoomData() : nullptr;
+    if (!rooms || m_current_room >= rooms->GetRoomCount()) return;
+    auto entry = rooms->GetMapForRoom(m_current_room);
+    auto map = entry ? entry->GetData() : nullptr;
+    if (!map || map->GetWidth() != m_room_w || map->GetHeight() != m_room_h) return;
+
+    auto upload = [&](DirtyRegion& area, GLuint texture, Tilemap3D::Layer layer) {
+        if (area.right < 0 || !texture) return;
+        const int width = area.right - area.left + 1;
+        const int height = area.bottom - area.top + 1;
+        std::vector<uint8_t> pixels(width * height * 4, 0);
+        size_t offset = 0;
+        for (int y = area.top; y <= area.bottom; ++y) {
+            for (int x = area.left; x <= area.right; ++x) {
+                const auto block = map->GetBlock(static_cast<uint16_t>(y * m_room_w + x), layer).value;
+                pixels[offset] = block & 0xff;
+                pixels[offset + 1] = block >> 8;
+                offset += 4;
+            }
+        }
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, area.left, area.top, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        area = {};
+    };
+    upload(m_bg_changes, m_map_tex_id, Tilemap3D::Layer::BG);
+    upload(m_fg_changes, m_fg_map_tex_id, Tilemap3D::Layer::FG);
 }
 
 void MapRenderer::UploadRoomMap(uint16_t roomnum, const Tilemap3D& map) {
-    auto rd = m_gd->GetRoomData(); auto room = rd->GetRoom(roomnum); if (!room) return;
-    auto tileset_entry = rd->GetTilesetForRoom(roomnum);
-    if(!tileset_entry) return; auto tileset = tileset_entry->GetData();
-    if (!tileset) return;
-    auto blockset = rd->GetCombinedBlocksetForRoom(roomnum);
+    auto rd = m_gd ? m_gd->GetRoomData() : nullptr;
+    if (!rd || roomnum >= rd->GetRoomCount()) return;
+    auto room = rd->GetRoom(roomnum);
+    if (!room) return;
+    RoomRenderAssets assets(*rd, *room);
+    auto blockset = assets.CombinedBlocks();
     if (!blockset) return;
-    auto palette_entry = rd->GetPaletteForRoom(roomnum); if(!palette_entry) return;
-    auto pal = palette_entry->GetData();
-    if (!pal) return;
-    
+    auto tileset_entry = assets.tileset;
+    auto tileset = tileset_entry->GetData();
+    auto pal = assets.palette->GetData();
+
+    m_tile_count = static_cast<int>(tileset->GetTileCount());
+    m_block_count = static_cast<int>(blockset->size());
+    m_bg_changes = {};
+    m_fg_changes = {};
+    m_has_animated_tiles = false;
     m_current_room = roomnum;
     m_room_w = map.GetWidth(); m_room_h = map.GetHeight();
     m_room_left = map.GetLeft(); m_room_top = map.GetTop();
@@ -110,7 +165,7 @@ void MapRenderer::UploadRoomMap(uint16_t roomnum, const Tilemap3D& map) {
     std::vector<uint8_t> anim_meta_2(base_tile_count * 4, 0);
     size_t appended_tile_count = 0;
     for (const auto& anim_entry : anim_entries) {
-        auto anim = anim_entry->GetData();
+        auto anim = anim_entry ? anim_entry->GetData() : nullptr;
         if (!anim) continue;
         size_t start_tile = anim->GetStartTile().GetIndex();
         size_t frame_tiles = anim->GetFrameSizeTiles();
@@ -118,6 +173,7 @@ void MapRenderer::UploadRoomMap(uint16_t roomnum, const Tilemap3D& map) {
         size_t speed = anim->GetAnimationSpeed();
         if (frame_count == 0 || frame_tiles == 0) continue;
 
+        if (frame_count > 1 && start_tile < base_tile_count) m_has_animated_tiles = true;
         size_t anim_start_index = base_tile_count + appended_tile_count;
         for (size_t f = 0; f < frame_count; ++f) {
             for (size_t t = 0; t < frame_tiles; ++t) {
@@ -193,8 +249,8 @@ void MapRenderer::BindMapShaderState(GLuint map_tex_id, float map_w, float map_h
         std::chrono::duration<float> dt = now - m_start_time;
         glUniform1f(glGetUniformLocation(m_map_shader_program, "u_time"), dt.count());
     }
-    glUniform1i(glGetUniformLocation(m_map_shader_program, "u_num_tiles"), (int)(m_gd->GetRoomData()->GetTilesetForRoom(m_current_room)->GetData()->GetTileCount()));
-    glUniform1i(glGetUniformLocation(m_map_shader_program, "u_num_blocks"), (int)(m_gd->GetRoomData()->GetCombinedBlocksetForRoom(m_current_room)->size()));
+    glUniform1i(glGetUniformLocation(m_map_shader_program, "u_num_tiles"), m_tile_count);
+    glUniform1i(glGetUniformLocation(m_map_shader_program, "u_num_blocks"), m_block_count);
     glUniform1f(glGetUniformLocation(m_map_shader_program, "u_alpha"), 1.0f);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -219,30 +275,11 @@ void MapRenderer::DrawRoomQuads(float x_offset) const {
     glEnd();
 }
 
-void MapRenderer::UploadBlockPreviewTexture(uint16_t block_id) {
-    if (!m_editor_preview_map_tex_id) {
-        glGenTextures(1, &m_editor_preview_map_tex_id);
-    }
-
-    uint8_t preview_rgba[4] = {
-        static_cast<uint8_t>(block_id & 0xFF),
-        static_cast<uint8_t>((block_id >> 8) & 0xFF),
-        0,
-        0
-    };
-    glBindTexture(GL_TEXTURE_2D, m_editor_preview_map_tex_id);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, preview_rgba);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-}
-
 void MapRenderer::Render() {
     if (m_bg_opacity <= 0.0f && m_fg_opacity <= 0.0f) {
         return;
     }
-    if (!m_map_tex_id || !m_map_shader_program) {
+    if (!m_block_count || !m_map_tex_id || !m_map_shader_program) {
         return;
     }
 
@@ -268,7 +305,7 @@ void MapRenderer::RenderBackgroundOnly() {
 }
 
 void MapRenderer::RenderBackgroundWithOpacity(float alpha) {
-    if (!m_map_tex_id || !m_map_shader_program) {
+    if (!m_block_count || !m_map_tex_id || !m_map_shader_program) {
         return;
     }
 
@@ -283,7 +320,7 @@ void MapRenderer::RenderForegroundOnly() {
 }
 
 void MapRenderer::RenderForegroundWithOpacity(float alpha) {
-    if (!m_fg_map_tex_id || !m_map_shader_program) {
+    if (!m_block_count || !m_fg_map_tex_id || !m_map_shader_program) {
         return;
     }
 
@@ -295,7 +332,7 @@ void MapRenderer::RenderForegroundWithOpacity(float alpha) {
 
 void MapRenderer::RenderPriorityHighlight(Tilemap3D::Layer layer, float r, float g, float b, float alpha) {
     GLuint map_tex_id = layer == Tilemap3D::Layer::FG ? m_fg_map_tex_id : m_map_tex_id;
-    if (!map_tex_id || !m_map_shader_program) {
+    if (!m_block_count || !map_tex_id || !m_map_shader_program) {
         return;
     }
 
@@ -310,60 +347,55 @@ void MapRenderer::RenderPriorityHighlight(Tilemap3D::Layer layer, float r, float
     glUseProgram(0);
 }
 
-void MapRenderer::RenderBlockGhost(uint16_t block_id, int block_x, int block_y, float alpha, Tilemap3D::Layer layer) {
-    if (!m_map_shader_program || block_x < 0 || block_y < 0 || block_x >= m_room_w || block_y >= m_room_h) {
-        return;
+void MapRenderer::RenderBlockPreviews(const std::vector<BlockPreview>& cells, Tilemap3D::Layer layer,
+                                      float opacity, bool highlight) {
+    if (cells.empty() || !m_map_shader_program || !m_block_count) return;
+    // The map shader looks up a 10-bit block ID at each texture coordinate.
+    // A fixed 32x32 identity map lets an entire preview share a single draw.
+    constexpr int side = 32;
+    if (!m_editor_preview_map_tex_id) {
+        std::vector<uint8_t> ids(side * side * 4, 0);
+        for (int id = 0; id < side * side; ++id) {
+            ids[id * 4] = id & 0xff;
+            ids[id * 4 + 1] = id >> 8;
+        }
+        glGenTextures(1, &m_editor_preview_map_tex_id);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, m_editor_preview_map_tex_id);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, side, side, 0, GL_RGBA, GL_UNSIGNED_BYTE, ids.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
-
-    UploadBlockPreviewTexture(block_id);
-
-    float layer_x_offset = layer == Tilemap3D::Layer::FG ? -32.0f : 0.0f;
-    float px = 32.0f * block_x - 32.0f * block_y + 512.0f + layer_x_offset;
-    float py = 16.0f * block_x + 16.0f * block_y + 100.0f;
-
-    BindMapShaderState(m_editor_preview_map_tex_id, 1.0f, 1.0f);
-    glUniform1f(glGetUniformLocation(m_map_shader_program, "u_alpha"), alpha);
-
-    glBegin(GL_QUADS);
-    glTexCoord2f(0.0f, 0.0f); glVertex2f(px, py);
-    glTexCoord2f(1.0f, 0.0f); glVertex2f(px + 32.0f, py);
-    glTexCoord2f(1.0f, 1.0f); glVertex2f(px + 32.0f, py + 32.0f);
-    glTexCoord2f(0.0f, 1.0f); glVertex2f(px, py + 32.0f);
-    glEnd();
-
-    glUseProgram(0);
-}
-
-void MapRenderer::RenderBlockPriorityHighlight(uint16_t block_id, int block_x, int block_y, Tilemap3D::Layer layer, float r, float g, float b, float alpha) {
-    if (!m_map_shader_program || block_x < 0 || block_y < 0 || block_x >= m_room_w || block_y >= m_room_h) {
-        return;
+    const bool fg = layer == Tilemap3D::Layer::FG;
+    BindMapShaderState(m_editor_preview_map_tex_id, side, side);
+    glUniform1f(glGetUniformLocation(m_map_shader_program, "u_alpha"), opacity);
+    auto draw = [&]() {
+        glBegin(GL_QUADS);
+        for (const auto& cell : cells) {
+            const float x = 32.0f * (cell.x - cell.y) + (fg ? 480.0f : 512.0f);
+            const float y = 16.0f * (cell.x + cell.y) + 100.0f;
+            const float u = cell.block % side, v = cell.block / side;
+            glTexCoord2f(u, v); glVertex2f(x, y);
+            glTexCoord2f(u + 1, v); glVertex2f(x + 32, y);
+            glTexCoord2f(u + 1, v + 1); glVertex2f(x + 32, y + 32);
+            glTexCoord2f(u, v + 1); glVertex2f(x, y + 32);
+        }
+        glEnd();
+    };
+    draw();
+    if (highlight) {
+        glUniform1f(glGetUniformLocation(m_map_shader_program, "u_alpha"), 1.0f);
+        glUniform1i(glGetUniformLocation(m_map_shader_program, "u_require_priority"), 1);
+        glUniform1i(glGetUniformLocation(m_map_shader_program, "u_highlight_priority"), 1);
+        glUniform4f(glGetUniformLocation(m_map_shader_program, "u_highlight_color"),
+                    fg ? 0.0f : 1.0f, fg ? 0.95f : 0.0f, fg ? 1.0f : 0.0f, 0.5f);
+        draw();
     }
-
-    UploadBlockPreviewTexture(block_id);
-
-    float layer_x_offset = layer == Tilemap3D::Layer::FG ? -32.0f : 0.0f;
-    float px = 32.0f * block_x - 32.0f * block_y + 512.0f + layer_x_offset;
-    float py = 16.0f * block_x + 16.0f * block_y + 100.0f;
-
-    BindMapShaderState(m_editor_preview_map_tex_id, 1.0f, 1.0f);
-    glUniform1i(glGetUniformLocation(m_map_shader_program, "u_require_priority"), 1);
-    glUniform1i(glGetUniformLocation(m_map_shader_program, "u_highlight_priority"), 1);
-    glUniform4f(glGetUniformLocation(m_map_shader_program, "u_highlight_color"), r, g, b, alpha);
-
-    glBegin(GL_QUADS);
-    glTexCoord2f(0.0f, 0.0f); glVertex2f(px, py);
-    glTexCoord2f(1.0f, 0.0f); glVertex2f(px + 32.0f, py);
-    glTexCoord2f(1.0f, 1.0f); glVertex2f(px + 32.0f, py + 32.0f);
-    glTexCoord2f(0.0f, 1.0f); glVertex2f(px, py + 32.0f);
-    glEnd();
-
-    glUniform1i(glGetUniformLocation(m_map_shader_program, "u_require_priority"), 0);
-    glUniform1i(glGetUniformLocation(m_map_shader_program, "u_highlight_priority"), 0);
     glUseProgram(0);
 }
 
 void MapRenderer::BuildForegroundCoverageStencil() {
-    if (!m_fg_map_tex_id || !m_map_shader_program) {
+    if (!m_block_count || !m_fg_map_tex_id || !m_map_shader_program) {
         return;
     }
 

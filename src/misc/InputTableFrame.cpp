@@ -1,7 +1,7 @@
 #include <misc/InputTableFrame.h>
-#include <misc/SpinCtrlSize.h>
 
 #include <wx/button.h>
+#include <wx/wupdlock.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/listbox.h>
@@ -16,11 +16,11 @@
 
 namespace
 {
-	// The direction is the low nibble of the controller bitfield (controls.inc: UP=$01 DOWN=$02
-	// LEFT=$04 RIGHT=$08). Only "none" or a diagonal is a valid scripted direction, so the picker
-	// offers exactly those, in compass terms.
-	const char* const DIRECTION_LABELS[5] = { "None", "NW", "NE", "SE", "SW" };
-	constexpr uint8_t DIRECTION_BITS[5] = { 0x00, 0x05, 0x09, 0x0A, 0x06 };
+	// Preserve every low nibble, including unusual combinations in custom scripts.
+	const char* const DIRECTION_LABELS[] = {
+		"None", "NW", "NE", "SE", "SW", "Up", "Down", "Left", "Right",
+		"$03", "$07", "$0B", "$0C", "$0D", "$0E", "$0F" };
+	constexpr uint8_t DIRECTION_BITS[] = { 0, 5, 9, 10, 6, 1, 2, 4, 8, 3, 7, 11, 12, 13, 14, 15 };
 	constexpr uint8_t DIRECTION_MASK = 0x0F;
 
 	// A/B/C occupy bits 4-6 (controls.inc: B=$10 C=$20 A=$40); bit 7 (Start) is the sequence-end
@@ -38,14 +38,14 @@ namespace
 	int DirectionToSelection(uint8_t buttons)
 	{
 		const uint8_t dir = buttons & DIRECTION_MASK;
-		for (int i = 0; i < 5; ++i)
+		for (int i = 0; i < 16; ++i)
 		{
 			if (DIRECTION_BITS[i] == dir)
 			{
 				return i;
 			}
 		}
-		return 0; // any non-diagonal falls back to "None" in the picker
+		return 0;
 	}
 }
 
@@ -75,6 +75,7 @@ InputTableFrame::InputTableFrame(wxWindow* parent, ImageList* imglst)
 
 	m_seq_list->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { OnSequenceSelected(); });
 	m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnAddSequence(); });
+	m_remove->SetToolTip("Remove the selected sequence if the remaining table covers all game references.");
 	m_remove->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnRemoveSequence(); });
 	m_move_up->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnMoveSequence(-1); });
 	m_move_down->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnMoveSequence(1); });
@@ -109,6 +110,7 @@ InputTableFrame::InputTableFrame(wxWindow* parent, ImageList* imglst)
 
 InputTableFrame::~InputTableFrame()
 {
+	ClearGameData();
 	m_mgr.UnInit();
 }
 
@@ -122,13 +124,23 @@ void InputTableFrame::ShowSequenceListPane(bool show)
 	m_mgr.Update();
 }
 
-bool InputTableFrame::Open()
+bool InputTableFrame::Open(int sequence)
 {
 	if (!m_gd)
 	{
 		return false;
 	}
+	CommitPendingEdits();
 	LoadFromData();
+	if (sequence >= static_cast<int>(m_sequences.size()))
+	{
+		m_selected = -1;
+		PopulateSequenceList();
+		RebuildLines();
+		RefreshButtons();
+		return false;
+	}
+	if (sequence >= 0) m_selected = sequence;
 	PopulateSequenceList();
 	if (m_selected < 0 || m_selected >= static_cast<int>(m_sequences.size()))
 	{
@@ -142,29 +154,18 @@ bool InputTableFrame::Open()
 
 void InputTableFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
-	m_gd = gd;
-	m_selected = -1;
-	Open();
-}
-
-void InputTableFrame::GoToSequence(int sequence)
-{
-	if (sequence < 0 || sequence >= static_cast<int>(m_sequences.size()))
-	{
-		return;
-	}
-	m_selected = sequence;
-	SelectSequenceInList(sequence);
-	RebuildLines();
-	RefreshButtons();
+	ClearGameData();
+	if (gd && gd->GetSpriteData()) m_gd = gd;
 }
 
 void InputTableFrame::ClearGameData()
 {
 	m_gd.reset();
+	m_loaded_bytes.clear();
 	m_sequences.clear();
 	m_rows.clear();
 	m_selected = -1;
+	UpdateNameField();
 	if (m_seq_list)
 	{
 		m_seq_list->Clear();
@@ -183,22 +184,30 @@ void InputTableFrame::CommitPendingEdits()
 	{
 		return;
 	}
+	if (m_loaded_bytes != m_gd->GetSpriteData()->GetInputPlayback()) return;
 	CommitName(); // flush a name typed but not yet blurred
 	// Pull any typed-but-not-blurred durations back out of the row controls, and fold in a
 	// trailing blank line that was changed but not yet committed.
 	auto& seq = m_sequences[m_selected];
+	bool changed = false;
 	for (std::size_t r = 0; r < seq.size() && r < m_rows.size(); ++r)
 	{
 		if (!m_rows[r].is_blank)
 		{
-			seq[r] = ReadRow(m_rows[r]);
+			const auto line = ReadRow(m_rows[r]);
+			if (seq[r].buttons != line.buttons || seq[r].duration != line.duration || seq[r].hold != line.hold)
+			{
+				seq[r] = line;
+				changed = true;
+			}
 		}
 	}
 	if (!m_rows.empty() && m_rows.back().is_blank && !RowIsBlank(m_rows.back()))
 	{
-		seq.push_back(ReadRow(m_rows.back()));
+		OnLineEdited(m_rows.size() - 1);
+		return;
 	}
-	CommitToData();
+	if (changed) CommitToData();
 }
 
 void InputTableFrame::LoadFromData()
@@ -208,7 +217,8 @@ void InputTableFrame::LoadFromData()
 	{
 		return;
 	}
-	const auto& bytes = m_gd->GetSpriteData()->GetInputPlayback();
+	m_loaded_bytes = m_gd->GetSpriteData()->GetInputPlayback();
+	const auto& bytes = m_loaded_bytes;
 	Sequence current;
 	std::size_t i = 0;
 	while (i < bytes.size())
@@ -226,7 +236,7 @@ void InputTableFrame::LoadFromData()
 		if (dur == HOLD_DURATION)
 		{
 			line.hold = true;
-			line.duration = 0;
+			line.duration = 1;
 		}
 		else
 		{
@@ -258,7 +268,12 @@ void InputTableFrame::CommitToData()
 		}
 		bytes.push_back(SEQUENCE_END);
 	}
-	m_gd->GetSpriteData()->SetInputPlayback(bytes);
+	// A separate input-script popup can edit this table while this frame is hidden.
+	if (bytes != m_loaded_bytes && m_loaded_bytes == m_gd->GetSpriteData()->GetInputPlayback())
+	{
+		m_gd->GetSpriteData()->SetInputPlayback(bytes);
+		m_loaded_bytes = std::move(bytes);
+	}
 }
 
 wxString InputTableFrame::DisplayName(int index)
@@ -273,14 +288,16 @@ wxString InputTableFrame::DisplayName(int index)
 
 void InputTableFrame::CommitName()
 {
-	if (!m_name || m_selected < 0 || m_selected >= static_cast<int>(m_sequences.size()))
+	if (!m_name || !m_name->IsModified() || m_selected < 0 || m_selected >= static_cast<int>(m_sequences.size()))
 	{
 		return;
 	}
+	m_name->DiscardEdits();
 	const wxString text = m_name->GetValue().Trim(true).Trim(false);
 	if (text.empty())
 	{
-		return; // leave the existing/generic name in place rather than clearing it
+		UpdateNameField();
+		return;
 	}
 	// No-op if unchanged (avoids marking labels dirty on every focus change).
 	const auto current = Landstalker::Labels::Get(Landstalker::Labels::C_INPUT_SCRIPT, m_selected);
@@ -322,13 +339,12 @@ void InputTableFrame::PopulateSequenceList()
 		return;
 	}
 	m_populating = true;
-	m_seq_list->Freeze();
+	wxWindowUpdateLocker lock(m_seq_list);
 	m_seq_list->Clear();
 	for (std::size_t i = 0; i < m_sequences.size(); ++i)
 	{
 		m_seq_list->Append(DisplayName(static_cast<int>(i)));
 	}
-	m_seq_list->Thaw();
 	m_populating = false;
 }
 
@@ -351,12 +367,19 @@ void InputTableFrame::SelectSequenceInList(int index)
 	m_populating = false;
 }
 
+bool InputTableFrame::CanRemoveSequence() const
+{
+	if (!m_gd || m_sequences.size() <= 1) return false;
+	const auto& uses = m_gd->GetSpriteData()->GetInputPlaybackUses();
+	return !uses || !Landstalker::InputPlayback::ValidateUses(*uses, m_sequences.size() - 1);
+}
+
 void InputTableFrame::RefreshButtons()
 {
 	const bool has_data = m_gd != nullptr;
 	const bool has_sel = has_data && m_selected >= 0 && m_selected < static_cast<int>(m_sequences.size());
 	if (m_add) m_add->Enable(has_data);
-	if (m_remove) m_remove->Enable(has_sel);
+	if (m_remove) m_remove->Enable(has_sel && CanRemoveSequence());
 	if (m_move_up) m_move_up->Enable(has_sel && m_selected > 0);
 	if (m_move_down) m_move_down->Enable(has_sel && m_selected < static_cast<int>(m_sequences.size()) - 1);
 }
@@ -368,7 +391,9 @@ void InputTableFrame::OnSequenceSelected()
 		return;
 	}
 	const int row = m_seq_list->GetSelection();
-	m_selected = (row == wxNOT_FOUND) ? -1 : row;
+	if (row == m_selected || row < 0 || row >= static_cast<int>(m_sequences.size())) return;
+	CommitPendingEdits();
+	m_selected = row;
 	RebuildLines();
 	RefreshButtons();
 }
@@ -379,7 +404,8 @@ void InputTableFrame::OnAddSequence()
 	{
 		return;
 	}
-	m_sequences.emplace_back();
+	CommitPendingEdits();
+	m_sequences.push_back({Line{}});
 	CommitToData();
 	m_selected = static_cast<int>(m_sequences.size()) - 1;
 	PopulateSequenceList();
@@ -394,6 +420,7 @@ void InputTableFrame::OnRemoveSequence()
 	{
 		return;
 	}
+	if (!CanRemoveSequence()) return;
 	m_sequences.erase(m_sequences.begin() + m_selected);
 	CommitToData();
 	if (m_selected >= static_cast<int>(m_sequences.size()))
@@ -417,6 +444,7 @@ void InputTableFrame::OnMoveSequence(int delta)
 	{
 		return;
 	}
+	CommitPendingEdits();
 	std::swap(m_sequences[m_selected], m_sequences[target]);
 	m_selected = target;
 	CommitToData();
@@ -433,7 +461,7 @@ void InputTableFrame::RebuildLines()
 	{
 		return;
 	}
-	m_lines->Freeze();
+	wxWindowUpdateLocker lock(m_lines);
 	m_rows.clear();
 	m_lines->DestroyChildren();
 
@@ -441,7 +469,6 @@ void InputTableFrame::RebuildLines()
 	{
 		m_lines->SetSizer(nullptr);
 		m_lines->Layout();
-		m_lines->Thaw();
 		return;
 	}
 
@@ -459,6 +486,22 @@ void InputTableFrame::RebuildLines()
 	grid->Add(new wxStaticText(m_lines, wxID_ANY, "Hold"), 0, wxALIGN_CENTER);
 	grid->Add(new wxStaticText(m_lines, wxID_ANY, wxEmptyString), 0);
 
+	const Sequence& seq = m_sequences[m_selected];
+	const std::size_t total = seq.size() + 1; // committed lines plus the trailing blank
+	for (std::size_t r = 0; r < total; ++r)
+	{
+		AddLine(grid, r);
+	}
+
+	UpdateLineButtons();
+	top->Add(grid, 0, wxALL, 8);
+	m_lines->SetSizer(top);
+	m_lines->FitInside();
+	m_lines->Layout();
+}
+
+void InputTableFrame::AddLine(wxSizer* grid, std::size_t r)
+{
 	wxArrayString dir_choices;
 	for (const char* label : DIRECTION_LABELS)
 	{
@@ -466,76 +509,76 @@ void InputTableFrame::RebuildLines()
 	}
 
 	const Sequence& seq = m_sequences[m_selected];
-	const std::size_t total = seq.size() + 1; // committed lines plus the trailing blank
-	for (std::size_t r = 0; r < total; ++r)
+	const bool blank = (r == seq.size());
+	const Line line = blank ? Line{} : seq[r];
+
+	LineRow lr;
+	lr.is_blank = blank;
+	lr.prev_duration = line.duration;
+
+	// An unmodified blank line is marked "*"; committed lines show their index.
+	lr.number = new wxStaticText(m_lines, wxID_ANY,
+		blank ? wxString("*") : wxString::Format("%u", static_cast<unsigned>(r)));
+	grid->Add(lr.number, 0, wxALIGN_CENTER);
+
+	auto* dir = new wxChoice(m_lines, wxID_ANY, wxDefaultPosition, wxDefaultSize, dir_choices);
+	dir->SetSelection(DirectionToSelection(line.buttons));
+	dir->Bind(wxEVT_CHOICE, [this, r](wxCommandEvent&) { OnLineEdited(r); });
+	lr.direction = dir;
+	grid->Add(dir, 0, wxALIGN_CENTER);
+
+	for (int k = 0; k < 3; ++k)
 	{
-		const bool blank = (r == seq.size());
-		const Line line = blank ? Line{} : seq[r];
-
-		LineRow lr;
-		lr.is_blank = blank;
-		lr.prev_duration = line.duration;
-
-		// An unmodified blank line is marked "*"; committed lines show their index.
-		lr.number = new wxStaticText(m_lines, wxID_ANY,
-			blank ? wxString("*") : wxString::Format("%u", static_cast<unsigned>(r)));
-		grid->Add(lr.number, 0, wxALIGN_CENTER);
-
-		auto* dir = new wxChoice(m_lines, wxID_ANY, wxDefaultPosition, wxDefaultSize, dir_choices);
-		dir->SetSelection(DirectionToSelection(line.buttons));
-		dir->Bind(wxEVT_CHOICE, [this, r](wxCommandEvent&) { OnLineEdited(r); });
-		lr.direction = dir;
-		grid->Add(dir, 0, wxALIGN_CENTER);
-
-		for (int k = 0; k < 3; ++k)
-		{
-			auto* cb = new wxCheckBox(m_lines, wxID_ANY, wxEmptyString);
-			cb->SetValue((line.buttons & BUTTON_BITS[k]) != 0);
-			cb->Bind(wxEVT_CHECKBOX, [this, r](wxCommandEvent&) { OnLineEdited(r); });
-			lr.buttons[k] = cb;
-			grid->Add(cb, 0, wxALIGN_CENTER);
-		}
-
-		auto* sp = new wxSpinCtrl(m_lines, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(70),
-			wxSP_ARROW_KEYS, 0, MAX_DURATION, line.duration);
-		sp->Enable(!line.hold);
-		lr.duration = sp;
-		grid->Add(sp, 0, wxALIGN_CENTER);
-
-		auto* hb = new wxCheckBox(m_lines, wxID_ANY, wxEmptyString);
-		hb->SetValue(line.hold);
-		hb->Bind(wxEVT_CHECKBOX, [this, r](wxCommandEvent&) { OnLineEdited(r); });
-		lr.hold = hb;
-		grid->Add(hb, 0, wxALIGN_CENTER);
-
-		if (blank)
-		{
-			// A blank line commits on a discrete change (a checkbox) or once the duration field
-			// settles (spin buttons / focus loss) - never per keystroke, which would rebuild the
-			// grid and destroy the control mid-edit.
-			sp->Bind(wxEVT_SPINCTRL, [this, r](wxSpinEvent&) { OnLineEdited(r); });
-			sp->Bind(wxEVT_KILL_FOCUS, [this, r](wxFocusEvent& e) { e.Skip(); OnLineEdited(r); });
-			grid->Add(new wxStaticText(m_lines, wxID_ANY, wxEmptyString), 0);
-		}
-		else
-		{
-			// Committed rows never rebuild on edit, so it is safe to track every keystroke.
-			sp->Bind(wxEVT_TEXT, [this, r](wxCommandEvent&) { OnLineEdited(r); });
-			sp->Bind(wxEVT_SPINCTRL, [this, r](wxSpinEvent&) { OnLineEdited(r); });
-			auto* db = new wxButton(m_lines, wxID_ANY, "Delete", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
-			db->Bind(wxEVT_BUTTON, [this, r](wxCommandEvent&) { OnDeleteLine(r); });
-			lr.del = db;
-			grid->Add(db, 0, wxALIGN_CENTER);
-		}
-
-		m_rows.push_back(lr);
+		auto* cb = new wxCheckBox(m_lines, wxID_ANY, wxEmptyString);
+		cb->SetValue((line.buttons & BUTTON_BITS[k]) != 0);
+		cb->Bind(wxEVT_CHECKBOX, [this, r](wxCommandEvent&) { OnLineEdited(r); });
+		lr.buttons[k] = cb;
+		grid->Add(cb, 0, wxALIGN_CENTER);
 	}
 
-	top->Add(grid, 0, wxALL, 8);
-	m_lines->SetSizer(top);
-	m_lines->FitInside();
-	m_lines->Layout();
-	m_lines->Thaw();
+	auto* sp = new wxSpinCtrl(m_lines, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+		wxSP_ARROW_KEYS, 1, MAX_DURATION, line.duration);
+	sp->Enable(!line.hold);
+	lr.duration = sp;
+	grid->Add(sp, 0, wxALIGN_CENTER);
+
+	auto* hb = new wxCheckBox(m_lines, wxID_ANY, wxEmptyString);
+	hb->SetValue(line.hold);
+	hb->Bind(wxEVT_CHECKBOX, [this, r](wxCommandEvent&) { OnLineEdited(r); });
+	lr.hold = hb;
+	grid->Add(hb, 0, wxALIGN_CENTER);
+
+	sp->Bind(wxEVT_SPINCTRL, [this, r](wxSpinEvent&) { OnLineEdited(r); });
+	sp->Bind(wxEVT_KILL_FOCUS, [this, r](wxFocusEvent& e) {
+		e.Skip();
+		// Clicking Add also moves focus. Let the button commit the blank row once.
+		if (r < m_rows.size() && m_rows[r].is_blank && e.GetWindow() == m_rows[r].del) return;
+		OnLineEdited(r);
+	});
+	lr.del = new wxButton(m_lines, wxID_ANY, blank ? "Add" : "Delete", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+	lr.del->Bind(wxEVT_BUTTON, [this, r](wxCommandEvent&) {
+		if (r >= m_rows.size()) return;
+		if (m_rows[r].is_blank) OnLineEdited(r, true);
+		else OnDeleteLine(r);
+	});
+	grid->Add(lr.del, 0, wxALIGN_CENTER);
+	m_rows.push_back(lr);
+}
+
+void InputTableFrame::UpdateLineButtons()
+{
+	const auto& seq = m_sequences[m_selected];
+	const bool held = !seq.empty() && seq.back().hold;
+	for (std::size_t i = 0; i < m_rows.size(); ++i)
+	{
+		auto& row = m_rows[i];
+		const bool enabled = !row.is_blank || !held;
+		row.direction->Enable(enabled);
+		for (auto* button : row.buttons) button->Enable(enabled);
+		row.duration->Enable(enabled && !row.hold->GetValue());
+		row.hold->Enable(enabled && i + 1 >= seq.size());
+		row.del->Enable(row.is_blank ? !held : seq.size() > 1);
+	}
 }
 
 InputTableFrame::Line InputTableFrame::ReadRow(const LineRow& row) const
@@ -544,7 +587,7 @@ InputTableFrame::Line InputTableFrame::ReadRow(const LineRow& row) const
 	if (row.direction)
 	{
 		const int sel = row.direction->GetSelection();
-		line.buttons |= DIRECTION_BITS[(sel >= 0 && sel < 5) ? sel : 0];
+		line.buttons |= DIRECTION_BITS[(sel >= 0 && sel < 16) ? sel : 0];
 	}
 	for (int k = 0; k < 3; ++k)
 	{
@@ -554,23 +597,27 @@ InputTableFrame::Line InputTableFrame::ReadRow(const LineRow& row) const
 		}
 	}
 	line.hold = row.hold && row.hold->GetValue();
-	line.duration = row.duration ? static_cast<uint8_t>(row.duration->GetValue()) : 0;
+	int value = row.duration->GetValue();
+	if (value == RESERVED_DURATION) value += value >= row.prev_duration ? 1 : -1;
+	line.duration = static_cast<uint8_t>(value);
 	return line;
 }
 
 bool InputTableFrame::RowIsBlank(const LineRow& row) const
 {
 	const Line line = ReadRow(row);
-	return line.buttons == 0 && !line.hold && line.duration == 0;
+	return line.buttons == 0 && !line.hold && line.duration == 1;
 }
 
-void InputTableFrame::OnLineEdited(std::size_t row)
+void InputTableFrame::OnLineEdited(std::size_t row, bool explicit_add)
 {
 	if (!m_gd || m_selected < 0 || row >= m_rows.size())
 	{
 		return;
 	}
 	LineRow& lr = m_rows[row];
+	const auto& seq = m_sequences[m_selected];
+	if (lr.is_blank && !seq.empty() && seq.back().hold) return;
 	// A held line ignores its duration, so grey the spin out to match.
 	if (lr.duration && lr.hold)
 	{
@@ -591,19 +638,29 @@ void InputTableFrame::OnLineEdited(std::size_t row)
 
 	if (lr.is_blank)
 	{
-		if (RowIsBlank(lr))
+		if (!explicit_add && RowIsBlank(lr))
 		{
 			return; // untouched blank - never committed
 		}
+		// Promote the row before focus events can re-enter. Keep all existing controls alive.
+		wxWindowUpdateLocker lock(m_lines);
+		lr.is_blank = false;
+		lr.number->SetLabel(wxString::Format("%u", static_cast<unsigned>(row)));
+		lr.del->SetLabel("Delete");
 		m_sequences[m_selected].push_back(ReadRow(lr));
+		AddLine(lr.number->GetContainingSizer(), row + 1);
+		m_lines->FitInside();
+		m_lines->Layout();
+		UpdateLineButtons();
 		CommitToData();
-		CallAfter([this] { RebuildLines(); }); // append a fresh blank below the new line
 		return;
 	}
 
 	if (row < m_sequences[m_selected].size())
 	{
+		const bool held = m_sequences[m_selected][row].hold;
 		m_sequences[m_selected][row] = ReadRow(lr);
+		if (held != lr.hold->GetValue()) UpdateLineButtons();
 		CommitToData();
 	}
 }
@@ -615,11 +672,12 @@ void InputTableFrame::OnDeleteLine(std::size_t row)
 		return;
 	}
 	auto& seq = m_sequences[m_selected];
-	if (row >= seq.size())
+	if (row >= m_rows.size() || row >= seq.size() || seq.size() <= 1)
 	{
 		return;
 	}
 	seq.erase(seq.begin() + row);
 	CommitToData();
-	CallAfter([this] { RebuildLines(); });
+	m_rows.clear(); // Ignore focus events from the old row indices until the button handler returns.
+	CallAfter([this] { if (m_gd && m_rows.empty()) RebuildLines(); });
 }

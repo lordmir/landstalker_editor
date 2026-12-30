@@ -22,18 +22,18 @@ ScriptDataViewRenderer::ScriptDataViewRenderer(wxDataViewCellMode mode, std::sha
 
 bool ScriptDataViewRenderer::Render(wxRect rect, wxDC* dc, int state)
 {
+	m_value = Entry(m_index);
 	if (m_value)
 	{
 		m_cell_rect = rect;
 		m_link_rects.erase(m_index);
 		RenderLabel(rect, dc, state);
-		if (m_value && m_value->GetEnd())
+		if (m_value->GetEnd())
 		{
-			auto win = GetOwner()->GetOwner();
-			dc->SetPen(wxPen(wxColour(128, 128, 128), 1, wxPENSTYLE_SHORT_DASH));
-			dc->DrawLine(rect.GetLeft(), rect.GetBottom() + 6, rect.GetLeft() + win->GetSize().GetWidth(), rect.GetBottom() + 6);
-			dc->SetPen(*wxTRANSPARENT_PEN);
+			wxDCPenChanger pen(*dc, wxPen(wxColour(128, 128, 128), 1, wxPENSTYLE_SHORT_DASH));
+			dc->DrawLine(rect.GetLeft(), rect.GetBottom(), rect.GetRight(), rect.GetBottom());
 		}
+		m_value = nullptr;
 	}
 	return true;
 }
@@ -73,6 +73,7 @@ bool ScriptDataViewRenderer::RenderLabel(wxRect rect, wxDC* dc, int state)
 
 void ScriptDataViewRenderer::InsertRenderLabel(wxRect& rect, wxDC* dc, int state, const wxString& text, int min_width, const wxFont* font, const wxColour* text_colour)
 {
+	if (rect.width <= 0 || text.empty()) return;
 	wxFont orig_font;
 	if (font)
 	{
@@ -117,7 +118,6 @@ void ScriptDataViewRenderer::InsertRenderBubble(wxRect& rect, wxDC* dc, int stat
 	wxFont orig_font = dc->GetFont();
 	if (font)
 	{
-		orig_font = dc->GetFont();
 		dc->SetFont(*font);
 	}
 	auto extent = dc->GetTextExtent(text);
@@ -220,14 +220,11 @@ void ScriptDataViewRenderer::InsertRenderName(wxRect& rect, wxDC* dc, int state,
 	font.SetUnderlined(true);
 	// Same link blue the Script Function Editor's preview rows use (ScriptTreeDataViewModel::GetAttr).
 	const wxColour link_colour = wxSystemSettings::SelectLightDark(wxColour(0, 102, 204), wxColour(100, 170, 255));
-	const wxFont orig_font = dc->GetFont();
-	dc->SetFont(font);
-	const wxSize extent = dc->GetTextExtent(name);
-	dc->SetFont(orig_font);
+	const int left = rect.x;
 	// Full cell height rather than just the text band - a more forgiving click/hover target, and
 	// there's nothing else stacked vertically within the row to mis-hit.
-	m_link_rects[m_index] = wxRect(rect.x - m_cell_rect.x, 0, extent.GetWidth() + 4, m_cell_rect.height);
-	InsertRenderLabel(rect, dc, state, name, min_width, &font, &link_colour);
+	InsertRenderLabel(rect, dc, state, name, 0, &font, &link_colour);
+	m_link_rects[m_index] = wxRect(left - m_cell_rect.x, 0, rect.x - left + 2, m_cell_rect.height);
 }
 
 std::optional<wxRect> ScriptDataViewRenderer::GetLinkHitRect(long row) const
@@ -245,15 +242,15 @@ bool ScriptDataViewRenderer::RenderInvalidProperties(wxRect& rect, wxDC* dc, int
 	wxFont font = dc->GetFont().Bold();
 	InsertRenderBubble(rect, dc, state, "INVALID", *wxRED, LABEL_WIDTH, &font, wxWHITE);
 	font.SetFamily(wxFONTFAMILY_TELETYPE);
-	InsertRenderLabel(rect, dc, state, Landstalker::StrPrintf("%04X", m_index), 40, &font, wxRED);
+	InsertRenderLabel(rect, dc, state, Landstalker::StrPrintf("%04X", static_cast<unsigned>(m_value->ToBytes())), 40, &font, wxRED);
 	return true;
 }
 
 bool ScriptDataViewRenderer::RenderStringProperties(wxRect& rect, wxDC * dc, int state)
 {
-	const auto& string = dynamic_cast<Landstalker::ScriptStringEntry&>(*m_value);
+	const auto& string = dynamic_cast<const Landstalker::ScriptStringEntry&>(*m_value);
 	wxFont font = dc->GetFont().Bold();
-	std::wstring string_preview = L"";
+	std::wstring string_preview = L"<INVALID>";
 	if (m_gd && m_gd->GetStringData()->GetStringCount(Landstalker::StringData::Type::MAIN) > static_cast<std::size_t>(m_gd->GetScriptData()->GetStringStart() + string.string))
 	{
 		string_preview = m_gd->GetStringData()->GetString(Landstalker::StringData::Type::MAIN, m_gd->GetScriptData()->GetStringStart() + string.string);
@@ -271,7 +268,7 @@ bool ScriptDataViewRenderer::RenderStringProperties(wxRect& rect, wxDC * dc, int
 
 bool ScriptDataViewRenderer::RenderCutsceneProperties(wxRect& rect, wxDC* dc, int state)
 {
-	const auto& cutscene = dynamic_cast<Landstalker::ScriptInitiateCutsceneEntry&>(*m_value);
+	const auto& cutscene = dynamic_cast<const Landstalker::ScriptInitiateCutsceneEntry&>(*m_value);
 	wxFont font = dc->GetFont().Bold();
 	InsertRenderBubble(rect, dc, state, "PLAY CUTSCENE", *wxBLUE, LABEL_WIDTH, &font, wxWHITE);
 	InsertRenderLabel(rect, dc, state, _("Cutscene Index: "), COLUMN_WIDTH, &font);
@@ -282,7 +279,7 @@ bool ScriptDataViewRenderer::RenderCutsceneProperties(wxRect& rect, wxDC* dc, in
 
 bool ScriptDataViewRenderer::RenderSetItemProperties(wxRect& rect, wxDC* dc, int state)
 {
-	const auto& item_set = dynamic_cast<Landstalker::ScriptItemLoadEntry&>(*m_value);
+	const auto& item_set = dynamic_cast<const Landstalker::ScriptItemLoadEntry&>(*m_value);
 	std::wstring item_name = m_gd->GetStringData()->GetItemDisplayName(item_set.item);
 	wxFont font = dc->GetFont().Bold();
 	InsertRenderBubble(rect, dc, state, "SET ITEM", wxColour("DARK ORCHID"), LABEL_WIDTH, &font, wxWHITE);
@@ -298,7 +295,7 @@ bool ScriptDataViewRenderer::RenderSetItemProperties(wxRect& rect, wxDC* dc, int
 
 bool ScriptDataViewRenderer::RenderSetNumberProperties(wxRect& rect, wxDC* dc, int state)
 {
-	const auto& num_set = dynamic_cast<Landstalker::ScriptNumLoadEntry&>(*m_value);
+	const auto& num_set = dynamic_cast<const Landstalker::ScriptNumLoadEntry&>(*m_value);
 	wxFont font = dc->GetFont().Bold();
 	InsertRenderBubble(rect, dc, state, "SET NUMBER", wxColour("MAROON"), LABEL_WIDTH, &font, wxWHITE);
 	InsertRenderLabel(rect, dc, state, _("Number: "), COLUMN_WIDTH, &font);
@@ -322,7 +319,7 @@ bool ScriptDataViewRenderer::RenderGiveMoneyProperties(wxRect& rect, wxDC* dc, i
 
 bool ScriptDataViewRenderer::RenderSetFlagProperties(wxRect& rect, wxDC* dc, int state)
 {
-	const auto& flag_set = dynamic_cast<Landstalker::ScriptSetFlagEntry&>(*m_value);
+	const auto& flag_set = dynamic_cast<const Landstalker::ScriptSetFlagEntry&>(*m_value);
 	wxFont font = dc->GetFont().Bold();
 	InsertRenderBubble(rect, dc, state, "SET FLAG", wxColour("MEDIUM SPRING GREEN"), LABEL_WIDTH, &font, wxBLACK);
 	InsertRenderLabel(rect, dc, state, _("Flag: "), COLUMN_WIDTH, &font);
@@ -335,23 +332,25 @@ bool ScriptDataViewRenderer::RenderSetFlagProperties(wxRect& rect, wxDC* dc, int
 
 bool ScriptDataViewRenderer::RenderPlayBGMProperties(wxRect& rect, wxDC* dc, int state)
 {
-	const auto& bgm = dynamic_cast<Landstalker::ScriptPlayBgmEntry&>(*m_value);
+	const auto& bgm = dynamic_cast<const Landstalker::ScriptPlayBgmEntry&>(*m_value);
 	wxFont font = dc->GetFont().Bold();
 	InsertRenderBubble(rect, dc, state, "PLAY BGM", wxColour("LIGHT STEEL BLUE"), LABEL_WIDTH, &font, wxBLACK);
 	InsertRenderLabel(rect, dc, state, _("BGM: "), COLUMN_WIDTH, &font);
 	InsertRenderLabel(rect, dc, state, Landstalker::StrPrintf("%01d", bgm.bgm), 40);
-	if (bgm.bgm < Landstalker::ScriptPlayBgmEntry::BGMS.size() && Landstalker::Labels::Get(Landstalker::Labels::C_SOUNDS, Landstalker::ScriptPlayBgmEntry::BGMS.at(bgm.bgm)))
+	if (bgm.bgm < Landstalker::ScriptPlayBgmEntry::BGMS.size())
 	{
+		const auto id = Landstalker::ScriptPlayBgmEntry::BGMS[bgm.bgm];
+		const auto name = Landstalker::Labels::Get(Landstalker::Labels::C_SOUNDS, id);
 		font = dc->GetFont().Italic();
 		font.SetFamily(wxFONTFAMILY_TELETYPE);
-		InsertRenderLabel(rect, dc, state, *Landstalker::Labels::Get(Landstalker::Labels::C_SOUNDS, Landstalker::ScriptPlayBgmEntry::BGMS.at(bgm.bgm)), 40, &font);
+		InsertRenderLabel(rect, dc, state, name.value_or(L"Sound " + std::to_wstring(id)), 40, &font);
 	}
 	return false;
 }
 
 bool ScriptDataViewRenderer::RenderSetSpeakerProperties(wxRect& rect, wxDC* dc, int state)
 {
-	const auto& speaker = dynamic_cast<Landstalker::ScriptSetSpeakerEntry&>(*m_value);
+	const auto& speaker = dynamic_cast<const Landstalker::ScriptSetSpeakerEntry&>(*m_value);
 	wxFont font = dc->GetFont().Bold();
 	InsertRenderBubble(rect, dc, state, "SET CHARACTER", wxColour("DARK GREEN"), LABEL_WIDTH, &font, wxWHITE);
 	InsertRenderLabel(rect, dc, state, _("Character: "), COLUMN_WIDTH, &font);
@@ -362,7 +361,7 @@ bool ScriptDataViewRenderer::RenderSetSpeakerProperties(wxRect& rect, wxDC* dc, 
 
 bool ScriptDataViewRenderer::RenderSetGlobalSpeakerProperties(wxRect& rect, wxDC* dc, int state)
 {
-	const auto& speaker = dynamic_cast<Landstalker::ScriptSetGlobalSpeakerEntry&>(*m_value);
+	const auto& speaker = dynamic_cast<const Landstalker::ScriptSetGlobalSpeakerEntry&>(*m_value);
 	wxFont font = dc->GetFont().Bold();
 	InsertRenderBubble(rect, dc, state, "SET GLOBAL CHARACTER", wxColour("ORANGE"), LABEL_WIDTH, &font, wxBLACK);
 	InsertRenderLabel(rect, dc, state, _("Character: "), COLUMN_WIDTH, &font);
@@ -375,7 +374,7 @@ bool ScriptDataViewRenderer::RenderSetGlobalSpeakerProperties(wxRect& rect, wxDC
 
 bool ScriptDataViewRenderer::RenderLoadGlobalSpeakerProperties(wxRect& rect, wxDC* dc, int state)
 {
-	const auto& chr = dynamic_cast<Landstalker::ScriptGlobalCharLoadEntry&>(*m_value);
+	const auto& chr = dynamic_cast<const Landstalker::ScriptGlobalCharLoadEntry&>(*m_value);
 	wxFont font = dc->GetFont().Bold();
 	InsertRenderBubble(rect, dc, state, "LOAD GLOBAL CHARACTER", wxColour("GOLD"), LABEL_WIDTH, &font, wxBLACK);
 	InsertRenderLabel(rect, dc, state, _("Slot: "), COLUMN_WIDTH, &font);
@@ -395,61 +394,32 @@ bool ScriptDataViewRenderer::ActivateCell(const wxRect& /*cell*/, wxDataViewMode
 
 wxSize ScriptDataViewRenderer::GetSize() const
 {
-	// This width feeds GTK's own cell-area computation for BOTH Render()'s `rect` and, separately,
-	// the editor's placement (`labelRect` in CreateEditorCtrl()/StartEditing()) - the two share this
-	// exact same source, just queried at very different times. Render() re-queries it continuously,
-	// on every single paint, so it's always current. Editing-start queries it exactly *once*, at the
-	// instant a cell is double-clicked, and GTK freezes that one answer into the editor's placement
-	// for its whole lifetime - nothing re-queries it afterward, and we've independently confirmed
-	// (via SetSize()-forcing attempts that GTK always silently reverted) that nothing here can
-	// correct it after the fact either. Plain GetOwner()->GetWidth() (the "Value" column's own live,
-	// auto-fill (-1) width) can go transiently stale for that one-shot query: right after
-	// ClearColumns()/InsertColumn() (a file reload - see ScriptEditorCtrl::SetGameData()), the
-	// auto-fill column's width negotiation may not have settled yet at the moment a user's very next
-	// double-click queries it, baking a wrong width into that edit session for good.
-	//
-	// A single large fixed constant (tried first) removed the raciness but overcorrected: reporting
-	// a width far larger than the column's real content apparently makes GTK's editing placement try
-	// to accommodate the oversized "wanted" size by shifting the editor's left edge further left to
-	// fit more of it within the row, which is exactly the "shifted too far left" regression that
-	// produced. Cache the last *live* width actually observed instead, and only fall back to that
-	// cached value when the live query looks like it's mid-negotiation (implausibly small) - accurate
-	// in the normal (settled) case, since it keeps tracking the real live width every frame same as
-	// before, but stable across the one narrow race window that actually matters, without ever
-	// reporting a width wildly larger than what's really there.
-	static int s_lastKnownWidth = 800; // ScriptDataViewModel::InitControl()'s own SetMinWidth() floor
-	const int live_width = GetOwner()->GetWidth();
-	if (live_width > 200)
-	{
-		s_lastKnownWidth = live_width;
-	}
-	// Height was GetTextExtent(m_value->ToString(m_gd)).GetHeight()) - ToString() embeds the raw
-	// string content (e.g. ScriptStringEntry::ToString() appends the actual message text), and if
-	// that text contains embedded newlines, GetTextExtent() reports a multi-line height even though
-	// every Render*Properties() function only ever draws a single visual line (the preview text is
-	// truncated/clipped, never wrapped). Japanese message text apparently embeds newlines far more
-	// often than the other languages, so this was much more noticeable there specifically - the row
-	// grew tall enough that the "End" separator line (drawn at a fixed offset below the row) ended
-	// up well past where the actual single-line content was rendered. A fixed single-line probe
-	// keeps row height consistent with what's actually drawn, regardless of the value's own content.
-	return { s_lastKnownWidth, GetTextExtent("Xy").GetHeight() };
+	// GTK uses the reported cell width to place the floating editor. Keep this
+	// view's last settled width during transient column negotiation on reload.
+	const int width = GetOwner() ? GetOwner()->GetWidth() : 0;
+	if (width > 200) m_last_width = width;
+	return { m_last_width, GetTextExtent("Xy").GetHeight() };
+}
+
+const Landstalker::ScriptTableEntry* ScriptDataViewRenderer::Entry(long index) const
+{
+	if (index < 0 || !m_gd || !m_gd->GetScriptData() || !m_gd->GetStringData()) return nullptr;
+	const auto script = m_gd->GetScriptData()->GetScript();
+	if (!script || static_cast<std::size_t>(index) >= script->GetScriptLineCount()) return nullptr;
+	return &script->GetScriptLine(index);
 }
 
 bool ScriptDataViewRenderer::SetValue(const wxVariant& value)
 {
-	m_value = Landstalker::ScriptTableEntry::FromBytes(m_gd->GetScriptData()->GetScript()->GetScriptLine(static_cast<uint16_t>(value.GetLong())).ToBytes());
-	m_index = value.GetLong();
-	return true;
+	m_index = value.IsType("long") ? value.GetLong() : -1;
+	return Entry(m_index) != nullptr;
 }
 
 bool ScriptDataViewRenderer::GetValue(wxVariant& value) const
 {
-	if (m_value)
-	{
-		value = static_cast<long>(m_value->ToBytes());
-		return true;
-	}
-	return false;
+	if (!Entry(m_index)) return false;
+	value = m_index;
+	return true;
 }
 
 bool ScriptDataViewRenderer::HasEditorCtrl() const
@@ -459,9 +429,12 @@ bool ScriptDataViewRenderer::HasEditorCtrl() const
 
 wxWindow* ScriptDataViewRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelRect, const wxVariant& value)
 {
-	const auto& entry = m_gd->GetScriptData()->GetScript()->GetScriptLine(static_cast<uint16_t>(value.GetLong()));
-	const auto* model = static_cast<ScriptDataViewModel*>(GetOwner()->GetOwner()->GetModel());
-	wxWindow* editor = CreateScriptEntryEditor(parent, labelRect, entry, m_gd, model->IsSegment());
+	const auto* entry = value.IsType("long") ? Entry(value.GetLong()) : nullptr;
+	if (!entry || !GetOwner() || !GetOwner()->GetOwner()) return nullptr;
+	auto* model = dynamic_cast<ScriptDataViewModel*>(GetOwner()->GetOwner()->GetModel());
+	if (!model) return nullptr;
+	wxWindow* editor = CreateScriptEntryEditor(parent, labelRect, *entry, m_gd, model->IsSegment());
+	if (!editor) return nullptr;
 	BindDataViewEditorEscapeEnter(editor, this);
 
 	// GTK's own placement of this window starts some distance to the left of where the Index column
@@ -488,9 +461,11 @@ wxWindow* ScriptDataViewRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labe
 	if (index_column)
 	{
 		wxDataViewItem editing_item = m_editingItem;
-		editor->CallAfter([dvc, editing_item, index_column]()
+		editor->CallAfter([view = wxWeakRef<wxDataViewCtrl>(dvc), editor, editing_item, index_column]()
 		{
-			dvc->RefreshRect(dvc->GetItemRect(editing_item, index_column));
+			if (!view || view->IsBeingDeleted() || view->GetColumnCount() < 2 ||
+			    view->GetColumn(0) != index_column || view->GetColumn(1)->GetRenderer()->GetEditorCtrl() != editor) return;
+			view->RefreshRect(view->GetItemRect(editing_item, index_column), false);
 		});
 	}
 	return editor;
@@ -525,6 +500,10 @@ void ScriptDataViewRenderer::CancelEditing()
 
 bool ScriptDataViewRenderer::GetValueFromEditorCtrl(wxWindow* ctrl, wxVariant& value)
 {
-	value = static_cast<long>(static_cast<ScriptEntryEditorCtrl*>(ctrl)->GetValue()->ToBytes());
+	const auto* editor = dynamic_cast<ScriptEntryEditorCtrl*>(ctrl);
+	if (!editor) return false;
+	const auto entry = editor->GetValue();
+	if (!entry) return false;
+	value = static_cast<long>(entry->ToBytes());
 	return true;
 }

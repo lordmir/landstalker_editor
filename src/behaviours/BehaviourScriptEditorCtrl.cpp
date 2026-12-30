@@ -180,6 +180,11 @@ void BehaviourScriptEditorCtrl::ClearGameData()
 	RecreateModel();
 }
 
+void BehaviourScriptEditorCtrl::FinishEditing()
+{
+	if (auto* renderer = EditingRenderer()) renderer->FinishEditing();
+}
+
 void BehaviourScriptEditorCtrl::Open(int id)
 {
 	if (id < -1 || id >= Behaviours::MAX_SCRIPTS) return;
@@ -480,13 +485,13 @@ void BehaviourScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
 void BehaviourScriptEditorCtrl::AddRowAt(int row, bool below)
 {
 	const int insert_pos = below ? row + 1 : row;
-	if (auto* renderer = EditingRenderer()) renderer->FinishEditing();
+	FinishEditing();
 	if (m_model && m_model->AddRow(insert_pos)) SelectRow(insert_pos);
 }
 
 void BehaviourScriptEditorCtrl::DeleteRowAt(int row)
 {
-	if (auto* renderer = EditingRenderer()) renderer->FinishEditing();
+	FinishEditing();
 	if (!m_model || !m_model->DeleteRow(row)) return;
 	if (m_model->GetRowCount())
 	{
@@ -501,7 +506,7 @@ void BehaviourScriptEditorCtrl::DeleteRowAt(int row)
 
 void BehaviourScriptEditorCtrl::MoveRowAt(int row, int direction)
 {
-	if (auto* renderer = EditingRenderer()) renderer->FinishEditing();
+	FinishEditing();
 	const int other = row + direction;
 	if (m_model && row >= 0 && other >= 0 && m_model->SwapRows(row, other)) SelectRow(other);
 }

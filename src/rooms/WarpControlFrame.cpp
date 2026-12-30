@@ -13,6 +13,7 @@ WarpControlFrame::WarpControlFrame(RoomViewerFrame* parent, ImageList* imglst)
     : SelectionControlFrame(parent, imglst, true),
     m_rvf(parent)
 {
+    UseCompactButtons();
 }
 
 void WarpControlFrame::SetWarps(const std::vector<Landstalker::WarpList::Warp>& warps)

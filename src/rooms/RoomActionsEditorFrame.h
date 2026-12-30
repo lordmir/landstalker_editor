@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 #include <wx/aui/aui.h>
 
@@ -32,7 +33,7 @@ public:
 private:
 	void BuildUI();
 	void RefreshList();
-	void RefreshRow(long row);
+	void SelectLabel(const std::string& label);
 	void ShowRow(long row);
 	void CommitCurrentEdit();
 	void UpdateButtons();
@@ -48,6 +49,7 @@ private:
 	wxButton* m_add = nullptr;
 	wxButton* m_remove = nullptr;
 
+	std::vector<std::string> m_labels;
 	long m_current_row = -1;
 	std::string m_current_label;
 };

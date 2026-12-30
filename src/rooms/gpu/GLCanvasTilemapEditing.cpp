@@ -1,10 +1,10 @@
 #include <rooms/gpu/GLCanvas.h>
+#include <rooms/gpu/HeightmapEditing.h>
 #include <rooms/gpu/RoomProjection.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <deque>
 #include <map>
 #include <set>
 #include <utility>
@@ -66,7 +66,6 @@ void GLCanvas::BeginLayerSelectionDrag(int x, int y, bool add_to_selection, bool
     m_background_selected_x = x;
     m_background_selected_y = y;
     UpdateLayerSelectionDrag(x, y);
-    NotifyLayerBlockSelected();
 }
 
 void GLCanvas::UpdateLayerSelectionDrag(int x, int y) {
@@ -75,8 +74,8 @@ void GLCanvas::UpdateLayerSelectionDrag(int x, int y) {
         return;
     }
 
-    const int width = m_mapRenderer.GetRoomWidth();
-    const int height = m_mapRenderer.GetRoomHeight();
+    const int width = map->GetWidth();
+    const int height = map->GetHeight();
     if (width <= 0 || height <= 0) {
         return;
     }
@@ -129,7 +128,8 @@ void GLCanvas::UpdateLayerSelectionDrag(int x, int y) {
     }
 
     if (m_layer_selected_cells.empty()) {
-        ClearEditSelection();
+        // Preserve the drag base so shrinking a subtraction restores cells.
+        m_background_has_selection = false;
         return;
     }
 
@@ -148,6 +148,7 @@ void GLCanvas::FinishLayerSelectionDrag() {
     m_layer_selection_subtract = false;
     m_layer_selection_parallelogram = false;
     m_layer_selection_drag_base.clear();
+    NotifyHeightmapTargetChanged();
     NotifyLayerBlockSelected();
 }
 
@@ -169,8 +170,8 @@ void GLCanvas::BeginLayerSelectionMoveDrag(int x, int y) {
     m_layer_selection_move_values.clear();
 
     Tilemap3D::Layer layer = CurrentEditLayer();
-    const int width = m_mapRenderer.GetRoomWidth();
-    const int height = m_mapRenderer.GetRoomHeight();
+    const int width = map->GetWidth();
+    const int height = map->GetHeight();
     for (const auto& cell : m_layer_selected_cells) {
         int cell_x = cell.first;
         int cell_y = cell.second;
@@ -198,8 +199,8 @@ void GLCanvas::UpdateLayerSelectionMoveDrag(int x, int y) {
     int min_dy = 0;
     int max_dy = 0;
     bool first = true;
-    const int width = m_mapRenderer.GetRoomWidth();
-    const int height = m_mapRenderer.GetRoomHeight();
+    const int width = map->GetWidth();
+    const int height = map->GetHeight();
     for (const auto& cell : m_layer_selected_cells) {
         int cell_min_dx = -cell.first;
         int cell_max_dx = width - 1 - cell.first;
@@ -219,6 +220,10 @@ void GLCanvas::UpdateLayerSelectionMoveDrag(int x, int y) {
         }
     }
 
+    if (first || min_dx > max_dx || min_dy > max_dy) {
+        CancelLayerGesture();
+        return;
+    }
     m_layer_selection_move_delta_x = std::clamp(dx, min_dx, max_dx);
     m_layer_selection_move_delta_y = std::clamp(dy, min_dy, max_dy);
 }
@@ -237,31 +242,29 @@ void GLCanvas::CommitLayerSelectionMoveDrag() {
         return;
     }
 
-    CaptureUndoState();
-
-    Tilemap3D::Layer layer = CurrentEditLayer();
-    const int width = m_mapRenderer.GetRoomWidth();
+    const int width = map->GetWidth();
+    const int height = map->GetHeight();
+    std::map<std::pair<int, int>, uint16_t> changes;
+    std::set<std::pair<int, int>> moved_selection;
     for (const auto& source : m_layer_selection_move_values) {
         int x = source.first.first;
         int y = source.first.second;
-        int block_index = y * width + x;
-        map->SetBlock(0, static_cast<uint16_t>(block_index), layer);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetBlock(0, static_cast<uint16_t>(block_index), layer);
+        if (x < 0 || y < 0 || x >= width || y >= height ||
+            x + dx < 0 || y + dy < 0 || x + dx >= width || y + dy >= height) {
+            CancelLayerSelectionMoveDrag();
+            return;
         }
+        changes[source.first] = 0;
     }
-
-    std::set<std::pair<int, int>> moved_selection;
     for (const auto& source : m_layer_selection_move_values) {
-        int x = source.first.first + dx;
-        int y = source.first.second + dy;
-        int block_index = y * width + x;
-        map->SetBlock(source.second, static_cast<uint16_t>(block_index), layer);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetBlock(source.second, static_cast<uint16_t>(block_index), layer);
-        }
-        moved_selection.insert({x, y});
+        auto dest = std::make_pair(source.first.first + dx, source.first.second + dy);
+        changes[dest] = source.second;
+        moved_selection.insert(dest);
     }
+    for (const auto& [point, block] : changes) {
+        WriteLayerBlock(*map, point.first, point.second, block);
+    }
+    CommitLayerDrawStroke();
 
     m_layer_selected_cells = std::move(moved_selection);
     m_layer_selection_anchor_x += dx;
@@ -275,7 +278,6 @@ void GLCanvas::CommitLayerSelectionMoveDrag() {
     m_layer_selection_move_anchor_y = -1;
     m_layer_selection_move_delta_x = 0;
     m_layer_selection_move_delta_y = 0;
-    ReloadCurrentRoomMapView();
     NotifyLayerBlockSelected();
 }
 
@@ -521,6 +523,11 @@ void GLCanvas::UpdateLayerLineDrag(int x, int y, bool shift_down, bool alt_down)
         return;
     }
 
+    // Captured drags can extend far outside the window. Bound temporary
+    // shape storage even at minimum zoom.
+    const int extent = 2 * std::max(map->GetWidth(), map->GetHeight());
+    x = std::clamp(x, -extent, extent * 2);
+    y = std::clamp(y, -extent, extent * 2);
     std::pair<int, int> end{x, y};
     if (m_drawing_tool == DrawingTool::Line) {
         end = shift_down ? end : SnapLayerLineEnd(m_layer_line_start_x, m_layer_line_start_y, x, y);
@@ -538,8 +545,6 @@ void GLCanvas::UpdateLayerLineDrag(int x, int y, bool shift_down, bool alt_down)
     int end_x = end.first;
     int end_y = end.second;
 
-    m_layer_line_end_x = end_x;
-    m_layer_line_end_y = end_y;
     switch (m_drawing_tool) {
         case DrawingTool::FilledRect:
             m_layer_line_preview_cells = alt_down ?
@@ -575,21 +580,12 @@ void GLCanvas::CommitLayerLineDrag() {
         return;
     }
 
-    bool changed = false;
-    for (const auto& cell : m_layer_line_preview_cells) {
-        changed = PasteBackgroundBlockAt(cell.first, cell.second, true) || changed;
+    if (auto map = CurrentRoomMap()) {
+        for (const auto& [x, y] : m_layer_line_preview_cells)
+            WriteLayerBlock(*map, x, y, m_background_clipboard_block_id);
     }
-    m_layer_dragging_line = false;
-    m_layer_line_preview_cells.clear();
-    m_layer_line_start_x = -1;
-    m_layer_line_start_y = -1;
-    m_layer_line_end_x = -1;
-    m_layer_line_end_y = -1;
-    if (changed) {
-        CommitLayerDrawStroke();
-    } else {
-        m_layer_draw_dirty = false;
-    }
+    CancelLayerLineDrag();
+    CommitLayerDrawStroke();
 }
 
 void GLCanvas::CancelLayerLineDrag() {
@@ -597,8 +593,6 @@ void GLCanvas::CancelLayerLineDrag() {
     m_layer_line_preview_cells.clear();
     m_layer_line_start_x = -1;
     m_layer_line_start_y = -1;
-    m_layer_line_end_x = -1;
-    m_layer_line_end_y = -1;
     m_layer_draw_dirty = false;
 }
 
@@ -621,7 +615,6 @@ void GLCanvas::BeginHeightmapSelectionDrag(int x, int y, bool add_to_selection, 
     m_background_selected_x = x;
     m_background_selected_y = y;
     UpdateHeightmapSelectionDrag(x, y);
-    NotifyHeightmapTargetChanged();
 }
 
 void GLCanvas::UpdateHeightmapSelectionDrag(int x, int y) {
@@ -657,7 +650,8 @@ void GLCanvas::UpdateHeightmapSelectionDrag(int x, int y) {
     }
 
     if (m_heightmap_selected_cells.empty()) {
-        ClearEditSelection();
+        // Keep the drag base, so reducing a subtraction can restore cells.
+        m_background_has_selection = false;
         return;
     }
 
@@ -665,6 +659,10 @@ void GLCanvas::UpdateHeightmapSelectionDrag(int x, int y) {
         const auto& primary = *m_heightmap_selected_cells.begin();
         m_heightmap_selection_anchor_x = primary.first;
         m_heightmap_selection_anchor_y = primary.second;
+    }
+    if (!IsHeightmapCellSelected(m_background_selected_x, m_background_selected_y)) {
+        m_background_selected_x = m_heightmap_selection_anchor_x;
+        m_background_selected_y = m_heightmap_selection_anchor_y;
     }
 }
 
@@ -692,7 +690,6 @@ void GLCanvas::BeginHeightmapSelectionMoveDrag(int x, int y) {
     m_heightmap_selection_move_delta_x = 0;
     m_heightmap_selection_move_delta_y = 0;
     m_heightmap_selection_move_values.clear();
-    m_heightmap_line_preview_cells.clear();
 
     for (const auto& cell : m_heightmap_selected_cells) {
         int cell_x = cell.first;
@@ -701,7 +698,6 @@ void GLCanvas::BeginHeightmapSelectionMoveDrag(int x, int y) {
             continue;
         }
         m_heightmap_selection_move_values[cell] = map->GetHeightmapCell({cell_x, cell_y});
-        m_heightmap_line_preview_cells.push_back(cell);
     }
 }
 
@@ -739,15 +735,12 @@ void GLCanvas::UpdateHeightmapSelectionMoveDrag(int x, int y) {
         }
     }
 
+    if (first || min_dx > max_dx || min_dy > max_dy) {
+        EndHeightmapGesture();
+        return;
+    }
     m_heightmap_selection_move_delta_x = std::clamp(dx, min_dx, max_dx);
     m_heightmap_selection_move_delta_y = std::clamp(dy, min_dy, max_dy);
-    m_heightmap_line_preview_cells.clear();
-    for (const auto& cell : m_heightmap_selected_cells) {
-        m_heightmap_line_preview_cells.push_back({
-            cell.first + m_heightmap_selection_move_delta_x,
-            cell.second + m_heightmap_selection_move_delta_y
-        });
-    }
 }
 
 void GLCanvas::CommitHeightmapSelectionMoveDrag() {
@@ -764,27 +757,22 @@ void GLCanvas::CommitHeightmapSelectionMoveDrag() {
         return;
     }
 
-    CaptureUndoState();
-
-    for (const auto& source : m_heightmap_selection_move_values) {
-        int x = source.first.first;
-        int y = source.first.second;
-        map->SetHeightmapCell({x, y}, kClearedHeightmapCell);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetHeightmapCell({x, y}, kClearedHeightmapCell);
-        }
-    }
-
     std::set<std::pair<int, int>> moved_selection;
-    for (const auto& source : m_heightmap_selection_move_values) {
-        int x = source.first.first + dx;
-        int y = source.first.second + dy;
-        map->SetHeightmapCell({x, y}, source.second);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetHeightmapCell({x, y}, source.second);
+    for (const auto& [source, value] : m_heightmap_selection_move_values) {
+        const int x = source.first + dx;
+        const int y = source.second + dy;
+        if (x < 0 || y < 0 || x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight()) {
+            CancelHeightmapSelectionMoveDrag();
+            return;
         }
-        moved_selection.insert({x, y});
+        moved_selection.emplace(x, y);
     }
+    for (const auto& [source, value] : m_heightmap_selection_move_values) {
+        if (!moved_selection.count(source))
+            WriteHeightmapCell(*map, source.first, source.second, kClearedHeightmapCell);
+    }
+    for (const auto& [source, value] : m_heightmap_selection_move_values)
+        WriteHeightmapCell(*map, source.first + dx, source.second + dy, value);
 
     m_heightmap_selected_cells = std::move(moved_selection);
     if (!m_heightmap_selected_cells.empty()) {
@@ -802,15 +790,8 @@ void GLCanvas::CommitHeightmapSelectionMoveDrag() {
         m_background_has_selection = true;
     }
 
-    m_heightmap_dragging_selection_move = false;
-    m_heightmap_selection_move_values.clear();
-    m_heightmap_line_preview_cells.clear();
-    m_heightmap_selection_move_delta_x = 0;
-    m_heightmap_selection_move_delta_y = 0;
-    ReloadCurrentRoomMapView();
-    RefreshObjectPlacementsFromHeightmap();
-    NotifyHeightmapChanged(false);
-    NotifyHeightmapTargetChanged();
+    CancelHeightmapSelectionMoveDrag();
+    CommitHeightmapDrawStroke();
 }
 
 void GLCanvas::CancelHeightmapSelectionMoveDrag() {
@@ -820,7 +801,6 @@ void GLCanvas::CancelHeightmapSelectionMoveDrag() {
     m_heightmap_selection_move_delta_x = 0;
     m_heightmap_selection_move_delta_y = 0;
     m_heightmap_selection_move_values.clear();
-    m_heightmap_line_preview_cells.clear();
 }
 
 bool GLCanvas::IsHeightmapBrushTool() const {
@@ -939,50 +919,13 @@ std::vector<std::pair<int, int>> GLCanvas::BuildHeightmapCircleCells(int start_x
     return cells;
 }
 
-std::vector<std::pair<int, int>> GLCanvas::BuildHeightmapFloodFillCells(int x, int y) const {
-    std::vector<std::pair<int, int>> cells;
-    auto map = CurrentRoomMap();
-    if (!map || x < 0 || y < 0 || x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight()) {
-        return cells;
-    }
-
-    uint16_t target = map->GetHeightmapCell({x, y});
-    std::set<std::pair<int, int>> visited;
-    std::deque<std::pair<int, int>> queue;
-    queue.push_back({x, y});
-    visited.insert({x, y});
-
-    while (!queue.empty()) {
-        auto cell = queue.front();
-        queue.pop_front();
-        cells.push_back(cell);
-
-        static constexpr std::array<std::pair<int, int>, 4> kNeighbors = {{
-            {-1, 0}, {1, 0}, {0, -1}, {0, 1}
-        }};
-        for (const auto& delta : kNeighbors) {
-            int nx = cell.first + delta.first;
-            int ny = cell.second + delta.second;
-            std::pair<int, int> next{nx, ny};
-            if (nx < 0 || ny < 0 || nx >= map->GetHeightmapWidth() || ny >= map->GetHeightmapHeight() ||
-                visited.find(next) != visited.end() ||
-                map->GetHeightmapCell({nx, ny}) != target) {
-                continue;
-            }
-            visited.insert(next);
-            queue.push_back(next);
-        }
-    }
-
-    return cells;
-}
-
 std::map<std::pair<int, int>, uint16_t> GLCanvas::BuildHeightmapStampCells(int x, int y) const {
     std::map<std::pair<int, int>, uint16_t> cells;
     auto map = CurrentRoomMap();
     int primary_x = PrimaryHeightmapCellX();
     int primary_y = PrimaryHeightmapCellY();
-    if (!map || primary_x < 0 || primary_y < 0) {
+    if (!map || x < 0 || y < 0 || x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight() ||
+        primary_x < 0 || primary_y < 0) {
         return cells;
     }
 
@@ -1011,42 +954,18 @@ void GLCanvas::ApplyHeightmapStampAt(int x, int y) {
         return;
     }
 
-    bool changed = false;
-    for (const auto& cell : BuildHeightmapStampCells(x, y)) {
-        int target_x = cell.first.first;
-        int target_y = cell.first.second;
-        if (map->GetHeightmapCell({target_x, target_y}) == cell.second) {
-            continue;
-        }
-        if (!changed) {
-            CaptureUndoState();
-        }
-        map->SetHeightmapCell({target_x, target_y}, cell.second);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetHeightmapCell({target_x, target_y}, cell.second);
-        }
-        changed = true;
+    for (const auto& [source, value] : m_heightmap_stamp_source) {
+        WriteHeightmapCell(*map, source.first + x - m_heightmap_selection_anchor_x,
+                           source.second + y - m_heightmap_selection_anchor_y, value);
     }
-
-    if (!changed) {
-        return;
-    }
-    m_heightmap_draw_dirty = true;
-    CommitHeightmapDrawStroke();
 }
 
 void GLCanvas::ApplyHeightmapFloodFillAt(int x, int y) {
-    if (!m_heightmap_clipboard_valid) {
-        return;
-    }
-
-    bool changed = false;
-    for (const auto& cell : BuildHeightmapFloodFillCells(x, y)) {
-        changed = PasteHeightmapCellAt(cell.first, cell.second, true) || changed;
-    }
-    if (changed) {
-        CommitHeightmapDrawStroke();
-    }
+    auto map = CurrentRoomMap();
+    if (!map || !m_heightmap_clipboard_valid) return;
+    for (const auto& [cx, cy] : HeightmapEditing::FloodFillCells(*map, x, y, m_heightmap_clipboard_cell))
+        WriteHeightmapCell(*map, cx, cy, m_heightmap_clipboard_cell);
+    CommitHeightmapDrawStroke();
 }
 
 void GLCanvas::BeginHeightmapLineDrag(int x, int y, bool shift_down) {
@@ -1063,6 +982,10 @@ void GLCanvas::UpdateHeightmapLineDrag(int x, int y, bool shift_down) {
         return;
     }
 
+    // Captured mouse coordinates can be far outside the grid.
+    const int extent = 2 * std::max(map->GetHeightmapWidth(), map->GetHeightmapHeight());
+    x = std::clamp(x, -extent, extent * 2);
+    y = std::clamp(y, -extent, extent * 2);
     std::pair<int, int> end{x, y};
     if (m_drawing_tool == DrawingTool::Line) {
         end = shift_down ? end : SnapHeightmapLineEnd(m_heightmap_line_start_x, m_heightmap_line_start_y, x, y);
@@ -1079,8 +1002,6 @@ void GLCanvas::UpdateHeightmapLineDrag(int x, int y, bool shift_down) {
     }
     auto [end_x, end_y] = end;
 
-    m_heightmap_line_end_x = end_x;
-    m_heightmap_line_end_y = end_y;
     switch (m_drawing_tool) {
         case DrawingTool::FilledRect:
             m_heightmap_line_preview_cells = BuildHeightmapRectCells(m_heightmap_line_start_x, m_heightmap_line_start_y, end_x, end_y, true);
@@ -1102,35 +1023,17 @@ void GLCanvas::UpdateHeightmapLineDrag(int x, int y, bool shift_down) {
 
 void GLCanvas::CommitHeightmapLineDrag() {
     if (!m_heightmap_dragging_line || !m_heightmap_clipboard_valid) {
-        CancelHeightmapLineDrag();
+        EndHeightmapGesture();
         return;
     }
 
-    bool changed = false;
-    for (const auto& cell : m_heightmap_line_preview_cells) {
-        changed = PasteHeightmapCellAt(cell.first, cell.second, true) || changed;
+    if (auto map = CurrentRoomMap()) {
+        for (const auto& [x, y] : m_heightmap_line_preview_cells)
+            WriteHeightmapCell(*map, x, y, m_heightmap_clipboard_cell);
     }
     m_heightmap_dragging_line = false;
     m_heightmap_line_preview_cells.clear();
-    m_heightmap_line_start_x = -1;
-    m_heightmap_line_start_y = -1;
-    m_heightmap_line_end_x = -1;
-    m_heightmap_line_end_y = -1;
-    if (changed) {
-        CommitHeightmapDrawStroke();
-    } else {
-        m_heightmap_draw_dirty = false;
-    }
-}
-
-void GLCanvas::CancelHeightmapLineDrag() {
-    m_heightmap_dragging_line = false;
-    m_heightmap_line_preview_cells.clear();
-    m_heightmap_line_start_x = -1;
-    m_heightmap_line_start_y = -1;
-    m_heightmap_line_end_x = -1;
-    m_heightmap_line_end_y = -1;
-    m_heightmap_draw_dirty = false;
+    CommitHeightmapDrawStroke();
 }
 
 void GLCanvas::ClampBackgroundSelection() {
@@ -1154,6 +1057,22 @@ void GLCanvas::ClampBackgroundSelection() {
     m_background_selected_y = std::clamp(m_background_selected_y, 0, height - 1);
     m_heightmap_selection_anchor_x = std::clamp(m_heightmap_selection_anchor_x, 0, width - 1);
     m_heightmap_selection_anchor_y = std::clamp(m_heightmap_selection_anchor_y, 0, height - 1);
+    if (IsLayerEditMode()) {
+        for (auto it = m_layer_selected_cells.begin(); it != m_layer_selected_cells.end();) {
+            if (it->first < 0 || it->second < 0 || it->first >= width || it->second >= height)
+                it = m_layer_selected_cells.erase(it);
+            else ++it;
+        }
+        m_background_has_selection = !m_layer_selected_cells.empty();
+        if (!m_background_has_selection) return;
+        if (!IsLayerCellSelected(m_background_selected_x, m_background_selected_y)) {
+            m_background_selected_x = m_layer_selected_cells.begin()->first;
+            m_background_selected_y = m_layer_selected_cells.begin()->second;
+        }
+        m_layer_selection_anchor_x = m_background_selected_x;
+        m_layer_selection_anchor_y = m_background_selected_y;
+        return;
+    }
     if (IsHeightmapEditMode() && map) {
         for (auto it = m_heightmap_selected_cells.begin(); it != m_heightmap_selected_cells.end(); ) {
             if (it->first < 0 || it->second < 0 || it->first >= width || it->second >= height) {
@@ -1163,7 +1082,16 @@ void GLCanvas::ClampBackgroundSelection() {
             }
         }
         if (m_heightmap_selected_cells.empty()) {
-            m_heightmap_selected_cells.insert({m_heightmap_selection_anchor_x, m_heightmap_selection_anchor_y});
+            m_background_has_selection = false;
+            return;
+        }
+        if (!IsHeightmapCellSelected(m_heightmap_selection_anchor_x, m_heightmap_selection_anchor_y)) {
+            m_heightmap_selection_anchor_x = m_heightmap_selected_cells.begin()->first;
+            m_heightmap_selection_anchor_y = m_heightmap_selected_cells.begin()->second;
+        }
+        if (!IsHeightmapCellSelected(m_background_selected_x, m_background_selected_y)) {
+            m_background_selected_x = m_heightmap_selection_anchor_x;
+            m_background_selected_y = m_heightmap_selection_anchor_y;
         }
     }
     m_background_has_selection = true;
@@ -1208,15 +1136,13 @@ void GLCanvas::MoveBackgroundSelection(int dx, int dy) {
     // Route through SetSelectedCell so the highlighted cell set follows the move
     // in both layer and heightmap modes, not just the primary index.
     SetSelectedCell(base_x + dx, base_y + dy);
-    if (IsHeightmapEditMode()) {
-        NotifyHeightmapTargetChanged();
-    }
+    NotifyHeightmapTargetChanged();
     NotifyLayerBlockSelected();
 }
 
 std::shared_ptr<Tilemap3D> GLCanvas::CurrentRoomMap() const {
     auto rd = m_gd ? m_gd->GetRoomData() : nullptr;
-    if (!rd) {
+    if (!rd || m_current_room >= rd->GetRoomCount() || !rd->GetRoom(m_current_room)) {
         return nullptr;
     }
     auto map_entry = rd->GetMapForRoom(m_current_room);
@@ -1227,10 +1153,11 @@ int GLCanvas::SelectedBackgroundBlockIndex() const {
     if (!m_background_has_selection || m_background_selected_x < 0 || m_background_selected_y < 0) {
         return -1;
     }
-    if (m_background_selected_x >= m_mapRenderer.GetRoomWidth() || m_background_selected_y >= m_mapRenderer.GetRoomHeight()) {
+    auto map = CurrentRoomMap();
+    if (!map || m_background_selected_x >= map->GetWidth() || m_background_selected_y >= map->GetHeight()) {
         return -1;
     }
-    return m_background_selected_y * m_mapRenderer.GetRoomWidth() + m_background_selected_x;
+    return m_background_selected_y * map->GetWidth() + m_background_selected_x;
 }
 
 int GLCanvas::SelectedHeightmapCellX() const {
@@ -1290,17 +1217,7 @@ uint8_t HeightmapCellProps(uint16_t value) {
     return static_cast<uint8_t>((value >> 12) & 0x0F);
 }
 
-uint16_t WithHeightmapCellType(uint16_t value, uint8_t type) {
-    return static_cast<uint16_t>((value & 0xFF00) | type);
-}
 
-uint16_t WithHeightmapCellHeight(uint16_t value, uint8_t height) {
-    return static_cast<uint16_t>((value & 0xF0FF) | ((height & 0x0F) << 8));
-}
-
-uint16_t WithHeightmapCellProps(uint16_t value, uint8_t props) {
-    return static_cast<uint16_t>((value & 0x0FFF) | ((props & 0x0F) << 12));
-}
 }
 
 uint16_t GLCanvas::SelectedHeightmapCellValue() const {
@@ -1317,11 +1234,11 @@ uint16_t GLCanvas::SelectedHeightmapCellValue() const {
 }
 
 bool GLCanvas::HasSelectedLayerCell() const {
-    return !m_layer_selected_cells.empty() && SelectedBackgroundBlockIndex() >= 0;
+    return IsLayerEditMode() && IsLayerCellSelected(m_background_selected_x, m_background_selected_y) && SelectedBackgroundBlockIndex() >= 0;
 }
 
 bool GLCanvas::HasSelectedHeightmapCell() const {
-    return !m_heightmap_selected_cells.empty() && PrimaryHeightmapCellX() >= 0 && PrimaryHeightmapCellY() >= 0;
+    return IsHeightmapEditMode() && IsHeightmapCellSelected(PrimaryHeightmapCellX(), PrimaryHeightmapCellY());
 }
 
 bool GLCanvas::HasHeightmapEditTarget() const {
@@ -1374,6 +1291,16 @@ bool GLCanvas::CanDecreaseSelectedHeightmapHeight() const {
     return false;
 }
 
+bool GLCanvas::CanInsertSelectedTilemapRow() const {
+    auto map = CurrentRoomMap();
+    return HasSelectedLayerCell() && map && map->GetWidth() < 64;
+}
+
+bool GLCanvas::CanInsertSelectedTilemapColumn() const {
+    auto map = CurrentRoomMap();
+    return HasSelectedLayerCell() && map && map->GetHeight() < 64;
+}
+
 bool GLCanvas::CanDeleteSelectedTilemapRow() const {
     auto map = CurrentRoomMap();
     return HasSelectedLayerCell() && map && map->GetWidth() > 1;
@@ -1401,169 +1328,34 @@ bool GLCanvas::IsSelectedHeightmapRaftTrack() const {
 }
 
 void GLCanvas::SetSelectedHeightmapType(uint8_t type) {
-    if (IsHeightmapBrushTool()) {
-        if (m_heightmap_clipboard_valid) {
-            m_heightmap_clipboard_cell = WithHeightmapCellType(m_heightmap_clipboard_cell, type);
-            NotifyHeightmapTargetChanged();
-            Refresh();
-        }
-        return;
-    }
-    auto map = CurrentRoomMap();
-    int x = PrimaryHeightmapCellX();
-    int y = PrimaryHeightmapCellY();
-    if (!map || x < 0 || y < 0) return;
-    CaptureUndoState();
-    map->SetCellType({x, y}, type);
-    ApplyPrimaryHeightmapTypeToSelection();
-    UpdateHeightmapClipboardFromSelectedCell();
-    ReloadCurrentRoomMapView();
-    NotifyHeightmapChanged(false);
-    NotifyHeightmapTargetChanged();
-    Refresh();
+    EditHeightmapFields(type, 0x00ff);
 }
 
 void GLCanvas::ToggleSelectedHeightmapPlayerPassable() {
-    if (IsHeightmapBrushTool()) {
-        if (m_heightmap_clipboard_valid) {
-            uint8_t props = HeightmapCellProps(m_heightmap_clipboard_cell);
-            m_heightmap_clipboard_cell = WithHeightmapCellProps(m_heightmap_clipboard_cell, IsSelectedHeightmapPlayerPassable() ? (props | 0x04) : (props & ~0x04));
-            NotifyHeightmapTargetChanged();
-            Refresh();
-        }
-        return;
-    }
-    auto map = CurrentRoomMap();
-    int x = PrimaryHeightmapCellX();
-    int y = PrimaryHeightmapCellY();
-    if (!map || x < 0 || y < 0) return;
-    CaptureUndoState();
-    uint8_t props = map->GetCellProps({x, y});
-    map->SetCellProps({x, y}, IsSelectedHeightmapPlayerPassable() ? (props | 0x04) : (props & ~0x04));
-    ApplyPrimaryHeightmapPropsToSelection();
-    UpdateHeightmapClipboardFromSelectedCell();
-    ReloadCurrentRoomMapView();
-    RefreshObjectPlacementsFromHeightmap();
-    NotifyHeightmapChanged(false);
-    NotifyHeightmapTargetChanged();
-    Refresh();
+    EditHeightmapFields(SelectedHeightmapCellValue() ^ 0x4000, 0x4000);
 }
 
 void GLCanvas::ToggleSelectedHeightmapNpcPassable() {
-    if (IsHeightmapBrushTool()) {
-        if (m_heightmap_clipboard_valid) {
-            uint8_t props = HeightmapCellProps(m_heightmap_clipboard_cell);
-            m_heightmap_clipboard_cell = WithHeightmapCellProps(m_heightmap_clipboard_cell, IsSelectedHeightmapNpcPassable() ? (props | 0x02) : (props & ~0x02));
-            NotifyHeightmapTargetChanged();
-            Refresh();
-        }
-        return;
-    }
-    auto map = CurrentRoomMap();
-    int x = PrimaryHeightmapCellX();
-    int y = PrimaryHeightmapCellY();
-    if (!map || x < 0 || y < 0) return;
-    CaptureUndoState();
-    uint8_t props = map->GetCellProps({x, y});
-    map->SetCellProps({x, y}, IsSelectedHeightmapNpcPassable() ? (props | 0x02) : (props & ~0x02));
-    ApplyPrimaryHeightmapPropsToSelection();
-    UpdateHeightmapClipboardFromSelectedCell();
-    ReloadCurrentRoomMapView();
-    RefreshObjectPlacementsFromHeightmap();
-    NotifyHeightmapChanged(false);
-    NotifyHeightmapTargetChanged();
-    Refresh();
+    EditHeightmapFields(SelectedHeightmapCellValue() ^ 0x2000, 0x2000);
 }
 
 void GLCanvas::ToggleSelectedHeightmapRaftTrack() {
-    if (IsHeightmapBrushTool()) {
-        if (m_heightmap_clipboard_valid) {
-            uint8_t props = HeightmapCellProps(m_heightmap_clipboard_cell);
-            m_heightmap_clipboard_cell = WithHeightmapCellProps(m_heightmap_clipboard_cell, IsSelectedHeightmapRaftTrack() ? (props | 0x01) : (props & ~0x01));
-            NotifyHeightmapTargetChanged();
-            Refresh();
-        }
-        return;
-    }
-    auto map = CurrentRoomMap();
-    int x = PrimaryHeightmapCellX();
-    int y = PrimaryHeightmapCellY();
-    if (!map || x < 0 || y < 0) return;
-    CaptureUndoState();
-    uint8_t props = map->GetCellProps({x, y});
-    map->SetCellProps({x, y}, IsSelectedHeightmapRaftTrack() ? (props | 0x01) : (props & ~0x01));
-    ApplyPrimaryHeightmapPropsToSelection();
-    UpdateHeightmapClipboardFromSelectedCell();
-    ReloadCurrentRoomMapView();
-    RefreshObjectPlacementsFromHeightmap();
-    NotifyHeightmapChanged(false);
-    NotifyHeightmapTargetChanged();
-    Refresh();
+    EditHeightmapFields(SelectedHeightmapCellValue() ^ 0x1000, 0x1000);
 }
 
 void GLCanvas::AdjustSelectedHeightmapHeight(int delta) {
-    if (IsHeightmapBrushTool()) {
-        if (m_heightmap_clipboard_valid) {
-            int height = std::clamp(static_cast<int>(HeightmapCellHeight(m_heightmap_clipboard_cell)) + delta, 0, 15);
-            m_heightmap_clipboard_cell = WithHeightmapCellHeight(m_heightmap_clipboard_cell, static_cast<uint8_t>(height));
-            NotifyHeightmapTargetChanged();
-            Refresh();
-        }
-        return;
-    }
-    auto map = CurrentRoomMap();
-    int x = PrimaryHeightmapCellX();
-    int y = PrimaryHeightmapCellY();
-    if (!map || x < 0 || y < 0) return;
-    CaptureUndoState();
-    int height = std::clamp(static_cast<int>(map->GetHeight({x, y})) + delta, 0, 15);
-    map->SetHeight({x, y}, static_cast<uint8_t>(height));
-    ApplyPrimaryHeightmapHeightToSelection();
-    UpdateHeightmapClipboardFromSelectedCell();
-    ReloadCurrentRoomMapView();
-    RefreshObjectPlacementsFromHeightmap();
-    NotifyHeightmapChanged(false);
-    NotifyHeightmapTargetChanged();
-    Refresh();
+    const int height = HeightmapCellHeight(SelectedHeightmapCellValue());
+    EditHeightmapFields(static_cast<uint16_t>(std::clamp(height + delta, 0, 15) << 8), 0x0f00);
 }
 
 void GLCanvas::ClearSelectedHeightmapCells() {
-    if (!HasSelectedHeightmapCell()) {
-        return;
-    }
-
+    if (!HasSelectedHeightmapCell()) return;
     auto map = CurrentRoomMap();
-    if (!map) {
-        return;
-    }
-
-    bool changed = false;
-    for (const auto& cell : m_heightmap_selected_cells) {
-        int x = cell.first;
-        int y = cell.second;
-        if (x < 0 || y < 0 || x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight() ||
-            map->GetHeightmapCell({x, y}) == kClearedHeightmapCell) {
-            continue;
-        }
-        if (!changed) {
-            CaptureUndoState();
-        }
-        map->SetHeightmapCell({x, y}, kClearedHeightmapCell);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetHeightmapCell({x, y}, kClearedHeightmapCell);
-        }
-        changed = true;
-    }
-
-    if (!changed) {
-        return;
-    }
-    UpdateHeightmapClipboardFromSelectedCell();
-    ReloadCurrentRoomMapView();
-    RefreshObjectPlacementsFromHeightmap();
-    NotifyHeightmapChanged(false);
-    NotifyHeightmapTargetChanged();
-    Refresh();
+    if (!map) return;
+    for (const auto& [x, y] : m_heightmap_selected_cells)
+        WriteHeightmapCell(*map, x, y, kClearedHeightmapCell);
+    CommitHeightmapDrawStroke();
+    Refresh(false);
 }
 
 void GLCanvas::ClearSelectedLayerCells() {
@@ -1572,39 +1364,12 @@ void GLCanvas::ClearSelectedLayerCells() {
         return;
     }
 
-    bool changed = false;
-    Tilemap3D::Layer layer = CurrentEditLayer();
-    const int width = m_mapRenderer.GetRoomWidth();
-    const int height = m_mapRenderer.GetRoomHeight();
-    for (const auto& cell : m_layer_selected_cells) {
-        int x = cell.first;
-        int y = cell.second;
-        if (x < 0 || y < 0 || x >= width || y >= height) {
-            continue;
-        }
-        int block_index = y * width + x;
-        if (block_index < 0 || block_index >= map->GetWidth() * map->GetHeight()) {
-            continue;
-        }
-        if (map->GetBlock(static_cast<uint16_t>(block_index), layer).value == 0) {
-            continue;
-        }
-        if (!changed) {
-            CaptureUndoState();
-        }
-        map->SetBlock(0, static_cast<uint16_t>(block_index), layer);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetBlock(0, static_cast<uint16_t>(block_index), layer);
-        }
-        changed = true;
+    for (const auto& [x, y] : m_layer_selected_cells) WriteLayerBlock(*map, x, y, 0);
+    if (m_layer_draw_dirty) {
+        CommitLayerDrawStroke();
+        NotifyLayerBlockSelected();
+        Refresh(false);
     }
-
-    if (!changed) {
-        return;
-    }
-    ReloadCurrentRoomMapView();
-    NotifyLayerBlockSelected();
-    Refresh();
 }
 
 bool GLCanvas::CanNudgeHeightmap(int left_delta, int top_delta) const {
@@ -1626,6 +1391,8 @@ bool GLCanvas::CanNudgeHeightmap(int left_delta, int top_delta) const {
 }
 
 void GLCanvas::NudgeHeightmap(int left_delta, int top_delta) {
+    if (!IsHeightmapEditMode() || (!left_delta && !top_delta)) return;
+    EndHeightmapGesture();
     auto map = CurrentRoomMap();
     if (!map || !CanNudgeHeightmap(left_delta, top_delta)) {
         return;
@@ -1633,14 +1400,17 @@ void GLCanvas::NudgeHeightmap(int left_delta, int top_delta) {
     CaptureUndoState();
     map->SetLeft(static_cast<uint8_t>(static_cast<int>(map->GetLeft()) + left_delta));
     map->SetTop(static_cast<uint8_t>(static_cast<int>(map->GetTop()) + top_delta));
-    ReloadCurrentRoomMapView();
+    m_mapRenderer.SetRoomOrigin(map->GetLeft(), map->GetTop());
     m_heightmapRenderer.LoadRoom(m_current_room);
     RefreshObjectPlacementsFromHeightmap();
     NotifyHeightmapChanged(true);
-    Refresh();
+    NotifyHeightmapTargetChanged();
+    Refresh(false);
 }
 
 void GLCanvas::InsertSelectedHeightmapRowBefore() {
+    EndHeightmapGesture();
+    if (!HasSelectedHeightmapCell()) return;
     auto map = CurrentRoomMap();
     int x = SelectedHeightmapCellX();
     if (!map || x < 0 || map->GetHeightmapWidth() >= 64) {
@@ -1651,7 +1421,7 @@ void GLCanvas::InsertSelectedHeightmapRowBefore() {
     // the selection stays on the same index.
     map->InsertHeightmapRowAt(static_cast<uint8_t>(x));
     SetSelectedCell(x, m_background_selected_y);
-    ReloadCurrentRoomMapView();
+    m_heightmapRenderer.ClearHover();
     RefreshObjectPlacementsFromHeightmap();
     NotifyHeightmapChanged(false);
     NotifyHeightmapTargetChanged();
@@ -1659,6 +1429,8 @@ void GLCanvas::InsertSelectedHeightmapRowBefore() {
 }
 
 void GLCanvas::InsertSelectedHeightmapRowAfter() {
+    EndHeightmapGesture();
+    if (!HasSelectedHeightmapCell()) return;
     auto map = CurrentRoomMap();
     int x = SelectedHeightmapCellX();
     if (!map || x < 0 || map->GetHeightmapWidth() >= 64) {
@@ -1668,7 +1440,7 @@ void GLCanvas::InsertSelectedHeightmapRowAfter() {
     // Insert a blank row after the selection and move onto the new row.
     map->InsertHeightmapRowAt(static_cast<uint8_t>(x + 1));
     SetSelectedCell(x + 1, m_background_selected_y);
-    ReloadCurrentRoomMapView();
+    m_heightmapRenderer.ClearHover();
     RefreshObjectPlacementsFromHeightmap();
     NotifyHeightmapChanged(false);
     NotifyHeightmapTargetChanged();
@@ -1676,6 +1448,8 @@ void GLCanvas::InsertSelectedHeightmapRowAfter() {
 }
 
 void GLCanvas::DeleteSelectedHeightmapRow() {
+    EndHeightmapGesture();
+    if (!HasSelectedHeightmapCell()) return;
     auto map = CurrentRoomMap();
     int x = SelectedHeightmapCellX();
     if (!map || x < 0 || map->GetHeightmapWidth() <= 1) {
@@ -1686,7 +1460,7 @@ void GLCanvas::DeleteSelectedHeightmapRow() {
     // Keep the selection on the same index; SetSelectedCell clamps it into the
     // shrunk heightmap so a repeated delete targets a valid, highlighted cell.
     SetSelectedCell(x, m_background_selected_y);
-    ReloadCurrentRoomMapView();
+    m_heightmapRenderer.ClearHover();
     RefreshObjectPlacementsFromHeightmap();
     NotifyHeightmapChanged(false);
     NotifyHeightmapTargetChanged();
@@ -1694,6 +1468,8 @@ void GLCanvas::DeleteSelectedHeightmapRow() {
 }
 
 void GLCanvas::InsertSelectedHeightmapColumnBefore() {
+    EndHeightmapGesture();
+    if (!HasSelectedHeightmapCell()) return;
     auto map = CurrentRoomMap();
     int y = SelectedHeightmapCellY();
     if (!map || y < 0 || map->GetHeightmapHeight() >= 64) {
@@ -1704,7 +1480,7 @@ void GLCanvas::InsertSelectedHeightmapColumnBefore() {
     // place, so the selection stays on the same index.
     map->InsertHeightmapColumnAt(static_cast<uint8_t>(y));
     SetSelectedCell(m_background_selected_x, y);
-    ReloadCurrentRoomMapView();
+    m_heightmapRenderer.ClearHover();
     RefreshObjectPlacementsFromHeightmap();
     NotifyHeightmapChanged(false);
     NotifyHeightmapTargetChanged();
@@ -1712,6 +1488,8 @@ void GLCanvas::InsertSelectedHeightmapColumnBefore() {
 }
 
 void GLCanvas::InsertSelectedHeightmapColumnAfter() {
+    EndHeightmapGesture();
+    if (!HasSelectedHeightmapCell()) return;
     auto map = CurrentRoomMap();
     int y = SelectedHeightmapCellY();
     if (!map || y < 0 || map->GetHeightmapHeight() >= 64) {
@@ -1721,7 +1499,7 @@ void GLCanvas::InsertSelectedHeightmapColumnAfter() {
     // Insert a blank column after the selection and move onto the new column.
     map->InsertHeightmapColumnAt(static_cast<uint8_t>(y + 1));
     SetSelectedCell(m_background_selected_x, y + 1);
-    ReloadCurrentRoomMapView();
+    m_heightmapRenderer.ClearHover();
     RefreshObjectPlacementsFromHeightmap();
     NotifyHeightmapChanged(false);
     NotifyHeightmapTargetChanged();
@@ -1729,6 +1507,8 @@ void GLCanvas::InsertSelectedHeightmapColumnAfter() {
 }
 
 void GLCanvas::DeleteSelectedHeightmapColumn() {
+    EndHeightmapGesture();
+    if (!HasSelectedHeightmapCell()) return;
     auto map = CurrentRoomMap();
     int y = SelectedHeightmapCellY();
     if (!map || y < 0 || map->GetHeightmapHeight() <= 1) {
@@ -1739,7 +1519,7 @@ void GLCanvas::DeleteSelectedHeightmapColumn() {
     // Keep the selection on the same index; SetSelectedCell clamps it into the
     // shrunk heightmap so a repeated delete targets a valid, highlighted cell.
     SetSelectedCell(m_background_selected_x, y);
-    ReloadCurrentRoomMapView();
+    m_heightmapRenderer.ClearHover();
     RefreshObjectPlacementsFromHeightmap();
     NotifyHeightmapChanged(false);
     NotifyHeightmapTargetChanged();
@@ -1774,10 +1554,10 @@ void GLCanvas::CopySelectedBackgroundBlock() {
 
 void GLCanvas::CopyBackgroundBlockAt(int x, int y) {
     auto map = CurrentRoomMap();
-    if (!map || x < 0 || y < 0 || x >= m_mapRenderer.GetRoomWidth() || y >= m_mapRenderer.GetRoomHeight()) {
+    if (!map || x < 0 || y < 0 || x >= map->GetWidth() || y >= map->GetHeight()) {
         return;
     }
-    int block_index = y * m_mapRenderer.GetRoomWidth() + x;
+    int block_index = y * map->GetWidth() + x;
     if (block_index < 0 || block_index >= map->GetWidth() * map->GetHeight()) {
         return;
     }
@@ -1807,117 +1587,31 @@ void GLCanvas::AdjustSelectedBlockId(int delta) {
 }
 
 void GLCanvas::CopySelectedHeightmapCell() {
-    uint16_t value = SelectedHeightmapCellValue();
-    if (!m_background_has_selection) {
-        return;
-    }
-    m_heightmap_clipboard_cell = value;
-    m_heightmap_clipboard_valid = true;
-    NotifyHeightmapTargetChanged();
+    if (HasSelectedHeightmapCell()) CopyHeightmapCellAt(PrimaryHeightmapCellX(), PrimaryHeightmapCellY());
 }
 
-void GLCanvas::SetSelectedHeightmapCell(uint16_t value, bool refresh_object_placements) {
+void GLCanvas::EditHeightmapFields(uint16_t value, uint16_t mask) {
+    if (!IsHeightmapEditMode() || !HasHeightmapEditTarget() || HeightmapDragActive()) return;
+    auto merge = [=](uint16_t old) {
+        return HeightmapEditing::ReplaceFields(old, value, mask);
+    };
     if (IsHeightmapBrushTool()) {
-        m_heightmap_clipboard_cell = value;
-        m_heightmap_clipboard_valid = true;
+        const auto next = merge(m_heightmap_clipboard_cell);
+        if (next == m_heightmap_clipboard_cell) return;
+        m_heightmap_clipboard_cell = next;
         NotifyHeightmapTargetChanged();
-        Refresh();
-        return;
-    }
-    if (!HasSelectedHeightmapCell()) {
-        return;
-    }
-
-    auto map = CurrentRoomMap();
-    if (!map) {
-        return;
-    }
-
-    bool changed = false;
-    for (const auto& cell : m_heightmap_selected_cells) {
-        int x = cell.first;
-        int y = cell.second;
-        if (x < 0 || y < 0 || x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight()) {
-            continue;
+    } else {
+        auto map = CurrentRoomMap();
+        if (!map) return;
+        for (const auto& [x, y] : m_heightmap_selected_cells) {
+            if (x < 0 || y < 0 || x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight()) continue;
+            WriteHeightmapCell(*map, x, y, merge(map->GetHeightmapCell({x, y})));
         }
-        if (map->GetHeightmapCell({x, y}) == value) {
-            continue;
-        }
-        if (!changed) {
-            CaptureUndoState();
-        }
-        map->SetHeightmapCell({x, y}, value);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetHeightmapCell({x, y}, value);
-        }
-        changed = true;
+        if (!m_heightmap_draw_dirty) return;
+        UpdateHeightmapClipboardFromSelectedCell();
+        CommitHeightmapDrawStroke();
     }
-
-    if (!changed) {
-        return;
-    }
-    UpdateHeightmapClipboardFromSelectedCell();
-    ReloadCurrentRoomMapView();
-    if (refresh_object_placements) {
-        RefreshObjectPlacementsFromHeightmap();
-    }
-    NotifyHeightmapChanged(false);
-    NotifyHeightmapTargetChanged();
-    Refresh();
-}
-
-void GLCanvas::ApplyPrimaryHeightmapTypeToSelection() {
-    auto map = CurrentRoomMap();
-    int primary_x = PrimaryHeightmapCellX();
-    int primary_y = PrimaryHeightmapCellY();
-    if (!map || primary_x < 0 || primary_y < 0) return;
-
-    uint8_t type = map->GetCellType({primary_x, primary_y});
-    for (const auto& cell : m_heightmap_selected_cells) {
-        int x = cell.first;
-        int y = cell.second;
-        if (x < 0 || y < 0 || x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight()) continue;
-        map->SetCellType({x, y}, type);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetHeightmapCell({x, y}, map->GetHeightmapCell({x, y}));
-        }
-    }
-}
-
-void GLCanvas::ApplyPrimaryHeightmapPropsToSelection() {
-    auto map = CurrentRoomMap();
-    int primary_x = PrimaryHeightmapCellX();
-    int primary_y = PrimaryHeightmapCellY();
-    if (!map || primary_x < 0 || primary_y < 0) return;
-
-    uint8_t props = map->GetCellProps({primary_x, primary_y});
-    for (const auto& cell : m_heightmap_selected_cells) {
-        int x = cell.first;
-        int y = cell.second;
-        if (x < 0 || y < 0 || x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight()) continue;
-        map->SetCellProps({x, y}, props);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetHeightmapCell({x, y}, map->GetHeightmapCell({x, y}));
-        }
-    }
-}
-
-void GLCanvas::ApplyPrimaryHeightmapHeightToSelection() {
-    auto map = CurrentRoomMap();
-    int primary_x = PrimaryHeightmapCellX();
-    int primary_y = PrimaryHeightmapCellY();
-    if (!map || primary_x < 0 || primary_y < 0) return;
-
-    uint8_t height = map->GetHeight({primary_x, primary_y});
-    for (const auto& cell : m_heightmap_selected_cells) {
-        int x = cell.first;
-        int y = cell.second;
-        if (x < 0 || y < 0 || x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight()) continue;
-        map->SetHeight({x, y}, height);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetHeightmapCell({x, y}, map->GetHeightmapCell({x, y}));
-        }
-    }
+    Refresh(false);
 }
 
 void GLCanvas::CopyHeightmapCellAt(int x, int y) {
@@ -1934,28 +1628,31 @@ void GLCanvas::UpdateHeightmapClipboardFromSelectedCell() {
     if (!HasSelectedHeightmapCell()) {
         return;
     }
-    m_heightmap_clipboard_cell = SelectedHeightmapCellValue();
-    m_heightmap_clipboard_valid = true;
-    NotifyHeightmapTargetChanged();
+    if (!IsHeightmapBrushTool()) {
+        m_heightmap_clipboard_cell = SelectedHeightmapCellValue();
+        m_heightmap_clipboard_valid = true;
+    }
 }
 
 void GLCanvas::ReloadCurrentRoomMapView() {
     if (m_tileswap_preview_map) {
-        m_mapRenderer.LoadPreviewRoom(m_current_room, *m_tileswap_preview_map);
+        m_mapRenderer.LoadPreviewRoom(m_current_room, m_tileswap_preview_map);
     } else {
         m_mapRenderer.LoadRoom(m_current_room);
     }
 }
 
 void GLCanvas::PasteSelectedBackgroundBlock() {
+    if (!HasSelectedLayerCell()) return;
     PasteBackgroundBlockAt(m_background_selected_x, m_background_selected_y);
+    CommitLayerDrawStroke();
 }
 
 std::vector<std::pair<int, int>> GLCanvas::BuildLayerFloodFillCells(int x, int y) const {
     std::vector<std::pair<int, int>> cells;
     auto map = CurrentRoomMap();
-    const int width = m_mapRenderer.GetRoomWidth();
-    const int height = m_mapRenderer.GetRoomHeight();
+    const int width = map ? map->GetWidth() : 0;
+    const int height = map ? map->GetHeight() : 0;
     if (!map || x < 0 || y < 0 || x >= width || y >= height) {
         return cells;
     }
@@ -1967,35 +1664,25 @@ std::vector<std::pair<int, int>> GLCanvas::BuildLayerFloodFillCells(int x, int y
 
     Tilemap3D::Layer layer = CurrentEditLayer();
     uint16_t target = map->GetBlock(static_cast<uint16_t>(start_index), layer).value;
-    std::set<std::pair<int, int>> visited;
-    std::deque<std::pair<int, int>> queue;
-    queue.push_back({x, y});
-    visited.insert({x, y});
-
-    while (!queue.empty()) {
-        auto cell = queue.front();
-        queue.pop_front();
-        cells.push_back(cell);
-
-        static constexpr std::array<std::pair<int, int>, 6> kNeighbors = {{
+    if (m_background_clipboard_valid && target == m_background_clipboard_block_id) return cells;
+    std::vector<bool> visited(width * height);
+    cells.emplace_back(x, y);
+    visited[start_index] = true;
+    for (size_t i = 0; i < cells.size(); ++i) {
+        const auto cell = cells[i];
+        static constexpr std::array<std::pair<int, int>, 6> neighbors = {{
             {1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {-1, -1}
         }};
-        for (const auto& delta : kNeighbors) {
-            int nx = cell.first + delta.first;
-            int ny = cell.second + delta.second;
-            std::pair<int, int> next{nx, ny};
-            int block_index = ny * width + nx;
-            if (nx < 0 || ny < 0 || nx >= width || ny >= height ||
-                block_index < 0 || block_index >= map->GetWidth() * map->GetHeight() ||
-                visited.find(next) != visited.end() ||
-                map->GetBlock(static_cast<uint16_t>(block_index), layer).value != target) {
-                continue;
-            }
-            visited.insert(next);
-            queue.push_back(next);
+        for (const auto& [dx, dy] : neighbors) {
+            const int nx = cell.first + dx, ny = cell.second + dy;
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+            const int index = ny * width + nx;
+            if (visited[index]) continue;
+            visited[index] = true;
+            if (map->GetBlock(static_cast<uint16_t>(index), layer).value == target)
+                cells.emplace_back(nx, ny);
         }
     }
-
     return cells;
 }
 
@@ -2004,13 +1691,11 @@ void GLCanvas::ApplyLayerFloodFillAt(int x, int y) {
         return;
     }
 
-    bool changed = false;
-    for (const auto& cell : BuildLayerFloodFillCells(x, y)) {
-        changed = PasteBackgroundBlockAt(cell.first, cell.second, true) || changed;
+    if (auto map = CurrentRoomMap()) {
+        for (const auto& [cx, cy] : BuildLayerFloodFillCells(x, y))
+            WriteLayerBlock(*map, cx, cy, m_background_clipboard_block_id);
     }
-    if (changed) {
-        CommitLayerDrawStroke();
-    }
+    CommitLayerDrawStroke();
 }
 
 std::map<std::pair<int, int>, uint16_t> GLCanvas::BuildLayerStampCells(int x, int y) const {
@@ -2020,8 +1705,8 @@ std::map<std::pair<int, int>, uint16_t> GLCanvas::BuildLayerStampCells(int x, in
         return cells;
     }
 
-    const int width = m_mapRenderer.GetRoomWidth();
-    const int height = m_mapRenderer.GetRoomHeight();
+    const int width = map ? map->GetWidth() : 0;
+    const int height = map ? map->GetHeight() : 0;
     const int dx = x - m_layer_selection_anchor_x;
     const int dy = y - m_layer_selection_anchor_y;
     Tilemap3D::Layer layer = CurrentEditLayer();
@@ -2051,140 +1736,92 @@ void GLCanvas::ApplyLayerStampAt(int x, int y) {
         return;
     }
 
-    bool changed = false;
-    const int width = m_mapRenderer.GetRoomWidth();
-    Tilemap3D::Layer layer = CurrentEditLayer();
-    for (const auto& cell : BuildLayerStampCells(x, y)) {
-        int target_x = cell.first.first;
-        int target_y = cell.first.second;
-        int target_index = target_y * width + target_x;
-        if (target_index < 0 || target_index >= map->GetWidth() * map->GetHeight()) {
-            continue;
-        }
-        if (map->GetBlock(static_cast<uint16_t>(target_index), layer).value == cell.second) {
-            continue;
-        }
-        if (!m_layer_draw_dirty) {
-            CaptureUndoState();
-        }
-        map->SetBlock(cell.second, static_cast<uint16_t>(target_index), layer);
-        if (m_tileswap_preview_map) {
-            m_tileswap_preview_map->SetBlock(cell.second, static_cast<uint16_t>(target_index), layer);
-        }
-        m_layer_draw_dirty = true;
-        changed = true;
-    }
-
-    if (changed) {
-        ReloadCurrentRoomMapView();
+    for (const auto& [source, block] : m_layer_stamp_source) {
+        WriteLayerBlock(*map, source.first + x - m_layer_selection_anchor_x,
+                        source.second + y - m_layer_selection_anchor_y, block);
     }
 }
 
-bool GLCanvas::PasteBackgroundBlockAt(int x, int y, bool defer_updates) {
+void GLCanvas::WriteLayerBlock(Tilemap3D& map, int x, int y, uint16_t block) {
+    if (!IsLayerEditMode() || x < 0 || y < 0 || x >= map.GetWidth() || y >= map.GetHeight()) return;
+    const auto index = static_cast<uint16_t>(y * map.GetWidth() + x);
+    const auto layer = CurrentEditLayer();
+    if (map.GetBlock(index, layer).value == block) return;
+    if (!m_layer_draw_dirty) CaptureUndoState();
+    map.SetBlock(block, index, layer);
+    m_mapRenderer.InvalidateBlock(x, y, layer);
+    m_layer_draw_dirty = true;
+}
+
+void GLCanvas::PasteBackgroundBlockAt(int x, int y) {
     auto map = CurrentRoomMap();
-    if (!m_background_clipboard_valid || !map || x < 0 || y < 0 ||
-        x >= m_mapRenderer.GetRoomWidth() || y >= m_mapRenderer.GetRoomHeight()) {
-        return false;
-    }
-
-    int block_index = y * m_mapRenderer.GetRoomWidth() + x;
-    if (block_index < 0 || block_index >= map->GetWidth() * map->GetHeight()) {
-        return false;
-    }
-
-    Tilemap3D::Layer layer = CurrentEditLayer();
-    if (map->GetBlock(static_cast<uint16_t>(block_index), layer).value == m_background_clipboard_block_id) {
-        return false;
-    }
-    if (!defer_updates || !m_layer_draw_dirty) {
-        CaptureUndoState();
-    }
-    map->SetBlock(m_background_clipboard_block_id, static_cast<uint16_t>(block_index), layer);
-    if (m_tileswap_preview_map) {
-        m_tileswap_preview_map->SetBlock(m_background_clipboard_block_id, static_cast<uint16_t>(block_index), layer);
-    }
-    if (defer_updates) {
-        m_layer_draw_dirty = true;
-        ReloadCurrentRoomMapView();
-        return true;
-    }
-    ReloadCurrentRoomMapView();
-    return true;
+    if (map && m_background_clipboard_valid) WriteLayerBlock(*map, x, y, m_background_clipboard_block_id);
 }
 
 void GLCanvas::CommitLayerDrawStroke() {
-    if (!m_layer_draw_dirty) {
-        return;
-    }
     m_layer_draw_dirty = false;
-    ReloadCurrentRoomMapView();
+    m_layer_stamp_source.clear();
 }
 
 void GLCanvas::PasteSelectedHeightmapCell() {
+    if (!HasSelectedHeightmapCell() || !m_heightmap_clipboard_valid) return;
     auto map = CurrentRoomMap();
-    int x = SelectedHeightmapCellX();
-    int y = SelectedHeightmapCellY();
-    if (!map || x < 0 || y < 0) {
-        return;
-    }
-    PasteHeightmapCellAt(x, y);
+    if (!map) return;
+    WriteHeightmapCell(*map, SelectedHeightmapCellX(), SelectedHeightmapCellY(), m_heightmap_clipboard_cell);
+    CommitHeightmapDrawStroke();
 }
 
-bool GLCanvas::PasteHeightmapCellAt(int x, int y, bool defer_updates) {
-    auto map = CurrentRoomMap();
-    if (!m_heightmap_clipboard_valid || !map || x < 0 || y < 0 ||
-        x >= map->GetHeightmapWidth() || y >= map->GetHeightmapHeight()) {
-        return false;
-    }
-    if (map->GetHeightmapCell({x, y}) == m_heightmap_clipboard_cell) {
-        return false;
-    }
-    if (!defer_updates || !m_heightmap_draw_dirty) {
-        CaptureUndoState();
-    }
-    map->SetHeightmapCell({x, y}, m_heightmap_clipboard_cell);
-    if (m_tileswap_preview_map) {
-        m_tileswap_preview_map->SetHeightmapCell({x, y}, m_heightmap_clipboard_cell);
-    }
-    if (defer_updates) {
-        m_heightmap_draw_dirty = true;
-        return true;
-    }
-    ReloadCurrentRoomMapView();
-    RefreshObjectPlacementsFromHeightmap();
-    NotifyHeightmapChanged(false);
-    NotifyHeightmapTargetChanged();
-    return true;
+void GLCanvas::WriteHeightmapCell(Tilemap3D& map, int x, int y, uint16_t value) {
+    if (!IsHeightmapEditMode() || x < 0 || y < 0 ||
+        x >= map.GetHeightmapWidth() || y >= map.GetHeightmapHeight()) return;
+    const auto old = map.GetHeightmapCell({x, y});
+    if (old == value) return;
+    if (!m_heightmap_draw_dirty) CaptureUndoState();
+    map.SetHeightmapCell({x, y}, value);
+    m_heightmap_draw_dirty = true;
+    if ((old ^ value) & 0xff00) m_heightmap_placement_dirty = true;
 }
 
 void GLCanvas::CommitHeightmapDrawStroke() {
-    if (!m_heightmap_draw_dirty) {
-        return;
-    }
+    if (!m_heightmap_draw_dirty) return;
     m_heightmap_draw_dirty = false;
-    ReloadCurrentRoomMapView();
-    RefreshObjectPlacementsFromHeightmap();
+    if (m_heightmap_placement_dirty) RefreshObjectPlacementsFromHeightmap();
+    m_heightmap_placement_dirty = false;
     NotifyHeightmapChanged(false);
     NotifyHeightmapTargetChanged();
 }
 
 void GLCanvas::ClearCurrentTilemap() {
+    if (!IsLayerEditMode()) return;
+    CancelLayerGesture();
     auto map = CurrentRoomMap();
     if (!map) {
         return;
     }
+    bool any = false;
+    for (int i = 0; i < map->GetWidth() * map->GetHeight(); ++i) {
+        if (map->GetBlock(i, Tilemap3D::Layer::FG).value || map->GetBlock(i, Tilemap3D::Layer::BG).value) {
+            any = true;
+            break;
+        }
+    }
+    if (!any) return;
     // ClearTilemap wipes both layers, so a blocks-only snapshot of the
     // current layer cannot undo it.
     CaptureUndoState(true);
     map->ClearTilemap();
-    ClampBackgroundSelection();
-    ReloadCurrentRoomMapView();
-    Refresh();
+    for (auto layer : {Tilemap3D::Layer::BG, Tilemap3D::Layer::FG}) {
+        m_mapRenderer.InvalidateBlock(0, 0, layer);
+        m_mapRenderer.InvalidateBlock(map->GetWidth() - 1, map->GetHeight() - 1, layer);
+    }
+    NotifyLayerBlockSelected();
+    Refresh(false);
 }
 
 void GLCanvas::InsertSelectedTilemapRowBefore() {
+    CancelLayerGesture();
     auto map = CurrentRoomMap();
-    if (!map || !HasSelectedLayerCell() || map->GetWidth() >= 64) {
+    if (!map || !CanInsertSelectedTilemapRow()) {
         return;
     }
     // Row/column edits resize the map and shift both layers; capture a full
@@ -2199,8 +1836,9 @@ void GLCanvas::InsertSelectedTilemapRowBefore() {
 }
 
 void GLCanvas::InsertSelectedTilemapRowAfter() {
+    CancelLayerGesture();
     auto map = CurrentRoomMap();
-    if (!map || !HasSelectedLayerCell() || map->GetWidth() >= 64) {
+    if (!map || !CanInsertSelectedTilemapRow()) {
         return;
     }
     // Insert a blank row after the selection and move onto the new row.
@@ -2213,6 +1851,7 @@ void GLCanvas::InsertSelectedTilemapRowAfter() {
 }
 
 void GLCanvas::DeleteSelectedTilemapRow() {
+    CancelLayerGesture();
     auto map = CurrentRoomMap();
     if (!map || !CanDeleteSelectedTilemapRow()) {
         return;
@@ -2228,8 +1867,9 @@ void GLCanvas::DeleteSelectedTilemapRow() {
 }
 
 void GLCanvas::InsertSelectedTilemapColumnBefore() {
+    CancelLayerGesture();
     auto map = CurrentRoomMap();
-    if (!map || !HasSelectedLayerCell() || map->GetHeight() >= 64) {
+    if (!map || !CanInsertSelectedTilemapColumn()) {
         return;
     }
     // Insert a blank column before the selection; the new column takes its index.
@@ -2242,8 +1882,9 @@ void GLCanvas::InsertSelectedTilemapColumnBefore() {
 }
 
 void GLCanvas::InsertSelectedTilemapColumnAfter() {
+    CancelLayerGesture();
     auto map = CurrentRoomMap();
-    if (!map || !HasSelectedLayerCell() || map->GetHeight() >= 64) {
+    if (!map || !CanInsertSelectedTilemapColumn()) {
         return;
     }
     // Insert a blank column after the selection and move onto the new column.
@@ -2256,6 +1897,7 @@ void GLCanvas::InsertSelectedTilemapColumnAfter() {
 }
 
 void GLCanvas::DeleteSelectedTilemapColumn() {
+    CancelLayerGesture();
     auto map = CurrentRoomMap();
     if (!map || !CanDeleteSelectedTilemapColumn()) {
         return;

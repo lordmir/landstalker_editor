@@ -10,79 +10,60 @@ bool GLCanvasLayerEditMode::HandleKeyDown(wxKeyEvent& evt)
     bool ctrl = evt.ControlDown();
     bool shift = evt.ShiftDown();
 
-    switch (evt.GetKeyCode()) {
+    const int key = evt.GetKeyCode();
+    if (evt.AltDown() && !m_canvas.LayerDragActive()) return false;
+    if (ctrl && key != ',' && key != '<' && key != '.' && key != '>' &&
+        key != '+' && key != '=' && key != '-' && key != WXK_NUMPAD_ADD &&
+        key != WXK_NUMPAD_SUBTRACT && key != 'C' && key != 'c') return false;
+    if (m_canvas.LayerDragActive() && key != WXK_ESCAPE && (key < '1' || key > '4')) return false;
+    switch (key) {
         case '1':
             m_canvas.SetEditorMode(GLCanvas::EditorMode::Room);
-            m_canvas.Refresh();
             return true;
         case '2':
             m_canvas.SetEditorMode(GLCanvas::EditorMode::Heightmap);
-            m_canvas.Refresh();
             return true;
         case '3':
             m_canvas.SetEditorMode(GLCanvas::EditorMode::BackgroundLayer);
-            m_canvas.Refresh();
             return true;
         case '4':
             m_canvas.SetEditorMode(GLCanvas::EditorMode::ForegroundLayer);
-            m_canvas.Refresh();
             return true;
         case 'i':
         case 'I':
             m_canvas.m_background_show_block_ids = !m_canvas.m_background_show_block_ids;
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case 'h':
         case 'H':
             m_canvas.m_layer_heightmap_overlay = !m_canvas.m_layer_heightmap_overlay;
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case 'b':
         case 'B':
             if (m_canvas.m_editor_mode == GLCanvas::EditorMode::ForegroundLayer) {
                 m_canvas.m_foreground_show_background_underlay = !m_canvas.m_foreground_show_background_underlay;
-                m_canvas.Refresh();
+                m_canvas.Refresh(false);
             }
             return true;
         case WXK_ESCAPE:
-            if (m_canvas.m_layer_dragging_select || m_canvas.m_layer_dragging_draw ||
-                m_canvas.m_layer_dragging_selection_move || m_canvas.m_layer_dragging_line) {
-                if (m_canvas.m_layer_dragging_draw) {
-                    m_canvas.CommitLayerDrawStroke();
-                }
-                if (m_canvas.m_layer_dragging_line) {
-                    m_canvas.CancelLayerLineDrag();
-                }
-                if (m_canvas.m_layer_dragging_select) {
-                    m_canvas.FinishLayerSelectionDrag();
-                }
-                if (m_canvas.m_layer_dragging_selection_move) {
-                    m_canvas.CancelLayerSelectionMoveDrag();
-                }
-                m_canvas.m_layer_dragging_select = false;
-                m_canvas.m_layer_dragging_draw = false;
-                m_canvas.m_layer_dragging_selection_move = false;
-                m_canvas.m_layer_dragging_line = false;
-                m_canvas.m_layer_last_draw_x = -1;
-                m_canvas.m_layer_last_draw_y = -1;
-                if (m_canvas.HasCapture()) {
-                    m_canvas.ReleaseMouse();
-                }
+            if (m_canvas.LayerDragActive()) {
+                m_canvas.CancelLayerGesture();
             } else if (m_canvas.m_drawing_tool != GLCanvas::DrawingTool::Select) {
                 m_canvas.SetDrawingTool(GLCanvas::DrawingTool::Select);
             } else {
                 m_canvas.ClearEditSelection();
             }
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case 'c':
         case 'C':
             m_canvas.CopySelectedBackgroundBlock();
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case WXK_SPACE:
             m_canvas.PasteSelectedBackgroundBlock();
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case WXK_DELETE:
         case WXK_NUMPAD_DELETE:
@@ -99,144 +80,150 @@ bool GLCanvasLayerEditMode::HandleKeyDown(wxKeyEvent& evt)
         case 'w':
         case 'W':
             m_canvas.MoveBackgroundSelection(0, -1);
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case 'a':
         case 'A':
             m_canvas.MoveBackgroundSelection(-1, 0);
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case 's':
         case 'S':
             m_canvas.MoveBackgroundSelection(0, 1);
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case 'd':
         case 'D':
             m_canvas.MoveBackgroundSelection(1, 0);
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case WXK_LEFT:
             m_canvas.PanCameraByStep(1, 0);
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case WXK_RIGHT:
             m_canvas.PanCameraByStep(-1, 0);
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case WXK_UP:
             m_canvas.PanCameraByStep(0, 1);
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case WXK_DOWN:
             m_canvas.PanCameraByStep(0, -1);
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case '+':
         case '=':
         case WXK_NUMPAD_ADD:
-            if (ctrl) {
+            if (!ctrl) return false;
+            {
                 int w = 0;
                 int h = 0;
                 m_canvas.GetClientSize(&w, &h);
                 m_canvas.ChangeZoomStep(1, float(w) * 0.5f, float(h) * 0.5f);
             }
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
         case '-':
         case WXK_NUMPAD_SUBTRACT:
-            if (ctrl) {
+            if (!ctrl) return false;
+            {
                 int w = 0;
                 int h = 0;
                 m_canvas.GetClientSize(&w, &h);
                 m_canvas.ChangeZoomStep(-1, float(w) * 0.5f, float(h) * 0.5f);
             }
-            m_canvas.Refresh();
+            m_canvas.Refresh(false);
             return true;
     }
 
-    return true;
+    return false;
 }
 
 void GLCanvasLayerEditMode::HandleMouseMove(const wxMouseEvent& evt)
 {
-    m_canvas.m_heightmapRenderer.ClearHover();
-    bool prev_has_hover = m_canvas.m_background_has_hover;
-    int prev_hover_x = m_canvas.m_background_hover_x;
-    int prev_hover_y = m_canvas.m_background_hover_y;
-    int cell_x = -1;
-    int cell_y = -1;
-    if (m_canvas.BackgroundCellAt(evt.GetPosition(), cell_x, cell_y)) {
-        m_canvas.m_background_has_hover = true;
-        m_canvas.m_background_hover_x = cell_x;
-        m_canvas.m_background_hover_y = cell_y;
-    } else {
-        m_canvas.m_background_has_hover = false;
-    }
-    if (m_canvas.m_background_has_hover != prev_has_hover ||
-        (m_canvas.m_background_has_hover &&
-         (m_canvas.m_background_hover_x != prev_hover_x || m_canvas.m_background_hover_y != prev_hover_y))) {
-        m_canvas.UpdateStatusBar();
-    }
+    int x = -1, y = -1;
+    const bool hover = m_canvas.BackgroundCellAt(evt.GetPosition(), x, y);
+    const bool changed = hover != m_canvas.m_background_has_hover ||
+        (hover && (x != m_canvas.m_background_hover_x || y != m_canvas.m_background_hover_y));
+    m_canvas.m_background_has_hover = hover;
+    m_canvas.m_background_hover_x = x;
+    m_canvas.m_background_hover_y = y;
+    if (changed) m_canvas.UpdateStatusBar();
 
-    int drag_x = m_canvas.m_background_hover_x;
-    int drag_y = m_canvas.m_background_hover_y;
-    bool has_drag_cell = m_canvas.m_background_has_hover;
-    if ((m_canvas.m_layer_dragging_select || m_canvas.m_layer_dragging_line) &&
-        m_canvas.BackgroundVirtualCellAt(evt.GetPosition(), drag_x, drag_y)) {
-        has_drag_cell = true;
-    }
-
+    int drag_x = x, drag_y = y;
+    const bool shape = m_canvas.m_layer_dragging_select || m_canvas.m_layer_dragging_line;
+    const bool has_drag_cell = hover || (shape && m_canvas.BackgroundVirtualCellAt(evt.GetPosition(), drag_x, drag_y));
+    const bool drag_changed = shape && has_drag_cell &&
+        (drag_x != m_canvas.m_layer_drag_cell_x || drag_y != m_canvas.m_layer_drag_cell_y ||
+         (m_canvas.m_layer_dragging_line && (evt.ShiftDown() != m_canvas.m_layer_drag_shift ||
+                                            evt.AltDown() != m_canvas.m_layer_drag_alt)));
+    if (!changed && !drag_changed) return;
+    m_canvas.m_layer_drag_cell_x = drag_x;
+    m_canvas.m_layer_drag_cell_y = drag_y;
+    m_canvas.m_layer_drag_shift = evt.ShiftDown();
+    m_canvas.m_layer_drag_alt = evt.AltDown();
     if (m_canvas.m_layer_dragging_selection_move && m_canvas.m_background_has_hover) {
         m_canvas.UpdateLayerSelectionMoveDrag(m_canvas.m_background_hover_x, m_canvas.m_background_hover_y);
     } else if (m_canvas.m_layer_dragging_line && has_drag_cell) {
         m_canvas.UpdateLayerLineDrag(drag_x, drag_y, evt.ShiftDown(), evt.AltDown());
     } else if (m_canvas.m_layer_dragging_select && has_drag_cell) {
         m_canvas.UpdateLayerSelectionDrag(drag_x, drag_y);
-    } else if (m_canvas.m_layer_dragging_draw &&
-        m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Draw &&
-        m_canvas.m_background_has_hover &&
-        (m_canvas.m_background_hover_x != m_canvas.m_layer_last_draw_x ||
-         m_canvas.m_background_hover_y != m_canvas.m_layer_last_draw_y)) {
-        if (m_canvas.PasteBackgroundBlockAt(m_canvas.m_background_hover_x, m_canvas.m_background_hover_y, true)) {
-            m_canvas.m_layer_last_draw_x = m_canvas.m_background_hover_x;
-            m_canvas.m_layer_last_draw_y = m_canvas.m_background_hover_y;
-        }
-    } else if (m_canvas.m_layer_dragging_draw &&
-        m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Stamp &&
-        m_canvas.m_background_has_hover &&
-        (m_canvas.m_background_hover_x != m_canvas.m_layer_last_draw_x ||
-         m_canvas.m_background_hover_y != m_canvas.m_layer_last_draw_y)) {
-        m_canvas.ApplyLayerStampAt(m_canvas.m_background_hover_x, m_canvas.m_background_hover_y);
-        m_canvas.m_layer_last_draw_x = m_canvas.m_background_hover_x;
-        m_canvas.m_layer_last_draw_y = m_canvas.m_background_hover_y;
+    } else if (m_canvas.m_layer_dragging_draw) {
+        ContinueStroke(x, y);
     }
     m_canvas.SetCursor(wxCursor(
         m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Select &&
-        !evt.ShiftDown() &&
+        !evt.ShiftDown() && !evt.ControlDown() &&
         m_canvas.m_background_has_hover &&
         m_canvas.IsLayerCellSelected(m_canvas.m_background_hover_x, m_canvas.m_background_hover_y) ?
         wxCURSOR_HAND : wxCURSOR_ARROW));
-    m_canvas.Refresh();
+    m_canvas.Refresh(false);
+}
+
+void GLCanvasLayerEditMode::ContinueStroke(int x, int y)
+{
+    auto& last_x = m_canvas.m_layer_last_draw_x;
+    auto& last_y = m_canvas.m_layer_last_draw_y;
+    if (x == last_x && y == last_y) return;
+    if (x >= 0 && y >= 0) {
+        if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Stamp) {
+            m_canvas.ApplyLayerStampAt(x, y);
+        } else if (last_x < 0 || last_y < 0) {
+            m_canvas.PasteBackgroundBlockAt(x, y);
+        } else {
+            // wx can coalesce motion events. Fill gaps between pencil samples.
+            for (const auto& cell : m_canvas.BuildHeightmapLineCells(last_x, last_y, x, y))
+                m_canvas.PasteBackgroundBlockAt(cell.first, cell.second);
+        }
+    }
+    last_x = x;
+    last_y = y;
 }
 
 void GLCanvasLayerEditMode::HandleLeftDown(const wxMouseEvent& evt)
 {
-    int x = -1;
-    int y = -1;
-    if (!m_canvas.BackgroundCellAt(evt.GetPosition(), x, y)) {
-        m_canvas.Refresh();
-        return;
-    }
+    int x, y;
+    if (m_canvas.m_dragging_pan || m_canvas.LayerDragActive() ||
+        !m_canvas.BackgroundCellAt(evt.GetPosition(), x, y)) return;
+    m_canvas.m_background_has_hover = true;
+    m_canvas.m_background_hover_x = m_canvas.m_layer_drag_cell_x = x;
+    m_canvas.m_background_hover_y = m_canvas.m_layer_drag_cell_y = y;
+    m_canvas.m_layer_drag_shift = evt.ShiftDown();
+    m_canvas.m_layer_drag_alt = evt.AltDown();
 
     if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Draw) {
         m_canvas.m_layer_dragging_draw = true;
         m_canvas.m_layer_last_draw_x = x;
         m_canvas.m_layer_last_draw_y = y;
-        m_canvas.PasteBackgroundBlockAt(x, y, true);
+        m_canvas.PasteBackgroundBlockAt(x, y);
     } else if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::FloodFill) {
         m_canvas.ApplyLayerFloodFillAt(x, y);
     } else if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Stamp) {
+        m_canvas.m_layer_stamp_source = m_canvas.BuildLayerStampCells(
+            m_canvas.m_layer_selection_anchor_x, m_canvas.m_layer_selection_anchor_y);
+        if (m_canvas.m_layer_stamp_source.empty()) return;
         m_canvas.m_layer_dragging_draw = true;
         m_canvas.m_layer_last_draw_x = x;
         m_canvas.m_layer_last_draw_y = y;
@@ -248,49 +235,27 @@ void GLCanvasLayerEditMode::HandleLeftDown(const wxMouseEvent& evt)
                m_canvas.m_drawing_tool == GLCanvas::DrawingTool::OutlineCircle) {
         m_canvas.BeginLayerLineDrag(x, y, evt.ShiftDown(), evt.AltDown());
     } else if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Select &&
-               !evt.ShiftDown() &&
+               !evt.ShiftDown() && !evt.ControlDown() &&
                m_canvas.IsLayerCellSelected(x, y)) {
         m_canvas.BeginLayerSelectionMoveDrag(x, y);
     } else {
         m_canvas.BeginLayerSelectionDrag(x, y, evt.ShiftDown(), evt.ControlDown(), evt.AltDown());
     }
 
-    if ((m_canvas.m_layer_dragging_select || m_canvas.m_layer_dragging_draw ||
-         m_canvas.m_layer_dragging_selection_move || m_canvas.m_layer_dragging_line) && !m_canvas.HasCapture()) {
+    if (m_canvas.LayerDragActive() && !m_canvas.HasCapture()) {
         m_canvas.CaptureMouse();
     }
-    m_canvas.Refresh();
+    m_canvas.Refresh(false);
 }
 
 void GLCanvasLayerEditMode::HandleLeftUp(const wxMouseEvent& evt)
 {
-    if (m_canvas.m_layer_dragging_select) {
-        int cell_x = -1;
-        int cell_y = -1;
-        if (m_canvas.BackgroundVirtualCellAt(evt.GetPosition(), cell_x, cell_y)) {
-            m_canvas.UpdateLayerSelectionDrag(cell_x, cell_y);
-        }
-        m_canvas.FinishLayerSelectionDrag();
-    }
-    if (m_canvas.m_layer_dragging_draw) {
-        m_canvas.CommitLayerDrawStroke();
-    }
-    if (m_canvas.m_layer_dragging_selection_move) {
-        int cell_x = -1;
-        int cell_y = -1;
-        if (m_canvas.BackgroundCellAt(evt.GetPosition(), cell_x, cell_y)) {
-            m_canvas.UpdateLayerSelectionMoveDrag(cell_x, cell_y);
-        }
-        m_canvas.CommitLayerSelectionMoveDrag();
-    }
-    if (m_canvas.m_layer_dragging_line) {
-        int cell_x = -1;
-        int cell_y = -1;
-        if (m_canvas.BackgroundVirtualCellAt(evt.GetPosition(), cell_x, cell_y)) {
-            m_canvas.UpdateLayerLineDrag(cell_x, cell_y, evt.ShiftDown(), evt.AltDown());
-        }
-        m_canvas.CommitLayerLineDrag();
-    }
+    if (!m_canvas.LayerDragActive()) return;
+    HandleMouseMove(evt);
+    if (m_canvas.m_layer_dragging_select) m_canvas.FinishLayerSelectionDrag();
+    if (m_canvas.m_layer_dragging_draw) m_canvas.CommitLayerDrawStroke();
+    if (m_canvas.m_layer_dragging_selection_move) m_canvas.CommitLayerSelectionMoveDrag();
+    if (m_canvas.m_layer_dragging_line) m_canvas.CommitLayerLineDrag();
     m_canvas.m_layer_dragging_select = false;
     m_canvas.m_layer_dragging_draw = false;
     m_canvas.m_layer_dragging_selection_move = false;
@@ -300,48 +265,24 @@ void GLCanvasLayerEditMode::HandleLeftUp(const wxMouseEvent& evt)
     if (m_canvas.HasCapture()) {
         m_canvas.ReleaseMouse();
     }
-    m_canvas.Refresh();
+    m_canvas.Refresh(false);
 }
 
 void GLCanvasLayerEditMode::HandleRightDown(const wxMouseEvent& evt)
 {
-    if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Select) {
-        m_canvas.SetDrawingTool(GLCanvas::DrawingTool::Draw);
-        m_canvas.UpdateStatusBar();
+    if (m_canvas.LayerDragActive()) {
+        m_canvas.CancelLayerGesture();
         return;
     }
-    if (m_canvas.m_layer_dragging_select || m_canvas.m_layer_dragging_draw ||
-        m_canvas.m_layer_dragging_selection_move || m_canvas.m_layer_dragging_line) {
-        if (m_canvas.m_layer_dragging_draw) {
-            m_canvas.CommitLayerDrawStroke();
-        }
-        if (m_canvas.m_layer_dragging_line) {
-            m_canvas.CancelLayerLineDrag();
-        }
-        if (m_canvas.m_layer_dragging_select) {
-            m_canvas.FinishLayerSelectionDrag();
-        }
-        if (m_canvas.m_layer_dragging_selection_move) {
-            m_canvas.CancelLayerSelectionMoveDrag();
-        }
-        m_canvas.m_layer_dragging_select = false;
-        m_canvas.m_layer_dragging_draw = false;
-        m_canvas.m_layer_dragging_selection_move = false;
-        m_canvas.m_layer_dragging_line = false;
-        m_canvas.m_layer_last_draw_x = -1;
-        m_canvas.m_layer_last_draw_y = -1;
-        if (m_canvas.HasCapture()) {
-            m_canvas.ReleaseMouse();
-        }
-        m_canvas.Refresh();
-        return;
-    }
+    if (m_canvas.m_dragging_pan) return;
     int x = -1;
     int y = -1;
     if (m_canvas.BackgroundCellAt(evt.GetPosition(), x, y)) {
         m_canvas.CopyBackgroundBlockAt(x, y);
+        if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Select)
+            m_canvas.SetDrawingTool(GLCanvas::DrawingTool::Draw);
     }
-    m_canvas.Refresh();
+    m_canvas.Refresh(false);
 }
 
 void GLCanvasLayerEditMode::HandleMouseLeave(const wxMouseEvent& /*evt*/)
@@ -351,11 +292,11 @@ void GLCanvasLayerEditMode::HandleMouseLeave(const wxMouseEvent& /*evt*/)
         m_canvas.m_dragging_pan) {
         return;
     }
-    m_canvas.m_heightmapRenderer.ClearHover();
+    if (!m_canvas.m_background_has_hover) return;
     m_canvas.m_background_has_hover = false;
     m_canvas.SetCursor(wxCursor(wxCURSOR_ARROW));
     m_canvas.UpdateStatusBar();
-    m_canvas.Refresh();
+    m_canvas.Refresh(false);
 }
 
 void GLCanvasLayerEditMode::Render(int width, int height)
@@ -379,190 +320,43 @@ void GLCanvasLayerEditMode::Render(int width, int height)
         m_canvas.m_heightmapRenderer.RenderOverlay(0.55f);
     }
 
+    const auto layer = m_canvas.CurrentEditLayer();
+    const auto map = m_canvas.CurrentRoomMap();
+    const float zoom = m_canvas.ZoomFactor();
+    std::vector<MapRenderer::BlockPreview> previews;
+    auto preview = [&](int x, int y, uint16_t block) {
+        if (!map || x < 0 || y < 0 || x >= map->GetWidth() || y >= map->GetHeight()) return;
+        const float left = (32 * (x - y) + (layer == Landstalker::Tilemap3D::Layer::FG ? 480 : 512)) * zoom + m_canvas.m_cam_x;
+        const float top = (16 * (x + y) + 100) * zoom + m_canvas.m_cam_y;
+        if (left >= width || top >= height || left + 32 * zoom <= 0 || top + 32 * zoom <= 0) return;
+        if (map->GetBlock(y * map->GetWidth() + x, layer).value != block)
+            previews.push_back({x, y, block});
+    };
+    const auto tool = m_canvas.m_drawing_tool;
+    const auto block = m_canvas.m_background_clipboard_block_id;
     if (m_canvas.m_layer_dragging_selection_move) {
-        const int w = m_canvas.m_mapRenderer.GetRoomWidth();
-        const int h = m_canvas.m_mapRenderer.GetRoomHeight();
-        auto map = m_canvas.CurrentRoomMap();
-        for (const auto& source : m_canvas.m_layer_selection_move_values) {
-            int x = source.first.first + m_canvas.m_layer_selection_move_delta_x;
-            int y = source.first.second + m_canvas.m_layer_selection_move_delta_y;
-            int block_index = y * w + x;
-            const bool valid_preview_cell = map && x >= 0 && y >= 0 &&
-                x < w && y < h &&
-                block_index >= 0 && block_index < map->GetWidth() * map->GetHeight();
-            if (!valid_preview_cell) {
-                continue;
-            }
-            if (map->GetBlock(static_cast<uint16_t>(block_index), m_canvas.CurrentEditLayer()).value == source.second) {
-                continue;
-            }
-            m_canvas.m_mapRenderer.RenderBlockGhost(
-                source.second,
-                x,
-                y,
-                0.42f,
-                m_canvas.CurrentEditLayer());
-        }
-    }
-
-    if (m_canvas.m_layer_dragging_line && m_canvas.m_background_clipboard_valid) {
-        auto map = m_canvas.CurrentRoomMap();
-        const int w = m_canvas.m_mapRenderer.GetRoomWidth();
-        const int h = m_canvas.m_mapRenderer.GetRoomHeight();
-        for (const auto& cell : m_canvas.m_layer_line_preview_cells) {
-            int x = cell.first;
-            int y = cell.second;
-            int block_index = y * w + x;
-            const bool valid_preview_cell = map && x >= 0 && y >= 0 &&
-                x < w && y < h &&
-                block_index >= 0 && block_index < map->GetWidth() * map->GetHeight();
-            if (!valid_preview_cell) {
-                continue;
-            }
-            if (map->GetBlock(static_cast<uint16_t>(block_index), m_canvas.CurrentEditLayer()).value ==
-                m_canvas.m_background_clipboard_block_id) {
-                continue;
-            }
-            m_canvas.m_mapRenderer.RenderBlockGhost(
-                m_canvas.m_background_clipboard_block_id,
-                x,
-                y,
-                0.42f,
-                m_canvas.CurrentEditLayer());
-        }
-    }
-
-    if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Draw &&
-        m_canvas.m_background_clipboard_valid &&
-        !m_canvas.m_layer_dragging_draw) {
-        int preview_x = -1;
-        int preview_y = -1;
-        if (m_canvas.m_background_has_hover) {
-            preview_x = m_canvas.m_background_hover_x;
-            preview_y = m_canvas.m_background_hover_y;
-        } else if (m_canvas.m_background_has_selection) {
-            preview_x = m_canvas.m_background_selected_x;
-            preview_y = m_canvas.m_background_selected_y;
-        }
-
-        const int w = m_canvas.m_mapRenderer.GetRoomWidth();
-        const int h = m_canvas.m_mapRenderer.GetRoomHeight();
-        const int block_index = preview_y * w + preview_x;
-        auto map = m_canvas.CurrentRoomMap();
-        const bool valid_preview_cell = map && preview_x >= 0 && preview_y >= 0 &&
-            preview_x < w && preview_y < h &&
-            block_index >= 0 && block_index < map->GetWidth() * map->GetHeight();
-        const uint16_t current_block = valid_preview_cell ?
-            map->GetBlock(static_cast<uint16_t>(block_index), m_canvas.CurrentEditLayer()).value : 0;
-
-        if (valid_preview_cell && current_block != m_canvas.m_background_clipboard_block_id) {
-            m_canvas.m_mapRenderer.RenderBlockGhost(
-                m_canvas.m_background_clipboard_block_id,
-                preview_x,
-                preview_y,
-                0.45f,
-                m_canvas.CurrentEditLayer());
-            if (m_canvas.m_layer_priority_highlight) {
-                if (m_canvas.m_editor_mode == GLCanvas::EditorMode::BackgroundLayer) {
-                    m_canvas.m_mapRenderer.RenderBlockPriorityHighlight(
-                        m_canvas.m_background_clipboard_block_id,
-                        preview_x,
-                        preview_y,
-                        m_canvas.CurrentEditLayer(),
-                        1.0f,
-                        0.0f,
-                        0.0f,
-                        0.5f);
-                } else {
-                    m_canvas.m_mapRenderer.RenderBlockPriorityHighlight(
-                        m_canvas.m_background_clipboard_block_id,
-                        preview_x,
-                        preview_y,
-                        m_canvas.CurrentEditLayer(),
-                        0.0f,
-                        0.95f,
-                        1.0f,
-                        0.5f);
-                }
+        for (const auto& [source, value] : m_canvas.m_layer_selection_move_values)
+            preview(source.first + m_canvas.m_layer_selection_move_delta_x,
+                    source.second + m_canvas.m_layer_selection_move_delta_y, value);
+    } else if (m_canvas.m_layer_dragging_line && m_canvas.m_background_clipboard_valid) {
+        for (const auto& [x, y] : m_canvas.m_layer_line_preview_cells) preview(x, y, block);
+    } else if (!m_canvas.m_layer_dragging_draw &&
+               (m_canvas.m_background_has_hover || m_canvas.m_background_has_selection)) {
+        const int x = m_canvas.m_background_has_hover ? m_canvas.m_background_hover_x : m_canvas.m_background_selected_x;
+        const int y = m_canvas.m_background_has_hover ? m_canvas.m_background_hover_y : m_canvas.m_background_selected_y;
+        if (tool == GLCanvas::DrawingTool::Stamp) {
+            for (const auto& [cell, value] : m_canvas.BuildLayerStampCells(x, y))
+                preview(cell.first, cell.second, value);
+        } else if (m_canvas.m_background_clipboard_valid) {
+            if (tool == GLCanvas::DrawingTool::Draw) preview(x, y, block);
+            if (tool == GLCanvas::DrawingTool::FloodFill) {
+                for (const auto& [cx, cy] : m_canvas.BuildLayerFloodFillCells(x, y)) preview(cx, cy, block);
             }
         }
     }
-
-    if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::Stamp &&
-        !m_canvas.m_layer_dragging_draw) {
-        int preview_x = -1;
-        int preview_y = -1;
-        if (m_canvas.m_background_has_hover) {
-            preview_x = m_canvas.m_background_hover_x;
-            preview_y = m_canvas.m_background_hover_y;
-        } else if (m_canvas.m_background_has_selection) {
-            preview_x = m_canvas.m_background_selected_x;
-            preview_y = m_canvas.m_background_selected_y;
-        }
-
-        auto map = m_canvas.CurrentRoomMap();
-        const int w = m_canvas.m_mapRenderer.GetRoomWidth();
-        const int h = m_canvas.m_mapRenderer.GetRoomHeight();
-        for (const auto& cell : m_canvas.BuildLayerStampCells(preview_x, preview_y)) {
-            int x = cell.first.first;
-            int y = cell.first.second;
-            int block_index = y * w + x;
-            const bool valid_preview_cell = map && x >= 0 && y >= 0 &&
-                x < w && y < h &&
-                block_index >= 0 && block_index < map->GetWidth() * map->GetHeight();
-            if (!valid_preview_cell) {
-                continue;
-            }
-            if (map->GetBlock(static_cast<uint16_t>(block_index), m_canvas.CurrentEditLayer()).value == cell.second) {
-                continue;
-            }
-            m_canvas.m_mapRenderer.RenderBlockGhost(
-                cell.second,
-                x,
-                y,
-                0.42f,
-                m_canvas.CurrentEditLayer());
-        }
-    }
-
-    if (m_canvas.m_drawing_tool == GLCanvas::DrawingTool::FloodFill &&
-        m_canvas.m_background_clipboard_valid &&
-        !m_canvas.m_layer_dragging_draw) {
-        int preview_x = -1;
-        int preview_y = -1;
-        if (m_canvas.m_background_has_hover) {
-            preview_x = m_canvas.m_background_hover_x;
-            preview_y = m_canvas.m_background_hover_y;
-        } else if (m_canvas.m_background_has_selection) {
-            preview_x = m_canvas.m_background_selected_x;
-            preview_y = m_canvas.m_background_selected_y;
-        }
-
-        auto map = m_canvas.CurrentRoomMap();
-        const int w = m_canvas.m_mapRenderer.GetRoomWidth();
-        const int h = m_canvas.m_mapRenderer.GetRoomHeight();
-        for (const auto& cell : m_canvas.BuildLayerFloodFillCells(preview_x, preview_y)) {
-            int x = cell.first;
-            int y = cell.second;
-            int block_index = y * w + x;
-            const bool valid_preview_cell = map && x >= 0 && y >= 0 &&
-                x < w && y < h &&
-                block_index >= 0 && block_index < map->GetWidth() * map->GetHeight();
-            if (!valid_preview_cell) {
-                continue;
-            }
-            if (map->GetBlock(static_cast<uint16_t>(block_index), m_canvas.CurrentEditLayer()).value ==
-                m_canvas.m_background_clipboard_block_id) {
-                continue;
-            }
-            m_canvas.m_mapRenderer.RenderBlockGhost(
-                m_canvas.m_background_clipboard_block_id,
-                x,
-                y,
-                0.42f,
-                m_canvas.CurrentEditLayer());
-        }
-    }
+    const bool pencil = tool == GLCanvas::DrawingTool::Draw;
+    m_canvas.m_mapRenderer.RenderBlockPreviews(previews, layer, pencil ? 0.45f : 0.42f,
+                                               pencil && m_canvas.m_layer_priority_highlight);
 
     m_canvas.RenderBackgroundEditorOverlay(width, height);
     m_canvas.SwapBuffers();

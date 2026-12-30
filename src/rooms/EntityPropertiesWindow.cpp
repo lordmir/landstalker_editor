@@ -10,13 +10,13 @@
 #include <landstalker/main/GameData.h>
 #include <script/ScriptTableTreeEditorDialog.h>
 #include <script/ScriptTreeActionEditors.h>
-#include <cmath>
+#include <wx/wupdlock.h>
 #include <algorithm>
 #include <vector>
 
 namespace
 {
-int ComboSelectionOrParsed(const LookupChoiceControl* combo, int fallback)
+int SelectionOr(const LookupChoiceControl* combo, int fallback)
 {
     const int sel = combo->GetSelection();
     if (sel != wxNOT_FOUND)
@@ -67,15 +67,12 @@ enum ID
 
 
 EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd)
-    : wxDialog(parent, wxID_ANY, "Edit Entity", wxDefaultPosition, DLG_SIZE),
-      m_gd_shared(gd),
-      m_gd(gd.get()),
+    : wxDialog(parent, wxID_ANY, "Edit Entity", wxDefaultPosition, DLG_SIZE, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+      m_gd(gd),
       m_room(0)
 {
     m_chest_id = 0;
-    m_disabled_for_room = false;
     m_chest_contents = 0;
-    m_orig_chest_contents = 0;
     m_chest_flag = 0;
     m_prev_chest_flag = 0;
     m_prev_chest_contents = 0;
@@ -84,26 +81,27 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     for (std::size_t i = 0; i < 256; ++i)
     {
         std::wstring entity_name = Landstalker::SpriteData::GetEntityDisplayName(i);
-        entity_types.Add(Landstalker::StrWPrintf(L"[%02X] %ls", i, entity_name.c_str()));
+        entity_types.Add(Landstalker::StrWPrintf(L"[%02X] %ls", static_cast<int>(i), entity_name.c_str()));
     }
     wxArrayString behaviours;
     for (std::size_t i = 0; i < 1024; ++i)
     {
         std::wstring behaviour_name = Landstalker::SpriteData::GetBehaviourDisplayName(i);
-        behaviours.Add(Landstalker::StrWPrintf(L"[%04d] %ls", i, behaviour_name.c_str()));
+        behaviours.Add(Landstalker::StrWPrintf(L"[%04d] %ls", static_cast<int>(i), behaviour_name.c_str()));
     }
     // Placeholder labels: SetEntity()'s RefreshDialogueNames() fills in the room's mapped
     // character names.
     wxArrayString dialogues;
     for (std::size_t i = 0; i < 64; ++i)
     {
-        dialogues.Add(Landstalker::StrWPrintf(L"[%02d] ???", i));
+        dialogues.Add(Landstalker::StrWPrintf(L"[%02d] ???", static_cast<int>(i)));
     }
     wxArrayString items;
     for (std::size_t i = 0; i < 64; ++i)
     {
-        auto item_name = gd->GetStringData()->GetItemName(i);
-        items.Add(Landstalker::StrWPrintf(L"[%02X] %ls", i, item_name.c_str()));
+        const auto item_name = i < gd->GetStringData()->GetItemNameCount()
+            ? gd->GetStringData()->GetItemName(i) : L"???";
+        items.Add(Landstalker::StrWPrintf(L"[%02X] %ls", static_cast<int>(i), item_name.c_str()));
     }
 
     wxBoxSizer* root_sizer = new wxBoxSizer(wxVERTICAL);
@@ -127,25 +125,25 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     behaviour_sizer->Add(behaviour_select_sizer, 0, wxALL | wxEXPAND, 5);
     behaviour_select_sizer->Add(new wxStaticText(behaviour_page, wxID_ANY, "Behaviour:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     m_ctrl_behaviour_tab = new LookupChoiceControl(behaviour_page, ID_BEHAV, wxEmptyString, behaviours,
-        wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)));
+        wxDefaultPosition, wxDefaultSize);
     behaviour_select_sizer->Add(m_ctrl_behaviour_tab, 1, wxALL | wxEXPAND, 5);
 
     wxBoxSizer* behaviour_name_sizer = new wxBoxSizer(wxHORIZONTAL);
     behaviour_sizer->Add(behaviour_name_sizer, 0, wxALL | wxEXPAND, 5);
     behaviour_name_sizer->Add(new wxStaticText(behaviour_page, wxID_ANY, "Name:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     m_ctrl_behaviour_name = new wxTextCtrl(behaviour_page, wxID_ANY, wxEmptyString, wxDefaultPosition,
-        wxDLG_UNIT(this, wxSize(-1, -1)));
+        wxDefaultSize);
     behaviour_name_sizer->Add(m_ctrl_behaviour_name, 1, wxALL | wxEXPAND, 5);
     m_ctrl_behaviour_name_apply = new wxBitmapButton(behaviour_page, ID_BEHAV_NAME_APPLY,
         wxArtProvider::GetBitmap(wxART_TICK_MARK, wxART_BUTTON, wxSize(16, 16)),
         wxDefaultPosition,
-        wxDLG_UNIT(this, wxSize(-1, -1)),
+        wxDefaultSize,
         wxBU_AUTODRAW);
     behaviour_name_sizer->Add(m_ctrl_behaviour_name_apply, 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     m_ctrl_behaviour_name_cancel = new wxBitmapButton(behaviour_page, ID_BEHAV_NAME_CANCEL,
         wxArtProvider::GetBitmap(wxART_CROSS_MARK, wxART_BUTTON, wxSize(16, 16)),
         wxDefaultPosition,
-        wxDLG_UNIT(this, wxSize(-1, -1)),
+        wxDefaultSize,
         wxBU_AUTODRAW);
     behaviour_name_sizer->Add(m_ctrl_behaviour_name_cancel, 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
 
@@ -163,7 +161,7 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     dialogue_sizer->Add(dialogue_map_sizer, 0, wxALL | wxEXPAND, 5);
     dialogue_map_sizer->Add(new wxStaticText(dialogue_page, wxID_ANY, "Dialogue:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     m_ctrl_dlg_map_dialogue = new LookupChoiceControl(dialogue_page, ID_DLG_MAP_DIALOGUE, wxEmptyString, dialogues,
-        wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)));
+        wxDefaultPosition, wxDefaultSize);
     dialogue_map_sizer->Add(m_ctrl_dlg_map_dialogue, 1, wxALL | wxEXPAND, 5);
     dialogue_map_sizer->Add(new wxStaticText(dialogue_page, wxID_ANY, "=>"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     dialogue_map_sizer->Add(new wxStaticText(dialogue_page, wxID_ANY, "Script:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
@@ -171,10 +169,10 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     script_characters.Add(_("<None>"));
     for (std::size_t i = 0; i < 0x400; ++i)
     {
-        script_characters.Add(Landstalker::StrWPrintf(L"[%03X] %ls", i, m_gd->GetStringData()->GetCharacterDisplayName(i).c_str()));
+        script_characters.Add(Landstalker::StrWPrintf(L"[%03X] %ls", static_cast<int>(i), m_gd->GetStringData()->GetCharacterDisplayName(i).c_str()));
     }
     m_ctrl_dlg_map_script = new wxChoice(dialogue_page, ID_DLG_MAP_SCRIPT, wxDefaultPosition,
-        wxDLG_UNIT(this, wxSize(-1, -1)), script_characters, 0);
+        wxDefaultSize, script_characters, 0);
     dialogue_map_sizer->Add(m_ctrl_dlg_map_script, 1, wxALL | wxEXPAND, 5);
     m_ctrl_dlg_map_hint = new wxStaticText(dialogue_page, wxID_ANY, wxEmptyString);
     m_ctrl_dlg_map_hint->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
@@ -215,7 +213,7 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     UpdateCharScriptButtons();
     notebook->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, &EntityPropertiesWindow::OnPageChanged, this);
 
-    m_ctrl_dialog_header = new wxStaticText(properties_page, ID_HEADER, "Edit Entity", wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_dialog_header = new wxStaticText(properties_page, ID_HEADER, "Edit Entity", wxDefaultPosition, wxDefaultSize, 0);
     wxFont m_ctrl_dialog_header_font = wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
     m_ctrl_dialog_header_font.SetWeight(wxFONTWEIGHT_BOLD);
     m_ctrl_dialog_header->SetFont(m_ctrl_dialog_header_font);
@@ -226,32 +224,26 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     szr1->Add(szr2a, 0, wxEXPAND, 0);
     szr2a->Add(new wxStaticText(properties_page, wxID_ANY, "Entity Type:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     m_ctrl_entity_type = new LookupChoiceControl(properties_page, ID_TYPE, wxEmptyString, entity_types,
-        wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)));
+        wxDefaultPosition, wxDefaultSize);
     szr2a->Add(m_ctrl_entity_type, 1, wxALL | wxEXPAND, 5);
 
     szr1->Add(new wxStaticLine(properties_page), 0, wxALL | wxEXPAND, 0);
     wxBoxSizer* szr2b = new wxBoxSizer(wxHORIZONTAL);
     szr1->Add(szr2b, 0, wxEXPAND, 0);
     szr2b->Add(new wxStaticText(properties_page, wxID_ANY, "X:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
-    m_ctrl_x = new wxSpinCtrlDouble(properties_page, ID_X, wxT("32.0"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), wxSP_ARROW_KEYS);
-    m_ctrl_x->SetRange(0.5, 64.0);
-    m_ctrl_x->SetIncrement(0.5);
+    m_ctrl_x = new wxSpinCtrlDouble(properties_page, ID_X, wxEmptyString, wxDefaultPosition,
+        wxDefaultSize, wxSP_ARROW_KEYS, 0.5, 64.0, 32.0, 0.5);
     m_ctrl_x->SetSnapToTicks(true);
-    m_ctrl_x->SetDigits(1);
     szr2b->Add(m_ctrl_x, 1, wxALL | wxEXPAND, 5);
     szr2b->Add(new wxStaticText(properties_page, wxID_ANY, "Y:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
-    m_ctrl_y = new wxSpinCtrlDouble(properties_page, ID_Y, wxT("32.0"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), wxSP_ARROW_KEYS);
-    m_ctrl_y->SetRange(0.5, 64.0);
-    m_ctrl_y->SetIncrement(0.5);
+    m_ctrl_y = new wxSpinCtrlDouble(properties_page, ID_Y, wxEmptyString, wxDefaultPosition,
+        wxDefaultSize, wxSP_ARROW_KEYS, 0.5, 64.0, 32.0, 0.5);
     m_ctrl_y->SetSnapToTicks(true);
-    m_ctrl_y->SetDigits(1);
     szr2b->Add(m_ctrl_y, 1, wxALL | wxEXPAND, 5);
     szr2b->Add(new wxStaticText(properties_page, wxID_ANY, "Z:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
-    m_ctrl_z = new wxSpinCtrlDouble(properties_page, ID_Z, wxT("0.0"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), wxSP_ARROW_KEYS);
-    m_ctrl_z->SetRange(0.0, 15.5);
-    m_ctrl_z->SetIncrement(0.5);
+    m_ctrl_z = new wxSpinCtrlDouble(properties_page, ID_Z, wxEmptyString, wxDefaultPosition,
+        wxDefaultSize, wxSP_ARROW_KEYS, 0.0, 15.5, 0.0, 0.5);
     m_ctrl_z->SetSnapToTicks(true);
-    m_ctrl_z->SetDigits(1);
     szr2b->Add(m_ctrl_z, 1, wxALL | wxEXPAND, 5);
 
     wxBoxSizer* szr2c = new wxBoxSizer(wxHORIZONTAL);
@@ -262,11 +254,11 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     orientation_choices.Add(wxT("[1] South East"));
     orientation_choices.Add(wxT("[2] South West"));
     orientation_choices.Add(wxT("[3] North West"));
-    m_ctrl_orientation = new wxChoice(properties_page, ID_ROT, wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), orientation_choices, 0);
+    m_ctrl_orientation = new wxChoice(properties_page, ID_ROT, wxDefaultPosition, wxDefaultSize, orientation_choices, 0);
     szr2c->Add(m_ctrl_orientation, 2, wxALL | wxEXPAND, 5);
 
     szr2c->Add(new wxStaticText(properties_page, wxID_ANY, "Speed:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
-    m_ctrl_speed = new wxSpinCtrl(properties_page, ID_SPD, wxT("0"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), wxSP_ARROW_KEYS);
+    m_ctrl_speed = new wxSpinCtrl(properties_page, ID_SPD, wxT("0"), wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS);
     m_ctrl_speed->SetRange(0, 7);
     m_ctrl_speed->SetIncrement(1);
     szr2c->Add(m_ctrl_speed, 1, wxALL | wxEXPAND, 5);
@@ -280,67 +272,67 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     palette_choices.Add(wxT("[1] Sprite Lo/Hi"));
     palette_choices.Add(wxT("[2] Player"));
     palette_choices.Add(wxT("[3] Sprite Lo, HUD"));
-    m_ctrl_palette = new wxChoice(properties_page, ID_PAL, wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), palette_choices, 0);
+    m_ctrl_palette = new wxChoice(properties_page, ID_PAL, wxDefaultPosition, wxDefaultSize, palette_choices, 0);
     szr2d->Add(m_ctrl_palette, 1, wxALL | wxEXPAND, 5);
 
     szr2d->Add(new wxStaticText(properties_page, wxID_ANY, "Dialogue:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     m_ctrl_dialogue = new LookupChoiceControl(properties_page, ID_DLG, wxEmptyString, dialogues,
-        wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)));
+        wxDefaultPosition, wxDefaultSize);
     szr2d->Add(m_ctrl_dialogue, 1, wxALL | wxEXPAND, 5);
 
     wxBoxSizer* szr2e = new wxBoxSizer(wxHORIZONTAL);
 
     szr2e->Add(new wxStaticText(properties_page, wxID_ANY, "Behaviour:"), 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     m_ctrl_behaviour = new LookupChoiceControl(properties_page, ID_BEHAV, wxEmptyString, behaviours,
-        wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)));
+        wxDefaultPosition, wxDefaultSize);
     szr2e->Add(m_ctrl_behaviour, 1, wxALL | wxEXPAND, 5);
     szr1->Add(szr2e, 0, wxALL | wxEXPAND, 0);
     szr1->Add(new wxStaticLine(properties_page), 0, wxALL | wxEXPAND, 0);
     wxGridSizer* szr2f = new wxGridSizer(3, 3, 0, 0);
     szr1->Add(szr2f, 2, wxALL | wxEXPAND, 5);
 
-    m_ctrl_hostile = new wxCheckBox(properties_page, ID_FH, _("Hostile"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_hostile = new wxCheckBox(properties_page, ID_FH, _("Hostile"), wxDefaultPosition, wxDefaultSize, 0);
     szr2f->Add(m_ctrl_hostile, 0, wxALL, 5);
 
-    m_ctrl_no_rotate = new wxCheckBox(properties_page, ID_FR, _("No Rotate"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_no_rotate = new wxCheckBox(properties_page, ID_FR, _("No Rotate"), wxDefaultPosition, wxDefaultSize, 0);
     szr2f->Add(m_ctrl_no_rotate, 0, wxALL, 5);
 
-    m_ctrl_no_pickup = new wxCheckBox(properties_page, ID_FP, _("No Pickup"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_no_pickup = new wxCheckBox(properties_page, ID_FP, _("No Pickup"), wxDefaultPosition, wxDefaultSize, 0);
     szr2f->Add(m_ctrl_no_pickup, 0, wxALL, 5);
 
-    m_ctrl_has_dialogue = new wxCheckBox(properties_page, ID_FD, _("Has Dialogue"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_has_dialogue = new wxCheckBox(properties_page, ID_FD, _("Has Dialogue"), wxDefaultPosition, wxDefaultSize, 0);
     szr2f->Add(m_ctrl_has_dialogue, 0, wxALL, 5);
 
-    m_ctrl_visible = new wxCheckBox(properties_page, ID_FV, _("Visible"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_visible = new wxCheckBox(properties_page, ID_FV, _("Visible"), wxDefaultPosition, wxDefaultSize, 0);
     szr2f->Add(m_ctrl_visible, 0, wxALL, 5);
 
-    m_ctrl_solid = new wxCheckBox(properties_page, ID_FS, _("Solid"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_solid = new wxCheckBox(properties_page, ID_FS, _("Solid"), wxDefaultPosition, wxDefaultSize, 0);
     szr2f->Add(m_ctrl_solid, 0, wxALL, 5);
 
-    m_ctrl_has_gravity = new wxCheckBox(properties_page, ID_FG, _("Gravity"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_has_gravity = new wxCheckBox(properties_page, ID_FG, _("Gravity"), wxDefaultPosition, wxDefaultSize, 0);
     szr2f->Add(m_ctrl_has_gravity, 0, wxALL, 5);
 
-    m_ctrl_has_friction = new wxCheckBox(properties_page, ID_FF, _("Friction"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_has_friction = new wxCheckBox(properties_page, ID_FF, _("Friction"), wxDefaultPosition, wxDefaultSize, 0);
     szr2f->Add(m_ctrl_has_friction, 0, wxALL, 5);
 
-    m_ctrl_reserved = new wxCheckBox(properties_page, ID_FX, _("Reserved"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_reserved = new wxCheckBox(properties_page, ID_FX, _("Reserved"), wxDefaultPosition, wxDefaultSize, 0);
     szr2f->Add(m_ctrl_reserved, 0, wxALL, 5);
 
     szr1->Add(new wxStaticLine(properties_page), 0, wxALL | wxEXPAND, 0);
     wxBoxSizer* szr2g = new wxBoxSizer(wxHORIZONTAL);
     szr1->Add(szr2g, 1, wxALL | wxEXPAND, 5);
 
-    m_ctrl_copy_tiles = new wxCheckBox(properties_page, ID_FT, _("Copy Tiles"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_copy_tiles = new wxCheckBox(properties_page, ID_FT, _("Copy Tiles"), wxDefaultPosition, wxDefaultSize, 0);
     szr2g->Add(m_ctrl_copy_tiles, 1, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     szr2g->Add(new wxStaticText(properties_page, wxID_ANY, _("Tile Source:")), 0, wxALL | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 5);
-    m_ctrl_copy_source = new wxSpinCtrl(properties_page, ID_CPYSRC, wxT("0"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(60, -1)), wxSP_ARROW_KEYS);
+    m_ctrl_copy_source = new wxSpinCtrl(properties_page, ID_CPYSRC, "0", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS);
     m_ctrl_copy_source->SetRange(0, 15);
     m_ctrl_copy_source->SetIncrement(1);
     szr2g->Add(m_ctrl_copy_source, 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
 
     
     szr1->Add(new wxStaticLine(properties_page), 0, wxALL | wxEXPAND, 0);
-    m_chest_label = new wxStaticText(properties_page, wxID_ANY, "Chest Options (Chest ID: N/A)", wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_chest_label = new wxStaticText(properties_page, wxID_ANY, "Chest Options (Chest ID: N/A)", wxDefaultPosition, wxDefaultSize, 0);
     wxFont font = m_chest_label->GetFont();
     font.SetWeight(wxFONTWEIGHT_BOLD);
     m_chest_label->SetFont(font);
@@ -348,14 +340,14 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     wxBoxSizer* szr2h = new wxBoxSizer(wxHORIZONTAL);
     szr1->Add(szr2h, 0, wxALL | wxEXPAND, 5);
     szr2h->Add(new wxStaticText(properties_page, wxID_ANY, _("Copy from previous room:"), wxDefaultPosition, wxDefaultSize), 0, wxALIGN_CENTER_VERTICAL);
-    m_ctrl_chest_prev = new wxCheckBox(properties_page, ID_CHEST_PREV, _(" - Setting applies to whole room!"), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    m_ctrl_chest_prev = new wxCheckBox(properties_page, ID_CHEST_PREV, _(" - Setting applies to whole room!"), wxDefaultPosition, wxDefaultSize, 0);
     szr2h->Add(m_ctrl_chest_prev, 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
     wxBoxSizer* szr2i = new wxBoxSizer(wxHORIZONTAL);
     szr1->Add(szr2i, 0, wxALL | wxEXPAND, 5);
-    szr2i->Add(new wxStaticText(properties_page, wxID_ANY, "Chest Flag ID:", wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0), 0, wxALL | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 5);
-    m_ctrl_chest_idx = new wxTextCtrl(properties_page, ID_CHEST_IDX, wxT(""), wxDefaultPosition, wxDLG_UNIT(this, wxSize(60, -1)), wxSP_ARROW_KEYS);
+    szr2i->Add(new wxStaticText(properties_page, wxID_ANY, "Chest Flag ID:", wxDefaultPosition, wxDefaultSize, 0), 0, wxALL | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 5);
+    m_ctrl_chest_idx = new wxTextCtrl(properties_page, ID_CHEST_IDX, wxT(""), wxDefaultPosition, wxDLG_UNIT(this, wxSize(60, -1)), wxTE_READONLY);
     szr2i->Add(m_ctrl_chest_idx, 0, wxALL | wxALIGN_CENTER_VERTICAL, 5);
-    szr2i->Add(new wxStaticText(properties_page, wxID_ANY, "Chest Contents:", wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0), 0, wxALL | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 5);
+    szr2i->Add(new wxStaticText(properties_page, wxID_ANY, "Chest Contents:", wxDefaultPosition, wxDefaultSize, 0), 0, wxALL | wxALIGN_LEFT | wxALIGN_CENTER_VERTICAL, 5);
     m_ctrl_chest_content = new LookupChoiceControl(properties_page, ID_CHEST_CONTENT, "", items, wxDefaultPosition, wxDLG_UNIT(this, wxSize(150, -1)));
     szr2i->Add(m_ctrl_chest_content, 1, wxALL | wxALIGN_CENTER_VERTICAL, 5);
 
@@ -378,35 +370,55 @@ EntityPropertiesWindow::EntityPropertiesWindow(wxWindow* parent, std::shared_ptr
     behaviour_sizer->Add(m_ctrl_behaviour_usage, 0, wxALL | wxEXPAND, 5);
 
     root_sizer->Add(new wxStaticLine(this), 0, wxALL | wxEXPAND, 0);
-    m_sizer_btn = new wxStdDialogButtonSizer();
-    root_sizer->Add(m_sizer_btn, 0, wxALL | wxEXPAND, 5);
-    m_btn_ok = new wxButton(this, wxID_OK, wxT(""), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
+    root_sizer->Add(new wxStaticText(this, wxID_ANY,
+        _("Script edits and applied names are saved immediately, even on Cancel.")), 0, wxLEFT | wxRIGHT, 8);
+    auto* buttons = new wxStdDialogButtonSizer();
+    root_sizer->Add(buttons, 0, wxALL | wxEXPAND, 5);
+    m_btn_ok = new wxButton(this, wxID_OK, wxT(""), wxDefaultPosition, wxDefaultSize, 0);
     m_btn_ok->SetDefault();
-    m_sizer_btn->AddButton(m_btn_ok);
-    m_btn_cancel = new wxButton(this, wxID_CANCEL, wxT(""), wxDefaultPosition, wxDLG_UNIT(this, wxSize(-1, -1)), 0);
-    m_sizer_btn->AddButton(m_btn_cancel);
-    m_sizer_btn->Realize();
+    buttons->AddButton(m_btn_ok);
+    auto* cancel = new wxButton(this, wxID_CANCEL, wxT(""), wxDefaultPosition, wxDefaultSize, 0);
+    buttons->AddButton(cancel);
+    buttons->Realize();
 
+    SetMinClientSize(root_sizer->GetMinSize());
     CentreOnParent(wxBOTH);
     SetAffirmativeId(wxID_OK);
     SetEscapeId(wxID_CANCEL);
 
-    m_btn_ok->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnClickOK), NULL, this);
-    m_btn_cancel->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnClickCancel), NULL, this);
-    m_ctrl_entity_type->Connect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
-    m_ctrl_behaviour->Connect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
-    m_ctrl_behaviour_tab->Connect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
-    m_ctrl_behaviour_name_apply->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnApplyBehaviourName), NULL, this);
-    m_ctrl_behaviour_name_cancel->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnCancelBehaviourName), NULL, this);
-    m_ctrl_chest_prev->Connect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
-    m_ctrl_chest_content->Connect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
-    m_ctrl_dlg_map_dialogue->Connect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnDialogueMapDialogueChange), NULL, this);
-    m_ctrl_dlg_map_script->Connect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnDialogueMapScriptChange), NULL, this);
+    m_btn_ok->Bind(wxEVT_BUTTON, &EntityPropertiesWindow::OnClickOK, this);
+    m_ctrl_entity_type->Bind(wxEVT_CHOICE, &EntityPropertiesWindow::OnChange, this);
+    m_ctrl_behaviour->Bind(wxEVT_CHOICE, &EntityPropertiesWindow::OnChange, this);
+    m_ctrl_behaviour_tab->Bind(wxEVT_CHOICE, &EntityPropertiesWindow::OnChange, this);
+    m_ctrl_behaviour_name_apply->Bind(wxEVT_BUTTON, &EntityPropertiesWindow::OnApplyBehaviourName, this);
+    m_ctrl_behaviour_name_cancel->Bind(wxEVT_BUTTON, &EntityPropertiesWindow::OnCancelBehaviourName, this);
+    m_ctrl_chest_prev->Bind(wxEVT_CHECKBOX, &EntityPropertiesWindow::OnChange, this);
+    m_ctrl_chest_content->Bind(wxEVT_CHOICE, [this](wxCommandEvent& evt) {
+        if (m_ctrl_chest_content->IsEnabled())
+            m_chest_contents = static_cast<uint8_t>(evt.GetInt());
+    });
+    m_ctrl_copy_tiles->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& evt) {
+        m_ctrl_copy_source->Enable(evt.IsChecked());
+    });
+    m_ctrl_dialogue->Bind(wxEVT_CHOICE, [this](wxCommandEvent& evt) {
+        m_ctrl_dlg_map_dialogue->SetSelection(evt.GetInt());
+        RefreshDialogueMapScript();
+    });
+    m_ctrl_dlg_map_dialogue->Bind(wxEVT_CHOICE, &EntityPropertiesWindow::OnDialogueMapDialogueChange, this);
+    m_ctrl_dlg_map_script->Bind(wxEVT_CHOICE, &EntityPropertiesWindow::OnDialogueMapScriptChange, this);
 }
 
-void EntityPropertiesWindow::SetEntity(int id, uint16_t room, const std::vector<Landstalker::Entity>& entities)
+bool EntityPropertiesWindow::SetEntity(int id, uint16_t room, const std::vector<Landstalker::Entity>& entities)
 {
-    m_entity = entities.at(id - 1);
+    if (id <= 0 || static_cast<std::size_t>(id) > entities.size() || room >= m_gd->GetRoomData()->GetRoomCount())
+        return false;
+    wxWindowUpdateLocker lock(this);
+    m_edits = {};
+    m_entity_id = id;
+    m_entity = entities[id - 1];
+    m_was_chest = m_entity.IsChest();
+    m_chest_count = static_cast<int>(std::count_if(entities.begin(), entities.end(),
+        [](const auto& entity) { return entity.IsChest(); }));
     m_room = room;
 
     m_chest_id = 0;
@@ -417,41 +429,41 @@ void EntityPropertiesWindow::SetEntity(int id, uint16_t room, const std::vector<
             m_chest_id++;
         }
     }
-    m_disabled_for_room = m_gd->GetRoomData()->GetNoChestFlagForRoom(m_room);
     auto chests = m_gd->GetRoomData()->GetChestsForRoom(m_room);
-    m_chest_contents = m_chest_id < static_cast<int>(chests.size()) ? chests[m_chest_id] : 0;
-    m_orig_chest_contents = m_chest_contents;
+    m_chest_contents = m_was_chest && m_chest_id < static_cast<int>(chests.size()) ? chests[m_chest_id] : 0;
     m_chest_flag = m_gd->GetRoomData()->GetChestFlagBaseForRoom(m_room) + m_chest_id;
     m_prev_chest_flag = (m_room == 0 ? 0 : m_gd->GetRoomData()->GetChestFlagBaseForRoom(m_room - 1)) + m_chest_id;
     m_prev_chest_contents = m_gd->GetRoomData()->GetChestContentsFromFlag(m_prev_chest_flag);
 
-    const auto entity = &m_entity;
+    const auto& entity = m_entity;
     m_ctrl_dialog_header->SetLabel(Landstalker::StrPrintf("Edit Entity %d", id));
-    m_ctrl_entity_type->SetSelection(entity->GetType());
-    m_ctrl_x->SetValue(entity->GetXDbl());
-    m_ctrl_y->SetValue(entity->GetYDbl());
-    m_ctrl_z->SetValue(entity->GetZDbl());
-    m_ctrl_orientation->SetSelection(static_cast<int>(entity->GetOrientation()));
-    m_ctrl_speed->SetValue(entity->GetSpeed());
-    m_ctrl_palette->SetSelection(entity->GetPalette());
-    m_ctrl_dialogue->SetSelection(entity->GetDialogue());
-    m_ctrl_hostile->SetValue(entity->IsHostile());
-    m_ctrl_no_rotate->SetValue(entity->NoRotate());
-    m_ctrl_no_pickup->SetValue(entity->NoPickup());
-    m_ctrl_has_dialogue->SetValue(entity->HasDialogue());
-    m_ctrl_visible->SetValue(entity->IsVisible());
-    m_ctrl_solid->SetValue(entity->IsSolid());
-    m_ctrl_has_gravity->SetValue(entity->HasGravity());
-    m_ctrl_has_friction->SetValue(entity->HasFriction());
-    m_ctrl_reserved->SetValue(entity->IsReservedSet());
-    m_ctrl_copy_tiles->SetValue(entity->IsTileCopySet());
-    m_ctrl_copy_source->SetValue(entity->GetCopySource());
-    m_ctrl_chest_prev->SetValue(false);
+    m_ctrl_entity_type->SetSelection(entity.GetType());
+    m_ctrl_x->SetValue(entity.GetXDbl());
+    m_ctrl_y->SetValue(entity.GetYDbl());
+    m_ctrl_z->SetValue(entity.GetZDbl());
+    m_ctrl_orientation->SetSelection(static_cast<int>(entity.GetOrientation()));
+    m_ctrl_speed->SetValue(entity.GetSpeed());
+    m_ctrl_palette->SetSelection(entity.GetPalette());
+    m_ctrl_dialogue->SetSelection(entity.GetDialogue());
+    m_ctrl_hostile->SetValue(entity.IsHostile());
+    m_ctrl_no_rotate->SetValue(entity.NoRotate());
+    m_ctrl_no_pickup->SetValue(entity.NoPickup());
+    m_ctrl_has_dialogue->SetValue(entity.HasDialogue());
+    m_ctrl_visible->SetValue(entity.IsVisible());
+    m_ctrl_solid->SetValue(entity.IsSolid());
+    m_ctrl_has_gravity->SetValue(entity.HasGravity());
+    m_ctrl_has_friction->SetValue(entity.HasFriction());
+    m_ctrl_reserved->SetValue(entity.IsReservedSet());
+    m_ctrl_copy_tiles->SetValue(entity.IsTileCopySet());
+    m_ctrl_copy_source->SetValue(entity.GetCopySource());
+    m_ctrl_copy_source->Enable(entity.IsTileCopySet());
+    m_ctrl_chest_prev->SetValue(m_gd->GetRoomData()->GetNoChestFlagForRoom(m_room));
 
-    // Force the behaviour name/script/usage panels to repopulate for the new entity.
+    // Refresh the script and usage the next time the behaviour tab is opened.
     m_current_behaviour_id = wxNOT_FOUND;
-    m_ctrl_behaviour->SetSelection(entity->GetBehaviour());
-    m_ctrl_behaviour_tab->SetSelection(entity->GetBehaviour());
+    m_loaded_behaviour = wxNOT_FOUND;
+    m_ctrl_behaviour->SetSelection(entity.GetBehaviour());
+    m_ctrl_behaviour_tab->SetSelection(entity.GetBehaviour());
 
     // Room dialogue mapping: reload and refresh the slot names in both dialogue dropdowns.
     // Scripts may have changed since the last open, so the character tree is stale; it is
@@ -459,81 +471,52 @@ void EntityPropertiesWindow::SetEntity(int id, uint16_t room, const std::vector<
     m_dialogue_map = m_gd->GetStringData()->GetRoomCharacters(m_room);
     m_dialogue_map_orig = m_dialogue_map;
     m_char_tree_stale = true;
-    m_ctrl_dlg_map_dialogue->SetSelection(entity->GetDialogue());
+    m_ctrl_dlg_map_dialogue->SetSelection(entity.GetDialogue());
     RefreshDialogueNames();
     m_notebook->ChangeSelection(0);
     RefreshDialogueMapScript();
 
     UpdateUI();
     m_btn_ok->SetFocus();
+    return true;
 }
 
 EntityPropertiesWindow::~EntityPropertiesWindow()
 {
-    m_btn_ok->Disconnect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnClickOK), NULL, this);
-    m_btn_cancel->Disconnect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnClickCancel), NULL, this);
-    m_ctrl_entity_type->Disconnect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
-    m_ctrl_behaviour->Disconnect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
-    m_ctrl_behaviour_tab->Disconnect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
-    m_ctrl_behaviour_name_apply->Disconnect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnApplyBehaviourName), NULL, this);
-    m_ctrl_behaviour_name_cancel->Disconnect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnCancelBehaviourName), NULL, this);
-    m_ctrl_chest_prev->Disconnect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
-    m_ctrl_chest_content->Disconnect(wxEVT_COMMAND_CHOICE_SELECTED, wxCommandEventHandler(EntityPropertiesWindow::OnChange), NULL, this);
+    // The control is a child window and outlives the tree it references.
+    DetachCharScriptModel();
 }
 
 void EntityPropertiesWindow::UpdateUI()
 {
-    int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, m_entity.GetBehaviour());
-    const auto* event_focus = wxWindow::FindFocus();
-    if (event_focus == m_ctrl_behaviour_tab)
+    const int behaviour = SelectionOr(m_ctrl_behaviour, m_entity.GetBehaviour());
+    UpdateBehaviourControls(behaviour);
+    if (m_notebook->GetSelection() == 1 && m_loaded_behaviour != behaviour)
     {
-        behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour_tab, behaviour_id);
+        UpdateBehaviourScript(behaviour);
+        UpdateBehaviourUsage(behaviour);
+        m_loaded_behaviour = behaviour;
     }
-    UpdateBehaviourControls(behaviour_id);
-    UpdateBehaviourScript(behaviour_id);
-    UpdateBehaviourUsage(behaviour_id);
 
-    if (ComboSelectionOrParsed(m_ctrl_entity_type, m_entity.GetType()) == 0x12) // Chest
+    const bool chest = SelectionOr(m_ctrl_entity_type, m_entity.GetType()) == 0x12;
+    const bool shared = m_ctrl_chest_prev->GetValue();
+    m_chest_label->SetLabel(chest ? wxString::Format("Chest Options (Chest ID %d)", m_chest_id)
+                                  : _("Chest Options (N/A)"));
+    m_ctrl_chest_prev->Enable(chest && (m_room != 0 || shared));
+    m_ctrl_chest_content->Enable(chest && !shared);
+    if (chest)
     {
-        m_chest_label->SetLabel(Landstalker::StrPrintf("Chest Options (Chest ID %d)", m_chest_id));
-        if (m_ctrl_chest_prev->GetValue())
-        {
-            if (m_disabled_for_room == false)
-            {
-                m_orig_chest_contents = m_chest_contents;
-                m_disabled_for_room = true;
-            }
-            m_ctrl_chest_idx->SetValue(Landstalker::StrPrintf("0x%02X", m_prev_chest_flag));
-            m_ctrl_chest_content->SetSelection(m_prev_chest_contents);
-        }
+        m_ctrl_chest_idx->ChangeValue(wxString::Format("0x%02X", shared ? m_prev_chest_flag : m_chest_flag));
+        const auto item = shared ? m_prev_chest_contents : m_chest_contents;
+        if (item < m_ctrl_chest_content->GetCount())
+            m_ctrl_chest_content->SetSelection(item);
         else
-        {
-            if (m_disabled_for_room == true)
-            {
-                m_chest_contents = m_orig_chest_contents;
-                m_disabled_for_room = false;
-            }
-            else
-            {
-                m_chest_contents = ComboSelectionOrParsed(m_ctrl_chest_content, m_chest_contents);
-            }
-            m_ctrl_chest_idx->SetValue(Landstalker::StrPrintf("0x%02X", m_chest_flag));
-            m_ctrl_chest_content->SetSelection(m_chest_contents);
-        }
-        m_ctrl_chest_prev->SetValue(m_disabled_for_room);
-        m_ctrl_chest_prev->Enable(true);
-        m_ctrl_chest_idx->Enable(false);
-        m_ctrl_chest_content->Enable(!m_disabled_for_room);
+            m_ctrl_chest_content->ChangeValue(wxString::Format("[%02X] Unknown", item));
     }
     else
     {
-        m_chest_label->SetLabel(_("Chest Options (N/A)"));
-        m_ctrl_chest_prev->SetValue(false);
-        m_ctrl_chest_idx->SetValue("");
+        m_ctrl_chest_idx->ChangeValue("");
         m_ctrl_chest_content->ChangeValue("");
-        m_ctrl_chest_prev->Enable(false);
-        m_ctrl_chest_idx->Enable(false);
-        m_ctrl_chest_content->Enable(false);
     }
 }
 
@@ -567,12 +550,8 @@ void EntityPropertiesWindow::UpdateBehaviourScript(int behaviour_id)
         return;
     }
 
-    // Only reopen on an actual script change - this runs from UpdateUI() on every control
-    // event in the dialog, and Open() tears down and rebuilds the whole dataview model.
-    if (m_ctrl_behaviour_script->GetOpenScriptId() != behaviour_id)
-    {
-        m_ctrl_behaviour_script->Open(behaviour_id);
-    }
+    m_ctrl_behaviour_script->FinishEditing();
+    m_ctrl_behaviour_script->Open(behaviour_id);
 }
 
 void EntityPropertiesWindow::UpdateBehaviourUsage(int behaviour_id)
@@ -592,7 +571,8 @@ void EntityPropertiesWindow::UpdateBehaviourUsage(int behaviour_id)
         for (std::size_t entity_idx = 0; entity_idx < entities.size(); ++entity_idx)
         {
             const auto& entity = entities[entity_idx];
-            if (entity.GetBehaviour() != behaviour_id)
+            if ((room == m_room && entity_idx + 1 == static_cast<std::size_t>(m_entity_id)) ||
+                entity.GetBehaviour() != behaviour_id)
             {
                 continue;
             }
@@ -604,9 +584,9 @@ void EntityPropertiesWindow::UpdateBehaviourUsage(int behaviour_id)
                     usage += "\n";
                 }
                 usage += Landstalker::StrWPrintf(L"[%03d] %ls - Entity %d, %ls",
-                    room,
+                    static_cast<int>(room),
                     m_gd->GetRoomData()->GetRoomDisplayName(static_cast<uint16_t>(room)).c_str(),
-                    entity_idx + 1,
+                    static_cast<int>(entity_idx + 1),
                     Landstalker::SpriteData::GetEntityDisplayName(entity.GetType()).c_str());
             }
             ++use_count;
@@ -615,7 +595,7 @@ void EntityPropertiesWindow::UpdateBehaviourUsage(int behaviour_id)
 
     if (use_count == 0)
     {
-        usage = _("No room entities use this behaviour.");
+        usage = _("No other room entities use this behaviour.");
     }
     else if (use_count > max_visible_usage)
     {
@@ -626,8 +606,9 @@ void EntityPropertiesWindow::UpdateBehaviourUsage(int behaviour_id)
 
 bool EntityPropertiesWindow::ApplyBehaviourNameChange()
 {
-    const int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, m_entity.GetBehaviour());
+    const int behaviour_id = SelectionOr(m_ctrl_behaviour, m_entity.GetBehaviour());
     const std::wstring behaviour_name = m_ctrl_behaviour_name->GetValue().ToStdWstring();
+    if (behaviour_name == Landstalker::SpriteData::GetBehaviourDisplayName(behaviour_id)) return true;
     if (behaviour_name.empty() ||
         behaviour_name == Landstalker::utf8_to_wstr(Landstalker::Behaviours::GetScriptName(behaviour_id)))
     {
@@ -656,7 +637,7 @@ bool EntityPropertiesWindow::ApplyBehaviourNameChange()
 
 void EntityPropertiesWindow::RevertBehaviourNameChange()
 {
-    const int behaviour_id = ComboSelectionOrParsed(m_ctrl_behaviour, m_entity.GetBehaviour());
+    const int behaviour_id = SelectionOr(m_ctrl_behaviour, m_entity.GetBehaviour());
     m_ctrl_behaviour_name->ChangeValue(Landstalker::SpriteData::GetBehaviourDisplayName(behaviour_id));
 }
 
@@ -665,11 +646,11 @@ void EntityPropertiesWindow::OnChange(wxCommandEvent& e)
     const auto* event_object = e.GetEventObject();
     if (event_object == m_ctrl_behaviour_tab)
     {
-        m_ctrl_behaviour->SetSelection(ComboSelectionOrParsed(m_ctrl_behaviour_tab, m_entity.GetBehaviour()));
+        m_ctrl_behaviour->SetSelection(SelectionOr(m_ctrl_behaviour_tab, m_entity.GetBehaviour()));
     }
     else if (event_object == m_ctrl_behaviour)
     {
-        m_ctrl_behaviour_tab->SetSelection(ComboSelectionOrParsed(m_ctrl_behaviour, m_entity.GetBehaviour()));
+        m_ctrl_behaviour_tab->SetSelection(SelectionOr(m_ctrl_behaviour, m_entity.GetBehaviour()));
     }
 
     UpdateUI();
@@ -705,14 +686,16 @@ void EntityPropertiesWindow::RefreshDialogueMapScript()
         // Index 0 is "<None>": the first slot past the end of the room's mapping list.
         if (static_cast<std::size_t>(dialogue) < m_dialogue_map.size())
         {
-            m_ctrl_dlg_map_script->SetSelection(m_dialogue_map[dialogue] + 1);
+            const unsigned index = m_dialogue_map[dialogue] + 1;
+            m_ctrl_dlg_map_script->SetSelection(index < m_ctrl_dlg_map_script->GetCount()
+                ? static_cast<int>(index) : wxNOT_FOUND);
         }
         else
         {
             m_ctrl_dlg_map_script->SetSelection(0);
         }
     }
-    if (m_ctrl_dlg_map_hint->IsShown() != hint_was_shown)
+    if (m_ctrl_dlg_map_hint->IsShown() || hint_was_shown)
     {
         m_ctrl_dlg_map_hint->GetParent()->Layout();
     }
@@ -735,12 +718,16 @@ void EntityPropertiesWindow::CommitCharScriptEditing()
     }
 }
 
+void EntityPropertiesWindow::DetachCharScriptModel()
+{
+    if (!m_ctrl_char_script->GetModel()) return;
+    ++m_tree_generation;
+    m_ctrl_char_script->UnselectAll();
+    AssociateDataViewModel(m_ctrl_char_script, nullptr);
+}
+
 void EntityPropertiesWindow::UpdateCharScriptTree()
 {
-    if (!m_ctrl_char_script)
-    {
-        return;
-    }
     // Commit (rather than discard) any in-place edit before the model is swapped out from
     // under it - switching character or tab is navigation, not a request to abandon the edit.
     CommitCharScriptEditing();
@@ -748,10 +735,10 @@ void EntityPropertiesWindow::UpdateCharScriptTree()
     // Building the character category tree is the expensive part of this dialog; don't pay
     // for it until the Dialogue tab is actually shown (OnPageChanged re-runs this then).
     const int selection = m_ctrl_dlg_map_script->IsEnabled() ? m_ctrl_dlg_map_script->GetSelection() : 0;
-    if (m_notebook->GetCurrentPage() != m_dialogue_page || selection <= 0)
+    if (m_notebook->GetCurrentPage() != m_dialogue_page || selection <= 0 ||
+        !m_gd->GetScriptData() || !m_gd->GetScriptData()->GetCharFuncs())
     {
-        m_ctrl_char_script->UnselectAll();
-        AssociateDataViewModel(m_ctrl_char_script, nullptr);
+        DetachCharScriptModel();
         if (m_char_tree_stale)
         {
             m_char_models.clear();
@@ -763,10 +750,9 @@ void EntityPropertiesWindow::UpdateCharScriptTree()
     }
     if (m_char_tree_stale)
     {
-        m_ctrl_char_script->UnselectAll();
-        AssociateDataViewModel(m_ctrl_char_script, nullptr);
+        DetachCharScriptModel();
         m_char_models.clear();
-        m_char_tree = ScriptTreeNode::BuildCategoryTree(m_gd_shared, 2);
+        m_char_tree = ScriptTreeNode::BuildCategoryTree(m_gd, 2);
         m_char_tree.SetParent();
         m_char_models.resize(m_char_tree.children.size());
         m_char_tree_stale = false;
@@ -777,8 +763,7 @@ void EntityPropertiesWindow::UpdateCharScriptTree()
     const int char_count = static_cast<int>(m_char_tree.children.size()) - 1;
     if (char_id >= char_count)
     {
-        m_ctrl_char_script->UnselectAll();
-        AssociateDataViewModel(m_ctrl_char_script, nullptr);
+        DetachCharScriptModel();
         m_ctrl_char_script->Disable();
         UpdateCharScriptButtons();
         return;
@@ -790,12 +775,14 @@ void EntityPropertiesWindow::UpdateCharScriptTree()
         auto it = m_char_tree.children.begin();
         std::advance(it, char_id);
         m_char_models[char_id] = wxObjectDataPtr<ScriptTreeDataViewModel>(new ScriptTreeDataViewModel(
-            *it, m_gd_shared->GetScriptData()->GetCharFuncs(), m_gd_shared,
-            { m_gd_shared->GetScriptData()->GetCharFuncs(), m_gd_shared->GetScriptData()->GetCutsceneFuncs(),
-              m_gd_shared->GetScriptData()->GetShopFuncs(), m_gd_shared->GetScriptData()->GetItemFuncs() }));
+            *it, m_gd->GetScriptData()->GetCharFuncs(), m_gd,
+            { m_gd->GetScriptData()->GetCharFuncs(), m_gd->GetScriptData()->GetCutsceneFuncs(),
+              m_gd->GetScriptData()->GetShopFuncs(), m_gd->GetScriptData()->GetItemFuncs() }));
     }
+    if (m_ctrl_char_script->GetModel() == m_char_models[char_id].get()) return;
+    ++m_tree_generation;
+    wxWindowUpdateLocker lock(m_ctrl_char_script);
     m_ctrl_char_script->UnselectAll();
-    m_ctrl_char_script->Freeze();
     AssociateDataViewModel(m_ctrl_char_script, m_char_models[char_id].get());
     wxDataViewItemArray children;
     m_char_models[char_id]->GetChildren(wxDataViewItem(), children);
@@ -803,7 +790,6 @@ void EntityPropertiesWindow::UpdateCharScriptTree()
     {
         m_ctrl_char_script->ExpandChildren(child);
     }
-    m_ctrl_char_script->Thaw();
     UpdateCharScriptButtons();
 }
 
@@ -816,7 +802,11 @@ void EntityPropertiesWindow::RebuildCharScriptTree()
 void EntityPropertiesWindow::OnPageChanged(wxBookCtrlEvent& e)
 {
     // The character tree defers its (expensive) build until the Dialogue tab is shown.
-    if (m_notebook->GetCurrentPage() == m_dialogue_page)
+    if (m_notebook->GetSelection() == 1)
+    {
+        UpdateUI();
+    }
+    else if (m_notebook->GetCurrentPage() == m_dialogue_page)
     {
         UpdateCharScriptTree();
     }
@@ -866,7 +856,9 @@ void EntityPropertiesWindow::ShowCharScriptAddMenu(bool child)
         menu.Append(ADD_MENU_BASE + static_cast<int>(i), options.at(i).label);
     }
 
+    const auto generation = m_tree_generation;
     const int selection = GetPopupMenuSelectionFromUser(menu);
+    if (generation != m_tree_generation) return;
     if (selection < ADD_MENU_BASE || static_cast<std::size_t>(selection - ADD_MENU_BASE) >= options.size())
     {
         return;
@@ -902,11 +894,13 @@ void EntityPropertiesWindow::RemoveCharScriptItem()
         return;
     }
 
+    const auto generation = m_tree_generation;
     if (wxMessageBox("Remove the selected script item?", "Remove", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
     {
         return;
     }
 
+    if (generation != m_tree_generation) return;
     // Same policy as the Characters script editor: removing a subtree can drop the only
     // reference to an embedded function, so rebuild the category unless the removal is
     // reference-free and inside a standalone function. Both checks walk the subtree, so
@@ -963,7 +957,8 @@ void EntityPropertiesWindow::OnCharScriptItemActivated(wxDataViewEvent& e)
                                  "Custom ASM",
                                  model->GetCustomAsmText(asm_block),
                                  wxTextEntryDialogStyle | wxTE_MULTILINE);
-        if (dialog.ShowModal() == wxID_OK)
+        const auto generation = m_tree_generation;
+        if (dialog.ShowModal() == wxID_OK && generation == m_tree_generation)
         {
             if (model->ApplyCustomAsm(asm_block, dialog.GetValue()))
             {
@@ -990,7 +985,7 @@ void EntityPropertiesWindow::OnCharScriptItemActivated(wxDataViewEvent& e)
     const ScriptTreeNode* node = reinterpret_cast<const ScriptTreeNode*>(e.GetItem().GetID());
     if (model && node && node->type == ScriptTreeNodeType::SCRIPT_ENTRY)
     {
-        if (ScriptEntryPopup::Open(this, m_gd_shared, model, *node))
+        if (ScriptEntryPopup::Open(this, m_gd, model, *node))
         {
             // Both popups edit shared script data this tree displays.
             RebuildCharScriptTree();
@@ -999,7 +994,7 @@ void EntityPropertiesWindow::OnCharScriptItemActivated(wxDataViewEvent& e)
         return;
     }
 
-    if (m_ctrl_char_script && e.GetItem().IsOk())
+    if (model && e.GetItem().IsOk())
     {
         m_ctrl_char_script->EditItem(e.GetItem(), m_ctrl_char_script->GetColumn(0));
     }
@@ -1013,8 +1008,9 @@ void EntityPropertiesWindow::OnCharScriptEditingDone(wxDataViewEvent& e)
     // shared-function markers accurate (mirrors the Characters script editor's policy).
     if (!e.IsEditCancelled() && e.GetItem().IsOk())
     {
-        CallAfter([this]()
+        CallAfter([this, generation = m_tree_generation]()
         {
+            if (generation != m_tree_generation) return;
             // An edit flushed by OnClickOK commits after the dialog has closed - the data is
             // already synced, so just mark the (expensive) tree rebuild for the next open.
             if (IsShown())
@@ -1038,7 +1034,7 @@ void EntityPropertiesWindow::RefreshDialogueNames()
         const std::wstring name = i < m_dialogue_map.size()
             ? m_gd->GetStringData()->GetCharacterDisplayName(m_dialogue_map[i])
             : L"???";
-        labels.Add(Landstalker::StrWPrintf(L"[%02d] %ls", i, name.c_str()));
+        labels.Add(Landstalker::StrWPrintf(L"[%02d] %ls", static_cast<int>(i), name.c_str()));
     }
     m_ctrl_dialogue->SetChoices(labels, m_ctrl_dialogue->GetSelection());
     m_ctrl_dlg_map_dialogue->SetChoices(labels, m_ctrl_dlg_map_dialogue->GetSelection());
@@ -1060,7 +1056,8 @@ void EntityPropertiesWindow::OnDialogueMapScriptChange(wxCommandEvent& e)
     }
     const std::size_t slot = static_cast<std::size_t>(dialogue);
     const int selection = m_ctrl_dlg_map_script->GetSelection();
-    if (selection <= 0)
+    if (selection == wxNOT_FOUND) return;
+    if (selection == 0)
     {
         // "<None>": the mapping list is contiguous (dialogue slot = list index), so only the
         // last mapped slot can be unmapped without renumbering every later dialogue.
@@ -1117,70 +1114,83 @@ void EntityPropertiesWindow::OnCancelBehaviourName(wxCommandEvent& e)
 
 void EntityPropertiesWindow::OnClickOK(wxCommandEvent& /*evt*/)
 {
-    auto* entity = &m_entity;
+    auto updated = m_entity;
     m_ctrl_entity_type->CommitPendingSelection();
     m_ctrl_dialogue->CommitPendingSelection();
     m_ctrl_behaviour->CommitPendingSelection();
     m_ctrl_behaviour_tab->CommitPendingSelection();
-    m_ctrl_chest_content->CommitPendingSelection();
-    // A script edit still open in the character tree's floating editor commits straight into
-    // the script tables (they aren't gated on OK), and would otherwise be lost with the dialog.
-    CommitCharScriptEditing();
-
-    entity->SetType(ComboSelectionOrParsed(m_ctrl_entity_type, entity->GetType()));
-    entity->SetXDbl(m_ctrl_x->GetValue());
-    entity->SetYDbl(m_ctrl_y->GetValue());
-    entity->SetZDbl(m_ctrl_z->GetValue());
-    entity->SetSpeed(m_ctrl_speed->GetValue());
-    const int behaviour_selection = ComboSelectionOrParsed(m_ctrl_behaviour, entity->GetBehaviour());
+    if (m_ctrl_chest_content->IsEnabled() && m_ctrl_chest_content->CommitPendingSelection())
+    {
+        const int item = m_ctrl_chest_content->GetSelection();
+        if (item != wxNOT_FOUND) m_chest_contents = static_cast<uint8_t>(item);
+    }
+    m_ctrl_dlg_map_dialogue->CommitPendingSelection();
+    if (m_dialogue_map != m_dialogue_map_orig &&
+        !Landstalker::RoomDialogueTable::IsValidRoomCharacterList(m_dialogue_map))
+    {
+        wxMessageBox("The room dialogue table can store at most 15 runs of consecutive character IDs.",
+                     "Dialogue Mapping", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    updated.SetType(SelectionOr(m_ctrl_entity_type, updated.GetType()));
+    updated.SetXDbl(m_ctrl_x->GetValue());
+    updated.SetYDbl(m_ctrl_y->GetValue());
+    updated.SetZDbl(m_ctrl_z->GetValue());
+    updated.SetSpeed(m_ctrl_speed->GetValue());
+    const int behaviour_selection = SelectionOr(m_ctrl_behaviour, updated.GetBehaviour());
     if (!ApplyBehaviourNameChange())
     {
         return;
     }
     // No behaviour script commit step: the embedded BehaviourScriptEditorCtrl writes each edit
     // straight into SpriteData as it is made.
-    entity->SetBehaviour(behaviour_selection);
-    entity->SetDialogue(ComboSelectionOrParsed(m_ctrl_dialogue, entity->GetDialogue()));
-    entity->SetOrientation(static_cast<Landstalker::Orientation>(m_ctrl_orientation->GetSelection()));
-    entity->SetPalette(m_ctrl_palette->GetSelection());
-    entity->SetHostile(m_ctrl_hostile->GetValue());
-    entity->SetNoRotate(m_ctrl_no_rotate->GetValue());
-    entity->SetNoPickup(m_ctrl_no_pickup->GetValue());
-    entity->SetHasDialogue(m_ctrl_has_dialogue->GetValue());
-    entity->SetVisible(m_ctrl_visible->GetValue());
-    entity->SetSolid(m_ctrl_solid->GetValue());
-    entity->SetGravity(m_ctrl_has_gravity->GetValue());
-    entity->SetFriction(m_ctrl_has_friction->GetValue());
-    entity->SetReserved(m_ctrl_reserved->GetValue());
-    entity->SetTileCopy(m_ctrl_copy_tiles->GetValue());
-    entity->SetCopySource(m_ctrl_copy_source->GetValue());
-    if (entity->IsChest())
+    updated.SetBehaviour(behaviour_selection);
+    updated.SetDialogue(SelectionOr(m_ctrl_dialogue, updated.GetDialogue()));
+    updated.SetOrientation(static_cast<Landstalker::Orientation>(m_ctrl_orientation->GetSelection()));
+    updated.SetPalette(m_ctrl_palette->GetSelection());
+    updated.SetHostile(m_ctrl_hostile->GetValue());
+    updated.SetNoRotate(m_ctrl_no_rotate->GetValue());
+    updated.SetNoPickup(m_ctrl_no_pickup->GetValue());
+    updated.SetHasDialogue(m_ctrl_has_dialogue->GetValue());
+    updated.SetVisible(m_ctrl_visible->GetValue());
+    updated.SetSolid(m_ctrl_solid->GetValue());
+    updated.SetGravity(m_ctrl_has_gravity->GetValue());
+    updated.SetFriction(m_ctrl_has_friction->GetValue());
+    updated.SetReserved(m_ctrl_reserved->GetValue());
+    updated.SetTileCopy(m_ctrl_copy_tiles->GetValue());
+    updated.SetCopySource(m_ctrl_copy_source->GetValue());
+    m_edits = {};
+    const auto data = m_gd->GetRoomData();
+    const bool was_shared = data->GetNoChestFlagForRoom(m_room);
+    const bool shared = updated.IsChest() ? m_ctrl_chest_prev->GetValue() : was_shared;
+    if (updated.IsChest() || m_was_chest)
     {
-        if (m_disabled_for_room)
+        auto items = data->GetChestsForRoom(m_room);
+        const auto original = items;
+        if (!shared)
         {
-            m_gd->GetRoomData()->SetNoChestFlagForRoom(m_room, true);
+            items.resize(m_chest_count);
+            if (!m_was_chest)
+                items.insert(items.begin() + m_chest_id, m_chest_contents);
+            else if (!updated.IsChest())
+                items.erase(items.begin() + m_chest_id);
+            else
+                items[m_chest_id] = m_chest_contents;
         }
-        else
-        {
-            m_gd->GetRoomData()->SetNoChestFlagForRoom(m_room, false);
-            auto chests = m_gd->GetRoomData()->GetChestsForRoom(m_room);
-            if (m_chest_id >= static_cast<int>(chests.size()))
-            {
-                chests.resize(m_chest_id + 1); // Fill with 0s up to chest_id
-            }
-            chests[m_chest_id] = m_chest_contents;
-            m_gd->GetRoomData()->SetChestsForRoom(m_room, chests);
-        }
-        m_gd->GetRoomData()->CleanupChests(*m_gd);
+        if (shared != was_shared || items != original)
+            m_edits.chests = EntityRoomEdits::Chests{shared, items};
     }
     if (m_dialogue_map != m_dialogue_map_orig)
-    {
-        m_gd->GetStringData()->SetRoomCharacters(m_room, m_dialogue_map);
-    }
+        m_edits.dialogue = m_dialogue_map;
+    m_entity = updated;
     EndModal(wxID_OK);
 }
 
-void EntityPropertiesWindow::OnClickCancel(wxCommandEvent& /*evt*/)
+void EntityPropertiesWindow::EndModal(int result)
 {
-    EndModal(wxID_CANCEL);
+    // Both script editors save live. Close any floating editor before this
+    // cached window can be reused for another entity, including on Escape.
+    m_ctrl_behaviour_script->FinishEditing();
+    CommitCharScriptEditing();
+    wxDialog::EndModal(result);
 }

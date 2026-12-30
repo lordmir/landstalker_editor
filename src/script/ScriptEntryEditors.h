@@ -5,6 +5,7 @@
 #include <memory>
 #include <wx/wx.h>
 #include <wx/dataview.h>
+#include <wx/weakref.h>
 #include <landstalker/script/ScriptTableEntry.h>
 #include <landstalker/main/GameData.h>
 
@@ -70,7 +71,7 @@ public:
         m_index_cell_item = item;
         m_index_cell_col = col;
         m_index_text = index_text;
-        Refresh();
+        Refresh(false);
     }
 
 protected:
@@ -106,7 +107,10 @@ private:
 
         int margin = 0;
         int local_left = 0;
-        if (m_index_cell_dvc)
+        const bool valid_index = m_index_cell_dvc && !m_index_cell_dvc->IsBeingDeleted() &&
+            m_index_cell_dvc->GetColumnCount() >= 2 && m_index_cell_dvc->GetColumn(0) == m_index_cell_col &&
+            m_index_cell_dvc->GetColumn(1)->GetRenderer()->GetEditorCtrl() == this;
+        if (valid_index)
         {
             const wxRect cell_rect = m_index_cell_dvc->GetItemRect(m_index_cell_item, m_index_cell_col);
             // GetPosition()/GetItemRect() don't share a coordinate origin (confirmed via logging -
@@ -131,7 +135,7 @@ private:
             dc.DrawRectangle(margin, 0, size.GetWidth() - margin, size.GetHeight());
         }
 
-        if (m_index_cell_dvc && !m_index_text.empty())
+        if (valid_index && margin > 0 && !m_index_text.empty())
         {
             // Matches the Index column's own wxDataViewTextRenderer("long") look: default (non-bold)
             // font/colour, vertically centred - so the self-drawn text lines up with every other
@@ -146,7 +150,7 @@ private:
         }
     }
 
-    wxDataViewCtrl* m_index_cell_dvc = nullptr;
+    wxWeakRef<wxDataViewCtrl> m_index_cell_dvc;
     wxDataViewItem m_index_cell_item;
     wxDataViewColumn* m_index_cell_col = nullptr;
     wxString m_index_text;

@@ -1,6 +1,7 @@
 #include <script/CutsceneAsmSugar.h>
 
 #include <regex>
+#include <stdexcept>
 #include <sstream>
 #include <iomanip>
 #include <vector>
@@ -125,9 +126,12 @@ namespace
 
 	int ParseImm(const std::string& tok)
 	{
-		return tok.size() > 1 && tok[0] == '$'
-			? static_cast<int>(std::stol(tok.substr(1), nullptr, 16))
-			: static_cast<int>(std::stol(tok, nullptr, 10));
+		const bool hex = tok.front() == '$';
+		const std::string digits = hex ? tok.substr(1) : tok;
+		std::size_t consumed = 0;
+		const auto value = std::stol(digits, &consumed, hex ? 16 : 10);
+		if (consumed != digits.size() || value > 0xFFFF) throw std::invalid_argument("Invalid immediate");
+		return static_cast<int>(value);
 	}
 
 	struct MoveMatch { char size; int id; };
@@ -140,14 +144,14 @@ namespace
 		static const std::regex re(R"(^move(?:\.([bwl]))?\s+#(\$?[0-9A-Fa-f]+)\s*,\s*(d[0-7])$)",
 			std::regex::icase);
 		std::smatch m;
-		if (!std::regex_match(code, m, re) || m[3].str() != reg)
+		if (code.size() > 1024 || !std::regex_match(code, m, re) || m[3].str() != reg)
 		{
 			return false;
 		}
 		out.size = m[1].matched ? static_cast<char>(std::tolower(m[1].str()[0])) : 'w';
 		try { out.id = ParseImm(m[2].str()); }
 		catch (const std::exception&) { return false; }
-		return true;
+		return out.size != 'b' || out.id <= 255;
 	}
 
 	// `bra|bsr[.bsw]  <label>` - returns {is_bsr, target, size}. `size` is the branch's size suffix
@@ -158,7 +162,7 @@ namespace
 	{
 		static const std::regex re(R"(^(bra|bsr)(?:\.([bsw]))?\s+(\w+)$)", std::regex::icase);
 		std::smatch m;
-		if (!std::regex_match(code, m, re))
+		if (code.size() > 1024 || !std::regex_match(code, m, re))
 		{
 			return false;
 		}
@@ -180,7 +184,7 @@ namespace
 			R"(^move(?:\.([bwl]))?\s+#(\$?[0-9A-Fa-f]+)\s*,\s*\(\s*(\w+)\s*\)\.([bwl])$)",
 			std::regex::icase);
 		std::smatch m;
-		if (!std::regex_match(code, m, re))
+		if (code.size() > 1024 || !std::regex_match(code, m, re))
 		{
 			return false;
 		}
@@ -189,7 +193,7 @@ namespace
 		out.symbol = m[3].str();
 		try { out.id = ParseImm(m[2].str()); }
 		catch (const std::exception&) { return false; }
-		return true;
+		return out.size != 'b' || out.id <= 255;
 	}
 
 	// The comment text of a line (after ';', trimmed), or "" if none.
@@ -249,7 +253,7 @@ namespace
 				char bsize = 'w';
 				// Only word-sized branches collapse: the expansion always emits `.w`, so a `.s`/`.b`
 				// call must stay verbatim (it still round-trips exactly, just without the sugar).
-				if (Branch(Code(lines[i + 1]), is_bsr, target, bsize) && bsize == 'w')
+				if (CommentOf(lines[i + 1]).empty() && Branch(Code(lines[i + 1]), is_bsr, target, bsize) && bsize == 'w')
 				{
 					if (const Spec* sp = FindCallSpec(target, !is_bsr, false, d0.size))
 					{
@@ -262,6 +266,7 @@ namespace
 				{
 					MoveMatch d1;
 					if (MoveImm(Code(lines[i + 1]), "d1", d1) && d1.size == 'w' && i + 2 < lines.size()
+						&& CommentOf(lines[i + 1]).empty() && CommentOf(lines[i + 2]).empty()
 						&& Branch(Code(lines[i + 2]), is_bsr, target, bsize) && bsize == 'w')
 					{
 						if (const Spec* sp = FindCallSpec(target, !is_bsr, true, d0.size))
@@ -309,13 +314,17 @@ std::optional<Token> ParseToken(const std::string& sugar_line)
 	static const std::regex re(R"(^<\s*([A-Za-z]+)\s+(\$?[0-9A-Fa-f]+)\s*(?:,\s*(\d+)\s*)?>$)");
 	std::smatch m;
 	const std::string code = Code(sugar_line);
-	if (!std::regex_match(code, m, re) || !FindSpec(m[1].str()))
+	if (code.size() > 1024 || !std::regex_match(code, m, re))
 	{
 		return std::nullopt;
 	}
 	try
 	{
-		return Token{ m[1].str(), ParseImm(m[2].str()), m[3].matched ? std::stoi(m[3].str()) : -1 };
+		const auto* spec = FindSpec(m[1].str());
+		if (!spec || (m[3].matched && !spec->has_wait)) return std::nullopt;
+		const int id = ParseImm(m[2].str());
+		if (spec->size == 'b' && id > 255) return std::nullopt;
+		return Token{ spec->kind, id, m[3].matched ? ParseImm(m[3].str()) : -1 };
 	}
 	catch (const std::exception&)
 	{
@@ -359,6 +368,8 @@ std::string ToAsm(const std::string& sugar_text, const std::function<std::string
 		if (comment.empty() && describe)
 		{
 			comment = describe(*token);
+			// A multi-line display name must never become another assembly instruction.
+			for (char& c : comment) if (c == '\r' || c == '\n') c = ' ';
 		}
 		// Store idiom: a single `move.<size> #id,(symbol).<addr>` line.
 		if (sp->form == Form::Store)

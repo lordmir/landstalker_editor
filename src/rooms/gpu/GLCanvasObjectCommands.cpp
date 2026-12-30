@@ -185,14 +185,7 @@ void GLCanvas::CancelPendingObjectAdd() {
     m_pending_add_hover_x = -1;
     m_pending_add_hover_y = -1;
     m_pending_add_plane_z = 0.0f;
-    m_pending_add_floor_snap = true;
-    m_pending_add_entity_cursor_offset_x = 0.0f;
-    m_pending_add_entity_cursor_offset_y = 0.0f;
     m_pending_add_swap = TileSwap{};
-    m_pending_add_start_x = 0.0f;
-    m_pending_add_start_y = 0.0f;
-    m_pending_add_start_z = 0.0f;
-    m_pending_add_mouse_start = wxPoint(-1, -1);
     m_pending_add_warp_width = 1.0f;
     m_pending_add_warp_height = 1.0f;
     m_pending_add_warp_type = Landstalker::WarpList::Warp::Type::NORMAL;
@@ -441,7 +434,8 @@ void GLCanvas::SelectNextObject(int direction) {
 }
 
 void GLCanvas::CycleSelectedEntityId(int delta) {
-    bool selected_entity = m_selected_entity_idx >= 0 && m_selected_entity_idx < static_cast<int>(m_instances.size());
+    const bool selected_entity = m_pending_add_type != PendingObjectAddType::Entity &&
+        m_selected_entity_idx >= 0 && m_selected_entity_idx < static_cast<int>(m_instances.size());
     if (selected_entity) {
         CaptureObjectUndoState();
     }
@@ -452,7 +446,8 @@ void GLCanvas::CycleSelectedEntityId(int delta) {
 }
 
 void GLCanvas::CycleSelectedEntityPalette() {
-    bool selected_entity = m_selected_entity_idx >= 0 && m_selected_entity_idx < static_cast<int>(m_instances.size());
+    const bool selected_entity = m_pending_add_type != PendingObjectAddType::Entity &&
+        m_selected_entity_idx >= 0 && m_selected_entity_idx < static_cast<int>(m_instances.size());
     if (selected_entity) {
         CaptureObjectUndoState();
     }
@@ -463,7 +458,8 @@ void GLCanvas::CycleSelectedEntityPalette() {
 }
 
 void GLCanvas::SetSelectedEntityOrientation(Landstalker::Orientation orientation) {
-    bool selected_entity = m_selected_entity_idx >= 0 && m_selected_entity_idx < static_cast<int>(m_instances.size());
+    const bool selected_entity = m_pending_add_type != PendingObjectAddType::Entity &&
+        m_selected_entity_idx >= 0 && m_selected_entity_idx < static_cast<int>(m_instances.size());
     if (selected_entity) {
         CaptureObjectUndoState();
     }
@@ -713,34 +709,42 @@ bool GLCanvas::HitTestRoomShopLink(const wxPoint& point) const {
 }
 
 int GLCanvas::HitTestEntity(const wxPoint& point) const {
+    if ((!m_show_entities || m_sprite_opacity <= 0.0f) && !m_show_hitboxes) return -1;
     return GLCanvasEntityEditor(const_cast<GLCanvas&>(*this)).HitTestEntity(point);
 }
 
 int GLCanvas::HitTestEntityBody(const wxPoint& point) const {
+    if ((!m_show_entities || m_sprite_opacity <= 0.0f) && !m_show_hitboxes) return -1;
     return GLCanvasEntityEditor(const_cast<GLCanvas&>(*this)).HitTestEntityBody(point);
 }
 
 int GLCanvas::HitTestEntityZControl(const wxPoint& point) const {
+    if ((!m_show_entities || m_sprite_opacity <= 0.0f) && !m_show_hitboxes) return -1;
     return GLCanvasEntityEditor(const_cast<GLCanvas&>(*this)).HitTestEntityZControl(point);
 }
 
 int GLCanvas::HitTestWarpResizeControl(const wxPoint& point) const {
+    if (!m_show_warps) return 0;
     return GLCanvasWarpEditor(const_cast<GLCanvas&>(*this)).HitTestWarpResizeControl(point);
 }
 
 int GLCanvas::HitTestWarp(const wxPoint& point) const {
+    if (!m_show_warps) return -1;
     return GLCanvasWarpEditor(const_cast<GLCanvas&>(*this)).HitTestWarp(point);
 }
 
 int GLCanvas::HitTestTileSwapRegion(const wxPoint& point) const {
+    if (!m_show_tile_swaps) return -1;
     return GLCanvasTileSwapEditor(const_cast<GLCanvas&>(*this)).HitTestTileSwapRegion(point);
 }
 
 int GLCanvas::HitTestTileSwapRegionResizeControl(const wxPoint& point) const {
+    if (!m_show_tile_swaps) return 0;
     return GLCanvasTileSwapEditor(const_cast<GLCanvas&>(*this)).HitTestTileSwapRegionResizeControl(point);
 }
 
 int GLCanvas::HitTestDoor(const wxPoint& point) const {
+    if (!m_show_tile_swaps) return -1;
     return GLCanvasDoorEditor(const_cast<GLCanvas&>(*this)).HitTestDoor(point);
 }
 

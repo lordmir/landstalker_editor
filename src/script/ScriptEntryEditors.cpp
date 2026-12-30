@@ -135,10 +135,13 @@ public:
 		  m_string_start(gd->GetScriptData()->GetStringStart())
 	{
 		auto* sizer = CreateContentSizer();
+		const auto count = gd->GetStringData()->GetStringCount(Landstalker::StringData::Type::MAIN);
+		// Preserve an existing unresolved reference when the string table is short.
+		const auto current = m_string_start + entry.string;
+		const auto last = std::max(current, std::min(m_string_start + 0x1FFF, count ? count - 1 : 0));
 		m_string_select = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-			wxSP_ARROW_KEYS | wxWANTS_CHARS, m_string_start,
-			static_cast<int>(m_gd->GetStringData()->GetStringCount(Landstalker::StringData::Type::MAIN)) - 1);
-		m_string_select->SetValue(static_cast<int>(entry.string + m_string_start));
+			wxSP_ARROW_KEYS | wxWANTS_CHARS, static_cast<int>(m_string_start), static_cast<int>(last),
+			static_cast<int>(current));
 		m_string_preview = new wxTextCtrl(this, wxID_PREVIEW, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxTE_PROCESS_ENTER | wxWANTS_CHARS);
 		// A bare wxTextCtrl reports a tiny natural minimum - without this, CreateScriptEntryEditor's
@@ -176,25 +179,24 @@ public:
 		sizer->Add(m_string_preview, 1, wxEXPAND | wxLEFT, 8);
 		SetSizer(sizer);
 
-		m_string_select->Bind(wxEVT_SPINCTRL, &ScriptStringEntryEditorCtrl::OnStringIdChanged, this);
+		m_string_select->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent& e) { RefreshPreviewText(); e.Skip(); });
+		m_string_select->Bind(wxEVT_TEXT, [this](wxCommandEvent& e) { RefreshPreviewText(); e.Skip(); });
 	}
 
 	std::unique_ptr<Landstalker::ScriptTableEntry> GetValue() const override
 	{
-		const std::size_t string_idx = static_cast<std::size_t>(m_string_select->GetValue()) - m_string_start;
-		if (string_idx < m_gd->GetStringData()->GetStringCount(Landstalker::StringData::Type::MAIN))
+		const auto id = static_cast<std::size_t>(m_string_select->GetValue());
+		const auto strings = m_gd->GetStringData();
+		const auto type = Landstalker::StringData::Type::MAIN;
+		if (id < m_string_start || id - m_string_start > 0x1FFF) return nullptr;
+		// A typed ID can be committed before the spin control sends its change event.
+		if (id == m_preview_id && id < strings->GetStringCount(type) && m_string_preview->IsModified())
 		{
-			// Only committed here, once, at the true end of the edit session (Escape never reaches
-			// GetValue() at all) - comparing against whatever ID is CURRENTLY selected avoids the
-			// stale-ID-vs-new-ID mismatch that used to let scrolling the ID spinner corrupt an
-			// unrelated string entry.
-			const std::wstring current = m_gd->GetStringData()->GetString(Landstalker::StringData::Type::MAIN, m_string_select->GetValue());
-			if (m_string_preview->GetValue().ToStdWstring() != current)
-			{
-				m_gd->GetStringData()->SetString(Landstalker::StringData::Type::MAIN, m_string_select->GetValue(), m_string_preview->GetValue().ToStdWstring());
-			}
+			const auto text = m_string_preview->GetValue().ToStdWstring();
+			if (text != strings->GetString(type, id)) strings->SetString(type, id, text);
 		}
-		return std::make_unique<Landstalker::ScriptStringEntry>(static_cast<uint16_t>(string_idx), m_clear_check->GetValue(), m_end_check->GetValue());
+		return std::make_unique<Landstalker::ScriptStringEntry>(static_cast<uint16_t>(id - m_string_start),
+			m_clear_check->GetValue(), m_end_check->GetValue());
 	}
 
 	void SetFocus() override
@@ -205,24 +207,17 @@ public:
 private:
 	void RefreshPreviewText()
 	{
-		const std::size_t string_idx = static_cast<std::size_t>(m_string_select->GetValue());
-		if (string_idx < m_gd->GetStringData()->GetStringCount(Landstalker::StringData::Type::MAIN))
-		{
-			m_string_preview->SetValue(m_gd->GetStringData()->GetString(Landstalker::StringData::Type::MAIN, string_idx));
-		}
-		else
-		{
-			m_string_preview->SetValue("???");
-		}
+		const auto id = static_cast<std::size_t>(m_string_select->GetValue());
+		if (id == m_preview_id) return;
+		m_preview_id = id;
+		const auto strings = m_gd->GetStringData();
+		const auto type = Landstalker::StringData::Type::MAIN;
+		const bool valid = id >= m_string_start && id < strings->GetStringCount(type);
+		m_string_preview->ChangeValue(valid ? wxString(strings->GetString(type, id)) : wxString("???"));
+		m_string_preview->Enable(valid);
 	}
 
-	void OnStringIdChanged(wxSpinEvent& evt)
-	{
-		// Purely a display refresh - no persistence happens here, only inside GetValue().
-		RefreshPreviewText();
-		evt.Skip();
-	}
-
+	std::size_t m_preview_id = static_cast<std::size_t>(-1);
 	std::shared_ptr<const Landstalker::GameData> m_gd;
 	std::size_t m_string_start;
 	wxSpinCtrl* m_string_select;
@@ -437,7 +432,8 @@ wxArrayString BuildBgmChoices()
 {
 	return BuildIdPrefixedNameChoices(Landstalker::ScriptPlayBgmEntry::BGMS.size(), [](int i)
 	{
-		return *Landstalker::Labels::Get(Landstalker::Labels::C_SOUNDS, Landstalker::ScriptPlayBgmEntry::BGMS.at(i));
+		const auto id = Landstalker::ScriptPlayBgmEntry::BGMS.at(i);
+		return Landstalker::Labels::Get(Landstalker::Labels::C_SOUNDS, id).value_or(L"Sound " + std::to_wstring(id));
 	}, false);
 }
 
@@ -468,7 +464,7 @@ public:
 	{
 		auto* sizer = CreateContentSizer();
 		m_value_select = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-			wxSP_ARROW_KEYS | wxWANTS_CHARS, 0, 999);
+			wxSP_ARROW_KEYS | wxWANTS_CHARS, 0, 1023);
 		m_value_select->SetValue(entry.num);
 		sizer->Add(new wxStaticText(this, wxID_ANY, "Number:"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
 		sizer->Add(m_value_select, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);

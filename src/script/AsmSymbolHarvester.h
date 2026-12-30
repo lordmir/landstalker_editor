@@ -26,12 +26,12 @@ struct AsmSymbols
 namespace AsmSymbolHarvester
 {
 	// The (cached) symbols reachable from top_level. Blocks on first call for a given (top,base)
-	// while the tree is read; call Prewarm from a worker thread to hide that latency. A tree that
+	// while the tree is read; call Prewarm ahead of time to hide that latency. A tree that
 	// cannot be read yields an empty result rather than an error.
 	const AsmSymbols& Get(const std::filesystem::path& top_level, const std::filesystem::path& base_path);
 
-	// Populate the cache for (top_level, base_path) if it is not already present. Safe to call from a
-	// background thread (the cache is mutex-guarded); does nothing but warm the cache.
+	// Populate the cache for (top_level, base_path) if it is not already present. Starts at most one
+	// background task per project.
 	void Prewarm(const std::filesystem::path& top_level, const std::filesystem::path& base_path);
 }
 

@@ -983,3 +983,36 @@ TEST(ScriptTreeAddSiblingStandaloneTest, CustomItemShopActionNumberingIgnoresEmb
             << "a function header got displaced from its trailing position by index " << i;
     }
 }
+
+TEST(ScriptLineEditsTest, UnloadedModelRejectsStructuralEdits)
+{
+    ScriptDataViewModel model(nullptr);
+    EXPECT_EQ(model.GetRowCount(), 0u);
+    EXPECT_FALSE(model.AddRow(0));
+    EXPECT_FALSE(model.DeleteRow(0));
+    EXPECT_FALSE(model.SwapRows(0, 1));
+}
+
+TEST(ScriptLineEditsTest, StaleSegmentAndInvalidValuesCannotWritePastScript)
+{
+    auto gd = LoadDisasm();
+    if (!gd) GTEST_SKIP() << "US assembly fixture unavailable";
+    const auto script = gd->GetScriptData()->GetScript();
+    const auto count = static_cast<unsigned>(script->GetScriptLineCount());
+    ASSERT_GT(count, 1u);
+    ScriptDataViewModel stale(gd, count + 1, 10);
+    EXPECT_EQ(stale.GetRowCount(), 0u);
+    EXPECT_FALSE(stale.AddRow(0));
+    ScriptDataViewModel full(gd);
+    const auto before = script->ToBytes();
+    EXPECT_FALSE(full.SetValueByRow(wxVariant(-1L), 0, 1));
+    EXPECT_FALSE(full.SetValueByRow(wxVariant(65536L), 0, 1));
+    EXPECT_FALSE(full.SetValueByRow(wxVariant("bad"), 0, 1));
+    EXPECT_FALSE(full.DeleteRow(count));
+    EXPECT_EQ(script->ToBytes(), before);
+
+    *script = Script({0xA0, 0x01});
+    EXPECT_FALSE(full.DeleteRow(0));
+    *script = Script(std::vector<uint8_t>(65536 * 2, 0));
+    EXPECT_FALSE(full.AddRow(0));
+}

@@ -1,6 +1,8 @@
 #include <misc/DamageConstantsFrame.h>
 
+#include <algorithm>
 #include <array>
+#include <wx/wupdlock.h>
 #include <cmath>
 #include <string>
 
@@ -11,7 +13,6 @@
 #include <wx/stattext.h>
 
 #include <landstalker/main/SpriteData.h>
-#include <misc/SpinCtrlSize.h>
 
 namespace
 {
@@ -71,7 +72,7 @@ DamageConstantsFrame::~DamageConstantsFrame()
 
 void DamageConstantsFrame::BuildUI()
 {
-	m_panel->Freeze();
+	wxWindowUpdateLocker lock(m_panel);
 	m_spins.assign(DAMAGE_CONSTANTS.size(), nullptr);
 
 	auto* top = new wxBoxSizer(wxVERTICAL);
@@ -94,7 +95,7 @@ void DamageConstantsFrame::BuildUI()
 			grid->Add(new wxStaticText(box->GetStaticBox(), wxID_ANY, DAMAGE_CONSTANTS[i].label),
 				0, wxALIGN_CENTER_VERTICAL);
 			auto* spin = new wxSpinCtrlDouble(box->GetStaticBox(), wxID_ANY, wxEmptyString,
-				wxDefaultPosition, SpinCtrlSize(110), wxSP_ARROW_KEYS, 0.0, PERCENT_MAX, 0.0, PERCENT_STEP);
+				wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0.0, PERCENT_MAX, 0.0, PERCENT_STEP);
 			spin->SetDigits(2);
 			grid->Add(spin, 0, wxALIGN_CENTER_VERTICAL);
 			grid->Add(new wxStaticText(box->GetStaticBox(), wxID_ANY, "%"), 0, wxALIGN_CENTER_VERTICAL);
@@ -115,12 +116,11 @@ void DamageConstantsFrame::BuildUI()
 	m_panel->SetSizer(top);
 	m_panel->FitInside();
 	m_panel->Layout();
-	m_panel->Thaw();
 }
 
 bool DamageConstantsFrame::Open()
 {
-	if (!m_gd)
+	if (!m_gd || !m_gd->GetSpriteData())
 	{
 		return false;
 	}
@@ -148,7 +148,7 @@ void DamageConstantsFrame::ClearGameData()
 
 void DamageConstantsFrame::LoadValues()
 {
-	const bool have_data = static_cast<bool>(m_gd);
+	const bool have_data = m_gd && m_gd->GetSpriteData();
 	for (std::size_t i = 0; i < m_spins.size(); ++i)
 	{
 		if (!m_spins[i])
@@ -166,11 +166,13 @@ void DamageConstantsFrame::LoadValues()
 
 void DamageConstantsFrame::CommitSpin(std::size_t index)
 {
-	if (!m_gd || index >= m_spins.size() || !m_spins[index])
+	if (!m_gd || !m_gd->GetSpriteData() || index >= m_spins.size() || !m_spins[index])
 	{
 		return;
 	}
-	const uint16_t raw = PercentToRaw(m_spins[index]->GetValue());
+	const double value = m_spins[index]->GetValue();
+	if (!std::isfinite(value)) return;
+	const uint16_t raw = PercentToRaw(value);
 	auto sd = m_gd->GetSpriteData();
 	if (sd->GetDamageConstant(DAMAGE_CONSTANTS[index].name) != raw)
 	{

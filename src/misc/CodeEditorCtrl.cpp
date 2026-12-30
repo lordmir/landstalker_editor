@@ -3,6 +3,7 @@
 #include <wx/font.h>
 #include <wx/settings.h>
 
+#include <algorithm>
 #include <string>
 
 CodeEditorCtrl::CodeEditorCtrl(wxWindow* parent, wxWindowID id)
@@ -97,54 +98,47 @@ void CodeEditorCtrl::Style()
 void CodeEditorCtrl::LoadCode(const wxString& text, bool editable)
 {
 	m_loading = true;
+	m_first_dirty = m_last_dirty = -1;
+	if (AutoCompActive()) AutoCompCancel();
+	EOLAnnotationClearAll();
 	SetReadOnly(false);
 	SetText(text);
 	EmptyUndoBuffer();
 	SetSavePoint();
 	m_loading = false;
-	RefreshDecorations();
+	RefreshDecorations(0, GetLineCount() - 1);
 	SetReadOnly(!editable);
 }
 
 void CodeEditorCtrl::ClearCode()
 {
-	SetReadOnly(false);
-	ClearAll();
-	EOLAnnotationClearAll();
-	SetSavePoint();
-	SetReadOnly(true);
+	LoadCode(wxEmptyString, false);
 }
 
-void CodeEditorCtrl::RefreshDecorations()
+void CodeEditorCtrl::RefreshDecorations(int first, int last)
 {
-	ApplyHints();
-	ColourTokens();
-}
-
-void CodeEditorCtrl::ApplyHints()
-{
-	EOLAnnotationClearAll();
-	const int lines = GetLineCount();
-	for (int i = 0; i < lines; ++i)
+	for (int i = first; i <= last; ++i)
 	{
-		const std::string hint = HintForLine(GetLine(i).ToStdString(wxConvUTF8));
-		if (!hint.empty())
+		const auto text = GetLine(i).ToStdString(wxConvUTF8);
+		const auto hint = HintForLine(text);
+		const wxString annotation = hint.empty() ? wxString() : "  " + wxString::FromUTF8(hint);
+		if (EOLAnnotationGetText(i) != annotation)
 		{
-			EOLAnnotationSetText(i, "  " + wxString::FromUTF8(hint));
-			EOLAnnotationSetStyle(i, HINT_STYLE);
+			EOLAnnotationSetText(i, annotation);
+			if (!hint.empty()) EOLAnnotationSetStyle(i, HINT_STYLE);
 		}
+		ColourTokens(PositionFromLine(i), text);
 	}
 }
 
-void CodeEditorCtrl::ColourTokens()
+void CodeEditorCtrl::ColourTokens(int start, const std::string& text)
 {
-	const std::string text = GetText().ToStdString(wxConvUTF8);
 	const int len = static_cast<int>(text.size());
 	// Positions are byte offsets, which match Scintilla's (UTF-8) internal buffer.
 	for (int ind : { IND_TOKEN_OK, IND_TOKEN_ERR })
 	{
 		SetIndicatorCurrent(ind);
-		IndicatorClearRange(0, len);
+		IndicatorClearRange(start, len);
 	}
 	for (int i = 0; i < len; )
 	{
@@ -164,7 +158,7 @@ void CodeEditorCtrl::ColourTokens()
 		const std::string span = text.substr(i, end - i);
 		const bool ok = closed && IsTokenValid(span);
 		SetIndicatorCurrent(ok ? IND_TOKEN_OK : IND_TOKEN_ERR);
-		IndicatorFillRange(i, end - i);
+		IndicatorFillRange(start + i, end - i);
 		i = end;
 	}
 }
@@ -190,15 +184,24 @@ void CodeEditorCtrl::OnModified(wxStyledTextEvent& evt)
 	// React only to actual text edits, not while LoadCode is populating. Scintilla forbids changing
 	// the control (the EOL annotations here count) from inside a MODIFIED notification, so defer the
 	// decoration refresh until the notification has unwound.
-	if (!m_loading && (evt.GetModificationType() & (wxSTC_MOD_INSERTTEXT | wxSTC_MOD_DELETETEXT))
-		&& !m_refresh_pending)
+	if (!m_loading && (evt.GetModificationType() & (wxSTC_MOD_INSERTTEXT | wxSTC_MOD_DELETETEXT)))
 	{
-		m_refresh_pending = true;
-		CallAfter([this]()
+		const int line = LineFromPosition(evt.GetPosition());
+		m_first_dirty = m_first_dirty < 0 ? line : std::min(m_first_dirty, line);
+		// Keep later dirty lines covered when a paste inserts lines above them.
+		m_last_dirty = std::max(m_last_dirty, line) + std::max(0, evt.GetLinesAdded());
+		if (!m_refresh_pending)
 		{
-			m_refresh_pending = false;
-			RefreshDecorations();
-		});
+			m_refresh_pending = true;
+			CallAfter([this]()
+			{
+				m_refresh_pending = false;
+				const int first = m_first_dirty;
+				const int last = std::min(m_last_dirty, GetLineCount() - 1);
+				m_first_dirty = m_last_dirty = -1;
+				if (first >= 0) RefreshDecorations(first, last);
+			});
+		}
 	}
 	evt.Skip();
 }

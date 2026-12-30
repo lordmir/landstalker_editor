@@ -14,13 +14,13 @@ ScriptEditorDialog::ScriptEditorDialog(wxWindow* parent, std::shared_ptr<Landsta
 {
 	MakeModalDialogMovable(this);
 
-	const auto script = gd->GetScriptData()->GetScript();
-	const int line_count = static_cast<int>(script->GetScriptLineCount());
+	const auto script = gd && gd->GetScriptData() ? gd->GetScriptData()->GetScript() : nullptr;
+	const int line_count = script ? static_cast<int>(script->GetScriptLineCount()) : 0;
 	int start = 0;
 	int count = 0;
-	if (line_count > 0)
+	if (script_id >= 0 && script_id < line_count)
 	{
-		start = std::clamp(script_id, 0, line_count - 1);
+		start = script_id;
 		int end = start;
 		while (start > 0 && !Landstalker::IsSegmentTerminator(script->GetScriptLine(start - 1)))
 		{
@@ -35,7 +35,20 @@ ScriptEditorDialog::ScriptEditorDialog(wxWindow* parent, std::shared_ptr<Landsta
 
 	wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
 	m_editor = new ScriptEditorCtrl(this);
-	m_editor->SetGameData(gd, start, count);
+	if (count > 0)
+	{
+		m_editor->SetGameData(gd, start, count);
+		m_editor->Open(script_id - start);
+	}
+	else SetTitle(_("Script unavailable"));
+	Bind(wxEVT_BUTTON, [this](wxCommandEvent& e) {
+		m_editor->CommitPendingEdits();
+		e.Skip();
+	}, wxID_CLOSE);
+	Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& e) {
+		m_editor->CommitPendingEdits();
+		e.Skip();
+	});
 	sizer->Add(m_editor, 1, wxEXPAND | wxALL, 4);
 	sizer->Add(CreateSeparatedButtonSizer(wxCLOSE), 0, wxEXPAND | wxALL, 4);
 	SetSizer(sizer);

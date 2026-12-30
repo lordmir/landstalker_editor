@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cctype>
 #include <regex>
-#include <thread>
 #include <variant>
 #include <vector>
 
@@ -38,6 +37,21 @@ namespace
 	// Autocomplete user-list id for the constant/label symbol list (stages 1/2 are 1/2 above).
 	constexpr int AC_SYMBOL_LIST = 3;
 
+	// Match the input editor's button/duration pairs. A duration isn't a sequence boundary.
+	int PlaybackCount(const Landstalker::GameData& game)
+	{
+		const auto sprites = game.GetSpriteData();
+		if (!sprites) return 0;
+		const auto& bytes = sprites->GetInputPlayback();
+		int count = 0;
+		for (std::size_t i = 0; i < bytes.size() && count < 256; ++count)
+		{
+			while (i < bytes.size() && bytes[i] != 0x80) i += 2;
+			if (i < bytes.size()) ++i;
+		}
+		return count;
+	}
+
 	bool IsSymbolChar(char c)
 	{
 		return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
@@ -54,24 +68,21 @@ void CutsceneCodeEditor::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 	m_gd = std::move(gd);
 	if (m_gd && !m_gd->GetAsmFilename().empty())
 	{
-		// Warm the symbol cache off-thread so typing '#' / Ctrl+Space is instant. The worker only
-		// touches the harvester's own (mutex-guarded) cache and captures paths by value - it never
-		// references this editor, so it is safe even if the dialog closes first.
-		const auto top = m_gd->GetAsmFilename();
-		const auto base = m_gd->GetBasePath();
-		std::thread([top, base]() { AsmSymbolHarvester::Prewarm(top, base); }).detach();
+		AsmSymbolHarvester::Prewarm(m_gd->GetAsmFilename(), m_gd->GetBasePath());
 	}
 }
 
 void CutsceneCodeEditor::LoadAsm(const std::string& asm_text, bool editable)
 {
 	// The previews show as inline hints and are re-attached to the asm on GetAsm.
+	m_ac_start = m_ac_id_start = m_ac_sym_start = -1;
 	m_hints = CutsceneSugar::CallComments(asm_text);
 	LoadCode(wxString::FromUTF8(CutsceneSugar::ToSugar(asm_text)), editable);
 }
 
 void CutsceneCodeEditor::ClearAsm()
 {
+	m_ac_start = m_ac_id_start = m_ac_sym_start = -1;
 	m_hints.clear();
 	ClearCode();
 }
@@ -164,7 +175,7 @@ std::string CutsceneCodeEditor::FlagMacroHint(const std::string& line) const
 	static const std::regex re(
 		R"(^\s*(?:\w+:\s*)?(?:Set|Clear|Toggle|Test)Flag\s+(\w+))", std::regex::icase);
 	std::smatch m;
-	if (!std::regex_search(line, m, re))
+	if (line.size() > 1024 || !std::regex_search(line, m, re))
 	{
 		return {};
 	}
@@ -200,14 +211,15 @@ void CutsceneCodeEditor::ActivateLink(const std::string& line)
 
 void CutsceneCodeEditor::OpenInputScript(int sequence)
 {
-	if (!m_gd)
+	if (!m_gd || sequence < 0 || sequence >= PlaybackCount(*m_gd))
 	{
 		return;
 	}
 	wxWindow* parent = wxGetTopLevelParent(this);
 	auto gd = m_gd;
-	CallAfter([parent, gd, sequence]()
+	CallAfter([this, parent, gd, sequence]()
 	{
+		if (m_gd != gd || !IsShownOnScreen()) return;
 		InputScriptDialog dlg(parent, gd, sequence);
 		dlg.ShowModal();
 	});
@@ -215,15 +227,17 @@ void CutsceneCodeEditor::OpenInputScript(int sequence)
 
 void CutsceneCodeEditor::OpenIntroString(int id)
 {
-	if (!m_gd)
+	if (!m_gd || !m_gd->GetStringData() || id < 1 ||
+		static_cast<std::size_t>(id) > m_gd->GetStringData()->GetIntroStringCount())
 	{
 		return;
 	}
 	wxWindow* parent = wxGetTopLevelParent(this);
 	auto gd = m_gd;
 	const int row = id - 1; // stored id is 1-based; the string editor's rows are 0-based
-	CallAfter([parent, gd, row]()
+	CallAfter([this, parent, gd, row]()
 	{
+		if (m_gd != gd || !IsShownOnScreen()) return;
 		IntroStringDialog dlg(parent, gd, row);
 		dlg.ShowModal();
 	});
@@ -238,8 +252,9 @@ void CutsceneCodeEditor::OpenCutsceneScript(int script_id)
 	// Deferred so the click's event processing unwinds before the modal loop starts.
 	wxWindow* parent = wxGetTopLevelParent(this);
 	auto gd = m_gd;
-	CallAfter([parent, gd, script_id]()
+	CallAfter([this, parent, gd, script_id]()
 	{
+		if (m_gd != gd || !IsShownOnScreen()) return;
 		// LoadCutsceneDialogue indexes the cutscene table. ScriptID entries point
 		// straight at dialogue, while ScriptJump entries need the function tree.
 		const auto data = gd->GetScriptData();
@@ -287,7 +302,7 @@ void CutsceneCodeEditor::OnCharTyped(int key)
 		const std::string s = GetTextRange(PositionFromLine(line), caret).ToStdString(wxConvUTF8);
 		static const std::regex macro_re(
 			R"(^\s*(?:\w+:\s*)?(?:Set|Clear|Toggle|Test)Flag\s+$)", std::regex::icase);
-		if (std::regex_search(s, macro_re))
+		if (s.size() <= 1024 && std::regex_search(s, macro_re))
 		{
 			m_ac_sym_start = caret; // the flag name goes right after the space just typed
 			CallAfter([this]() { ShowSymbolAutocomplete(true, "FLAG_"); });
@@ -345,6 +360,7 @@ void CutsceneCodeEditor::ReopenAutocomplete()
 
 void CutsceneCodeEditor::ShowKindAutocomplete()
 {
+	if (GetReadOnly() || !HasFocus() || m_ac_start < 0 || m_ac_start > GetCurrentPos()) return;
 	// Stage 1: pick the call kind. The caller sets m_ac_start to the '<' the selection replaces from
 	// (or the caret, when there is no '<' yet and the kind selection inserts it).
 	std::vector<std::string> kinds = CutsceneSugar::Kinds();
@@ -364,6 +380,7 @@ void CutsceneCodeEditor::ShowKindAutocomplete()
 
 void CutsceneCodeEditor::ShowIdAutocomplete()
 {
+	if (GetReadOnly() || !HasFocus() || m_ac_id_start < 0 || m_ac_id_start > GetCurrentPos()) return;
 	// Stage 2: the ids for the kind chosen in stage 1, each mapped to its name (may be blank).
 	std::map<int, std::wstring> ids;
 	if (m_ac_kind == "ShowIntroString")
@@ -373,7 +390,7 @@ void CutsceneCodeEditor::ShowIdAutocomplete()
 		if (m_gd && m_gd->GetStringData())
 		{
 			const auto count = m_gd->GetStringData()->GetIntroStringCount();
-			for (std::size_t i = 0; i < count; ++i)
+			for (std::size_t i = 0; i < count && i < 255; ++i)
 			{
 				const int id = static_cast<int>(i) + 1; // the picked/stored id is 1-based
 				ids[id] = wxString::FromUTF8(IntroStringText(id)).ToStdWstring();
@@ -382,27 +399,30 @@ void CutsceneCodeEditor::ShowIdAutocomplete()
 	}
 	else if (m_ac_kind == "Playback")
 	{
-		// Input scripts have no id table - enumerate the sequences (0x80-terminated) in the playback
-		// data so every id is pickable even before it is named, merging any names that do exist.
-		if (m_gd && m_gd->GetSpriteData())
+		const int count = m_gd ? PlaybackCount(*m_gd) : 0;
+		for (int i = 0; i < count; ++i)
 		{
-			const auto& bytes = m_gd->GetSpriteData()->GetInputPlayback();
-			int count = 0;
-			for (auto b : bytes)
-			{
-				if (b == 0x80) ++count;
-			}
-			for (int i = 0; i < count; ++i)
-			{
-				ids[i] = InputTableFrame::DisplayName(i).ToStdWstring();
-			}
+			ids[i] = InputTableFrame::DisplayName(i).ToStdWstring();
 		}
 	}
 	else
 	{
-		for (const auto& c : Landstalker::Labels::GetCategory(CategoryFor(m_ac_kind)))
+		// Unnamed entries are still valid dialogue targets.
+		const auto data = m_gd ? m_gd->GetScriptData() : nullptr;
+		const auto table = data ? data->GetCutsceneTable() : nullptr;
+		const auto labels = Landstalker::Labels::GetCategory(CategoryFor(m_ac_kind));
+		if (table)
 		{
-			ids[c.first] = c.second;
+			for (std::size_t i = 0; i < table->size() && i <= 0xFFFF; ++i)
+			{
+				const int id = static_cast<int>(i);
+				const auto label = labels.find(id);
+				ids[id] = label == labels.end() ? L"" : label->second;
+			}
+		}
+		else
+		{
+			ids = labels;
 		}
 	}
 	if (ids.empty())
@@ -416,8 +436,12 @@ void CutsceneCodeEditor::ShowIdAutocomplete()
 	{
 		// "0XX  name" - the id (bare hex, so typing digits filters and it reads as the real value)
 		// first, then the name; the id is recovered via m_ac_items on selection.
-		const std::string item = wxString::Format("%03X  ", static_cast<unsigned>(c.first)).ToStdString()
+		std::string item = wxString::Format("%03X  ", static_cast<unsigned>(c.first)).ToStdString()
 			+ wxString(c.second).ToStdString(wxConvUTF8);
+		for (char& ch : item)
+		{
+			if (ch == '\x1F' || ch == '\r' || ch == '\n') ch = ' ';
+		}
 		m_ac_items[item] = c.first;
 		items.push_back(item);
 	}
@@ -454,6 +478,7 @@ const AsmSymbols* CutsceneCodeEditor::Symbols() const
 
 void CutsceneCodeEditor::ShowSymbolAutocomplete(bool constants_only, const std::string& name_prefix)
 {
+	if (GetReadOnly() || !HasFocus() || m_ac_sym_start < 0 || m_ac_sym_start > GetCurrentPos()) return;
 	const AsmSymbols* syms = Symbols();
 	if (!syms)
 	{
@@ -507,7 +532,7 @@ void CutsceneCodeEditor::OnUserListSelect(int list_type, const wxString& text)
 {
 	if (list_type == AC_KIND_LIST)
 	{
-		if (m_ac_start < 0)
+		if (GetReadOnly() || m_ac_start < 0 || m_ac_start > GetCurrentPos())
 		{
 			return;
 		}
@@ -525,7 +550,7 @@ void CutsceneCodeEditor::OnUserListSelect(int list_type, const wxString& text)
 	}
 	if (list_type == AC_ID_LIST)
 	{
-		if (m_ac_id_start < 0)
+		if (GetReadOnly() || m_ac_id_start < 0 || m_ac_id_start > GetCurrentPos())
 		{
 			return;
 		}
@@ -543,12 +568,11 @@ void CutsceneCodeEditor::OnUserListSelect(int list_type, const wxString& text)
 		ReplaceTarget(tail);
 		GotoPos(m_ac_id_start + static_cast<int>(tail.length()));
 		m_ac_id_start = -1;
-		RefreshDecorations();
 		return;
 	}
 	if (list_type == AC_SYMBOL_LIST)
 	{
-		if (m_ac_sym_start < 0)
+		if (GetReadOnly() || m_ac_sym_start < 0 || m_ac_sym_start > GetCurrentPos())
 		{
 			return;
 		}

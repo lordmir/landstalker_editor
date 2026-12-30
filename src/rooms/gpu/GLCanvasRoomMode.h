@@ -17,18 +17,15 @@ public:
     void HandleLeftDown(const wxMouseEvent& evt);
     // Opens object properties from a double click when an object is hit.
     bool HandleLeftDClick(const wxMouseEvent& evt);
-    // Completes room-object drags and left-button panning.
-    void HandleLeftUp(const wxMouseEvent& evt);
     // Handles context actions and right-click navigation for the room view.
     void HandleRightDown(const wxMouseEvent& evt);
-    // Completes a right-button entity height drag.
-    void HandleRightUp(const wxMouseEvent& evt);
     // Clears room-object hover state when the pointer leaves the canvas.
     void HandleMouseLeave(const wxMouseEvent& evt);
+    void FinishActiveDrag();
     // Cancels any active room-object drag or room-mode pan.
     void CancelActiveDrag();
-    // Advances room-object sprite animations and periodic floor projections.
-    void UpdateAnimations(float dt);
+    // Returns whether a visible sprite changed frames.
+    bool UpdateAnimations(float dt);
     // Draws room-mode overlays after the base room has rendered.
     void Render(int width, int height);
 

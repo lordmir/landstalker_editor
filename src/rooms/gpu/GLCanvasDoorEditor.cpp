@@ -358,7 +358,7 @@ void GLCanvasDoorEditor::ToggleSelectedDoorPreview()
 
 	m_canvas.m_door_preview_active = true;
 	m_canvas.m_door_preview_idx = m_canvas.m_selected_door_idx;
-	m_canvas.m_mapRenderer.LoadPreviewRoom(m_canvas.m_current_room, *m_canvas.m_tileswap_preview_map);
+	m_canvas.m_mapRenderer.LoadPreviewRoom(m_canvas.m_current_room, m_canvas.m_tileswap_preview_map);
 	m_canvas.m_heightmapRenderer.SetPreviewMap(m_canvas.m_tileswap_preview_map);
 	m_canvas.RefreshObjectPlacementsFromHeightmap();
 }

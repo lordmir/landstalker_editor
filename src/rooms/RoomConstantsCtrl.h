@@ -14,7 +14,7 @@ class RoomConstantsEditorCtrl : public wxPanel
 {
 public:
 	RoomConstantsEditorCtrl(wxWindow* parent, ImageList* imglst);
-	virtual ~RoomConstantsEditorCtrl();
+	void CommitPendingEdits();
 
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
 	virtual void ClearGameData();

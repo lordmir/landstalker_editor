@@ -15,6 +15,8 @@ public:
 
     // Renders the current room information panel and records link hit boxes.
     void Render(int width, int height);
+    int LinkAt(const wxPoint& point) const;
+    void ClearLinks() { m_links.clear(); }
     // Returns the linked destination room under the mouse point (navigation links only), or a
     // negative value when none is hit.
     int HitTest(const wxPoint& point) const;

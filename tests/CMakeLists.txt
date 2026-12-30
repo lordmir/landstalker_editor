@@ -2,7 +2,14 @@ add_executable(editor_script_tree_tests
     test_script_tree.cpp
     test_behaviour_editor.cpp
     test_room_panels.cpp
+    test_assembly_editor.cpp
+    test_charset_editor.cpp
+    test_progress_flags.cpp
+    ${CMAKE_SOURCE_DIR}/src/script/ProgressFlagsDataViewModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/script/CutsceneAsmSugar.cpp
+    ${CMAKE_SOURCE_DIR}/src/script/AsmSymbolHarvester.cpp
     ${CMAKE_SOURCE_DIR}/src/rooms/TileSwapDataViewModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/rooms/FlagDataViewModel.cpp
     ${CMAKE_SOURCE_DIR}/src/rooms/DoorDataViewModel.cpp
     ${CMAKE_SOURCE_DIR}/src/behaviours/BehaviourScriptDataViewModel.cpp
     ${CMAKE_SOURCE_DIR}/src/behaviours/BehaviourCommandDataViewRenderer.cpp

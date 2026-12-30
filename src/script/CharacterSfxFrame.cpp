@@ -30,8 +30,8 @@ bool CharacterSfxEditorFrame::Open(int chr)
 
 void CharacterSfxEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
-	m_gd = gd;
-	m_editor->SetGameData(gd);
+	m_gd = gd && gd->GetStringData() ? gd : nullptr;
+	m_editor->SetGameData(m_gd);
 }
 
 void CharacterSfxEditorFrame::ClearGameData()
@@ -43,7 +43,9 @@ void CharacterSfxEditorFrame::ClearGameData()
 void CharacterSfxEditorFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
 {
 	ClearMenu(menu);
-	auto& fileMenu = *menu.GetMenu(menu.FindMenu("File"));
+	const int file = menu.FindMenu("File");
+	if (file == wxNOT_FOUND) return;
+	auto& fileMenu = *menu.GetMenu(file);
 	AddMenuItem(fileMenu, 0, ID_FILE_EXPORT_YML, "Export Sound Effects as YAML...");
 	AddMenuItem(fileMenu, 1, ID_FILE_IMPORT_YML, "Import Sound Effects from YAML...");
 }

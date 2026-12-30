@@ -12,12 +12,8 @@ GLCanvasHeightmapHitTest::GLCanvasHeightmapHitTest(const GLCanvas& canvas)
 
 float GLCanvasHeightmapHitTest::FloorUnderRect(float min_x, float min_y, float max_x, float max_y) const
 {
-    auto map_entry = m_canvas.m_gd->GetRoomData()->GetMapForRoom(m_canvas.m_current_room);
-    if (!map_entry) {
-        return 0.0f;
-    }
-
-    auto map = m_canvas.m_tileswap_preview_map ? m_canvas.m_tileswap_preview_map : map_entry->GetData();
+    auto map = m_canvas.m_tileswap_preview_map ? m_canvas.m_tileswap_preview_map : m_canvas.CurrentRoomMap();
+    if (!map) return 0.0f;
     constexpr float heightmap_entity_offset = 12.0f;
     float hm_min_x = min_x - heightmap_entity_offset;
     float hm_min_y = min_y - heightmap_entity_offset;
@@ -46,12 +42,8 @@ float GLCanvasHeightmapHitTest::FloorUnderRect(float min_x, float min_y, float m
 
 float GLCanvasHeightmapHitTest::FloorUnderPoint(float x, float y) const
 {
-    auto map_entry = m_canvas.m_gd->GetRoomData()->GetMapForRoom(m_canvas.m_current_room);
-    if (!map_entry) {
-        return 0.0f;
-    }
-
-    auto map = m_canvas.m_tileswap_preview_map ? m_canvas.m_tileswap_preview_map : map_entry->GetData();
+    auto map = m_canvas.m_tileswap_preview_map ? m_canvas.m_tileswap_preview_map : m_canvas.CurrentRoomMap();
+    if (!map) return 0.0f;
     constexpr float heightmap_entity_offset = 12.0f;
     int cell_x = static_cast<int>(std::floor(x - heightmap_entity_offset));
     int cell_y = static_cast<int>(std::floor(y - heightmap_entity_offset));
@@ -65,12 +57,8 @@ float GLCanvasHeightmapHitTest::FloorUnderPoint(float x, float y) const
 
 bool GLCanvasHeightmapHitTest::ShadowOccludedByHeightmap(float min_x, float min_y, float max_x, float max_y, float z) const
 {
-    auto map_entry = m_canvas.m_gd->GetRoomData()->GetMapForRoom(m_canvas.m_current_room);
-    if (!map_entry) {
-        return false;
-    }
-
-    auto map = map_entry->GetData();
+    auto map = m_canvas.CurrentRoomMap();
+    if (!map) return false;
     constexpr float heightmap_entity_offset = 12.0f;
     float hm_min_x = min_x - heightmap_entity_offset;
     float hm_min_y = min_y - heightmap_entity_offset;
@@ -114,12 +102,8 @@ bool GLCanvasHeightmapHitTest::ShadowOccludedByHeightmap(float min_x, float min_
 
 bool GLCanvasHeightmapHitTest::EntityCollidesWithHeightmap(const SpriteInstance& inst) const
 {
-    auto map_entry = m_canvas.m_gd->GetRoomData()->GetMapForRoom(m_canvas.m_current_room);
-    if (!map_entry || inst.hitbox_base <= 0.0f) {
-        return false;
-    }
-
-    auto map = map_entry->GetData();
+    auto map = m_canvas.CurrentRoomMap();
+    if (!map || inst.hitbox_base <= 0.0f) return false;
     constexpr float heightmap_entity_offset = 12.0f;
     constexpr float epsilon = 0.001f;
     float center_x = inst.map_x + inst.hitbox_offset;

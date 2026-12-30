@@ -16,7 +16,11 @@ InputScriptDialog::InputScriptDialog(wxWindow* parent, std::shared_ptr<Landstalk
 	m_editor = new InputTableFrame(this, nullptr);
 	m_editor->SetGameData(gd);
 	m_editor->ShowSequenceListPane(false); // focused single-sequence view, like the other popups
-	m_editor->GoToSequence(sequence);
+	if (sequence < 0 || !m_editor->Open(sequence))
+	{
+		SetTitle("Input script unavailable");
+		m_editor->Disable();
+	}
 	sizer->Add(m_editor, 1, wxEXPAND | wxALL, 4);
 	sizer->Add(CreateStdDialogButtonSizer(wxOK), 0, wxEXPAND | wxALL, 4);
 	SetSizer(sizer);

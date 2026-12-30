@@ -40,6 +40,11 @@ void GLCanvas::RenderBackgroundEditorOverlay(int width, int height) {
         return PickPoint{px * zoom + m_cam_x, py * zoom + m_cam_y};
     };
 
+    auto visible = [=](PickPoint origin, float margin = 1.0f) {
+        return origin.x < width + margin && origin.y < height + margin &&
+               origin.x + 32 * zoom >= -margin && origin.y + 32 * zoom >= -margin;
+    };
+
     glUseProgram(0);
     for (int i = 0; i <= 5; ++i) {
         glActiveTexture(GL_TEXTURE0 + i);
@@ -61,6 +66,7 @@ void GLCanvas::RenderBackgroundEditorOverlay(int width, int height) {
     for (int y = 0; y < m_mapRenderer.GetRoomHeight(); ++y) {
         for (int x = 0; x < m_mapRenderer.GetRoomWidth(); ++x) {
             PickPoint origin = block_screen_origin(x, y);
+            if (!visible(origin)) continue;
             float left = origin.x;
             float top = origin.y;
             float right = left + 32.0f * zoom;
@@ -118,6 +124,7 @@ void GLCanvas::RenderBackgroundEditorOverlay(int width, int height) {
         auto draw_selected_cell = [&](int x, int y, float fill_r, float fill_g, float fill_b, float fill_a,
                                       float line_r, float line_g, float line_b, float line_a, float line_width) {
             PickPoint origin = block_screen_origin(x, y);
+            if (!visible(origin)) return;
             float left = origin.x;
             float top = origin.y;
             float right = left + 32.0f * zoom;
@@ -246,8 +253,9 @@ void GLCanvas::RenderBackgroundEditorOverlay(int width, int height) {
                 if (block_index < 0 || block_index >= map->GetWidth() * map->GetHeight()) {
                     continue;
                 }
-                std::string label = HexWord(map->GetBlock(static_cast<uint16_t>(block_index), layer).value);
                 PickPoint origin = block_screen_origin(x, y);
+                if (!visible(origin, 16.0f)) continue;
+                std::string label = HexWord(map->GetBlock(static_cast<uint16_t>(block_index), layer).value);
                 float label_width = static_cast<float>(label.size()) * glyph_advance * scale;
                 float text_x = origin.x + (32.0f * zoom - label_width) * 0.5f;
                 float text_y = origin.y + (32.0f * zoom - glyph_height * scale) * 0.5f;
@@ -301,48 +309,10 @@ void GLCanvas::RenderBackgroundEditorOverlay(int width, int height) {
     }
 }
 
-void GLCanvas::RenderHeightmapEditorOverlay(int width, int height) {
+void GLCanvas::RenderHeightmapEditorOverlay(int width, int height,
+    const std::vector<std::pair<int, int>>& preview_cells, const Tilemap3D& preview) {
     auto map = CurrentRoomMap();
-    if (!map) {
-        return;
-    }
-
-    std::vector<std::pair<int, int>> preview_cells;
-    std::map<std::pair<int, int>, uint16_t> preview_values;
-    if (m_heightmap_dragging_selection_move) {
-        for (const auto& source : m_heightmap_selection_move_values) {
-            std::pair<int, int> target{
-                source.first.first + m_heightmap_selection_move_delta_x,
-                source.first.second + m_heightmap_selection_move_delta_y
-            };
-            preview_cells.push_back(target);
-            preview_values[target] = source.second;
-        }
-    } else if (!m_heightmap_dragging_draw && IsHeightmapPreviewTool()) {
-        if (m_heightmap_dragging_line) {
-            preview_cells = m_heightmap_line_preview_cells;
-        } else if (m_drawing_tool == DrawingTool::FloodFill && m_heightmap_clipboard_valid) {
-            preview_cells = BuildHeightmapFloodFillCells(
-                m_heightmapRenderer.GetHoverX(),
-                m_heightmapRenderer.GetHoverY());
-        } else if (m_drawing_tool == DrawingTool::Stamp) {
-            for (const auto& cell : BuildHeightmapStampCells(
-                     m_heightmapRenderer.GetHoverX(),
-                     m_heightmapRenderer.GetHoverY())) {
-                preview_cells.push_back(cell.first);
-                preview_values[cell.first] = cell.second;
-            }
-        } else {
-            int hover_x = m_heightmapRenderer.GetHoverX();
-            int hover_y = m_heightmapRenderer.GetHoverY();
-            if (m_heightmap_clipboard_valid &&
-                hover_x >= 0 && hover_y >= 0 &&
-                hover_x < map->GetHeightmapWidth() && hover_y < map->GetHeightmapHeight()) {
-                preview_cells.push_back({hover_x, hover_y});
-            }
-        }
-    }
-
+    if (!map) return;
     bool has_selection = m_background_has_selection && !m_heightmap_selected_cells.empty();
     int primary_x = has_selection ? PrimaryHeightmapCellX() : -1;
     int primary_y = has_selection ? PrimaryHeightmapCellY() : -1;
@@ -386,6 +356,8 @@ void GLCanvas::RenderHeightmapEditorOverlay(int width, int height) {
             m_heightmapRenderer.GetZExtent());
         float cx = center.x * zoom + m_cam_x;
         float cy = center.y * zoom + m_cam_y;
+        if (cx + 32 * zoom < 0 || cy + 16 * zoom < 0 ||
+            cx - 32 * zoom > width || cy - 16 * zoom > height) return;
         if (fill_alpha > 0.0f) {
             glBegin(GL_QUADS);
             glVertex2f(cx, cy - 16.0f * zoom);
@@ -404,11 +376,7 @@ void GLCanvas::RenderHeightmapEditorOverlay(int width, int height) {
     };
 
     auto preview_cell_z = [&](const std::pair<int, int>& cell) {
-        auto it = preview_values.find(cell);
-        if (it != preview_values.end()) {
-            return static_cast<int>(HeightmapCellHeight(it->second));
-        }
-        return static_cast<int>(HeightmapCellHeight(m_heightmap_clipboard_cell));
+        return preview.GetHeight({cell.first, cell.second});
     };
 
     if (!preview_cells.empty()) {

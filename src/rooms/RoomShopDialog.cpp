@@ -7,7 +7,7 @@
 #include <wx/checkbox.h>
 #include <wx/listbox.h>
 #include <wx/msgdlg.h>
-#include <wx/numdlg.h>
+#include <wx/wupdlock.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
@@ -19,7 +19,6 @@
 #include <landstalker/misc/Utils.h>
 #include <landstalker/script/ScriptTable.h>
 #include <misc/LookupChoiceControl.h>
-#include <misc/SpinCtrlSize.h>
 
 using Landstalker::ScriptTable::Shop;
 using Landstalker::ScriptTable::Item;
@@ -80,49 +79,65 @@ RoomShopDialog::RoomShopDialog(wxWindow* parent, std::shared_ptr<Landstalker::Ga
 	auto* right = new wxBoxSizer(wxVERTICAL);
 
 	m_shop_panel = new wxPanel(this, wxID_ANY);
-	auto* shop_sizer = new wxBoxSizer(wxHORIZONTAL);
+	auto* shop_sizer = new wxFlexGridSizer(2, 3, 4);
 	shop_sizer->Add(new wxStaticText(m_shop_panel, wxID_ANY, "Markup %:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
-	m_markup = new wxSpinCtrlDouble(m_shop_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(90),
-		wxSP_ARROW_KEYS, -100.0, 1493.0, 0.0, 6.25);
-	shop_sizer->Add(m_markup, 0, wxRIGHT, 12);
+	m_markup = new wxSpinCtrlDouble(m_shop_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+		wxSP_ARROW_KEYS, -100.0, 1493.75, 0.0, 6.25);
+	shop_sizer->Add(m_markup);
 	shop_sizer->Add(new wxStaticText(m_shop_panel, wxID_ANY, "Lifestock Markup %:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
-	m_lifestock_markup = new wxSpinCtrlDouble(m_shop_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(90),
-		wxSP_ARROW_KEYS, -100.0, 1493.0, 0.0, 6.25);
+	m_lifestock_markup = new wxSpinCtrlDouble(m_shop_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+		wxSP_ARROW_KEYS, -100.0, 1493.75, 0.0, 6.25);
 	shop_sizer->Add(m_lifestock_markup, 0);
+	m_markup->SetDigits(2);
+	m_lifestock_markup->SetDigits(2);
 	m_shop_panel->SetSizer(shop_sizer);
 	right->Add(m_shop_panel, 0, wxEXPAND | wxBOTTOM, 4);
 
 	m_item_panel = new wxPanel(this, wxID_ANY);
 	auto* item_sizer = new wxBoxSizer(wxHORIZONTAL);
-	m_item_label = new wxStaticText(m_item_panel, wxID_ANY, wxEmptyString);
-	item_sizer->Add(m_item_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
+	m_item_label = new wxStaticText(m_item_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+	item_sizer->Add(m_item_label, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
 	m_extra_check = new wxCheckBox(m_item_panel, wxID_ANY, "Additional data word:");
 	item_sizer->Add(m_extra_check, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
-	m_extra_data = new wxSpinCtrl(m_item_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(80),
+	m_extra_data = new wxSpinCtrl(m_item_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, 0, 0xFFFF, 0);
 	m_extra_data->SetBase(16);
 	item_sizer->Add(m_extra_data, 0);
 	m_item_panel->SetSizer(item_sizer);
 	right->Add(m_item_panel, 0, wxEXPAND | wxBOTTOM, 4);
 
+	// The tree builder traverses all four script tables and their function pools.
+	// ROM-only projects can provide the records without assembly functions.
+	auto sd = m_gd ? m_gd->GetScriptData() : nullptr;
+	m_can_edit_scripts = sd && sd->GetShopTable() && sd->GetItemTable() &&
+		sd->GetCharTable() && sd->GetCutsceneTable() && sd->GetShopFuncs() &&
+		sd->GetItemFuncs() && sd->GetCharFuncs() && sd->GetCutsceneFuncs();
+	if (!m_can_edit_scripts)
+		right->Add(new wxStaticText(this, wxID_ANY, "Open the assembly project to edit shop data."), 0, wxALL, 6);
+	m_shop_panel->Enable(m_can_edit_scripts);
+	m_item_panel->Enable(m_can_edit_scripts);
 	m_tree = new ScriptTableTreeEditorCtrl(this, nullptr, false);
 	m_tree->SetGameData(m_gd);
 	right->Add(m_tree, 1, wxEXPAND);
 	top->Add(right, 1, wxEXPAND);
 
 	sizer->Add(top, 1, wxEXPAND | wxALL, 6);
-	sizer->Add(CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 6);
+	// The shared script editor writes directly to game data, including shared functions.
+	auto* footer = new wxBoxSizer(wxHORIZONTAL);
+	footer->Add(new wxStaticText(this, wxID_ANY, m_can_edit_scripts ? "Changes are applied immediately." : "Read-only"), 1, wxALIGN_CENTER_VERTICAL);
+	footer->Add(new wxButton(this, wxID_CANCEL, "Close"));
+	sizer->Add(footer, 0, wxEXPAND | wxALL, 6);
 	SetSizer(sizer);
+	SetMinClientSize(FromDIP(wxSize(760, 360)));
 
 	m_list->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { OnListSelect(); });
 	m_add_shop->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnAddShop(); });
 	m_add_item->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnAddItem(); });
 	m_remove->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnRemove(); });
-	m_markup->Bind(wxEVT_SPINCTRLDOUBLE, [this](wxSpinDoubleEvent&) { OnMarkupChange(); });
-	m_lifestock_markup->Bind(wxEVT_SPINCTRLDOUBLE, [this](wxSpinDoubleEvent&) { OnMarkupChange(); });
-	m_extra_check->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { OnExtraToggle(); });
-	m_extra_data->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { OnExtraDataChange(); });
-	Bind(wxEVT_BUTTON, &RoomShopDialog::OnOk, this, wxID_OK);
+	m_markup->Bind(wxEVT_SPINCTRLDOUBLE, [this](wxSpinDoubleEvent&) { SaveFields(); });
+	m_lifestock_markup->Bind(wxEVT_SPINCTRLDOUBLE, [this](wxSpinDoubleEvent&) { SaveFields(); });
+	m_extra_check->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { SaveFields(); });
+	m_extra_data->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent&) { SaveFields(); });
 
 	Rebuild();
 }
@@ -157,10 +172,11 @@ bool RoomShopDialog::HasItem(int item_id) const
 
 void RoomShopDialog::Rebuild(int select_row)
 {
+	wxWindowUpdateLocker lock(m_list);
 	m_entries.clear();
 	m_list->Clear();
 	auto sd = m_gd ? m_gd->GetScriptData() : nullptr;
-	if (sd)
+	if (sd && sd->GetShopTablesError().empty())
 	{
 		const int shop_idx = RoomShopIndex();
 		if (shop_idx >= 0)
@@ -181,28 +197,43 @@ void RoomShopDialog::Rebuild(int select_row)
 			}
 		}
 	}
-	const bool any = !m_entries.empty();
-	m_tree->Show(any);
-	m_shop_panel->Show(false);
-	m_item_panel->Show(false);
-	if (any)
-	{
+	if (!m_entries.empty())
 		m_list->SetSelection(std::clamp(select_row, 0, static_cast<int>(m_entries.size()) - 1));
-		ShowSelected();
-	}
+	ShowSelected();
 	UpdateButtons();
-	Layout();
+}
+
+bool RoomShopDialog::Valid(const Entry& e) const
+{
+	auto sd = m_gd ? m_gd->GetScriptData() : nullptr;
+	if (!sd || e.index < 0) return false;
+	const auto index = static_cast<std::size_t>(e.index);
+	if (e.category == ScriptTableTreeCategory::SHOP)
+	{
+		auto shops = sd->GetShopTable();
+		return shops && index < shops->size() && (*shops)[index].room == m_room;
+	}
+	auto items = sd->GetItemTable();
+	return items && index < items->size() && (*items)[index].shop == m_room;
 }
 
 void RoomShopDialog::ShowSelected()
 {
 	const int row = m_list->GetSelection();
-	if (row == wxNOT_FOUND || row >= static_cast<int>(m_entries.size()))
+	if (row < 0 || row >= static_cast<int>(m_entries.size()) || !Valid(m_entries[row]))
 	{
+		FinishEntry(true);
+		m_tree->Hide();
+		m_shop_panel->Hide();
+		m_item_panel->Hide();
+		Layout();
 		return;
 	}
-	const Entry e = m_entries[static_cast<std::size_t>(row)];
-	m_tree->Open(e.category, e.index);
+	const Entry e = m_entries[row];
+	if (m_current && m_current->category == e.category && m_current->index == e.index) return;
+	FinishEntry(false);
+	m_tree->Show(m_can_edit_scripts);
+	if (m_can_edit_scripts) m_tree->Open(e.category, e.index);
 	auto sd = m_gd->GetScriptData();
 	if (e.category == ScriptTableTreeCategory::SHOP)
 	{
@@ -222,19 +253,22 @@ void RoomShopDialog::ShowSelected()
 		m_shop_panel->Show(false);
 		m_item_panel->Show(true);
 	}
+	m_current = e;
 	Layout();
 }
 
 void RoomShopDialog::UpdateButtons()
 {
-	m_add_shop->Enable(m_gd && m_gd->GetScriptData() && RoomShopIndex() < 0);
-	m_add_item->Enable(m_gd && m_gd->GetScriptData() != nullptr);
-	m_remove->Enable(m_list->GetSelection() != wxNOT_FOUND);
+	auto sd = m_gd ? m_gd->GetScriptData() : nullptr;
+	const bool ready = sd && sd->GetShopTablesError().empty() && m_gd->GetRoomData() &&
+		m_room >= 0 && m_room < static_cast<int>(m_gd->GetRoomData()->GetRoomCount());
+	m_add_shop->Enable(ready && m_can_edit_scripts && RoomShopIndex() < 0);
+	m_add_item->Enable(ready && m_can_edit_scripts && m_gd->GetStringData());
+	m_remove->Enable(m_can_edit_scripts && m_current.has_value());
 }
 
 void RoomShopDialog::OnListSelect()
 {
-	m_tree->CommitTreeEditing();
 	ShowSelected();
 	UpdateButtons();
 }
@@ -242,11 +276,12 @@ void RoomShopDialog::OnListSelect()
 void RoomShopDialog::OnAddShop()
 {
 	auto sd = m_gd ? m_gd->GetScriptData() : nullptr;
-	if (!sd || RoomShopIndex() >= 0)
+	if (!sd || !m_add_shop->IsEnabled() || RoomShopIndex() >= 0)
 	{
 		return;
 	}
-	Shop shop;
+	FinishEntry(true);
+	Shop shop{};
 	shop.room = static_cast<uint16_t>(m_room);
 	shop.markup = 16;           // 0% by default
 	shop.lifestock_markup = 16;
@@ -257,14 +292,14 @@ void RoomShopDialog::OnAddShop()
 void RoomShopDialog::OnAddItem()
 {
 	auto sd = m_gd ? m_gd->GetScriptData() : nullptr;
-	if (!sd)
+	if (!sd || !m_add_item->IsEnabled())
 	{
 		return;
 	}
 	// Pick the item from a searchable name dropdown (choice index == item id).
 	wxArrayString choices;
 	auto strd = m_gd->GetStringData();
-	for (std::size_t i = 0; strd && i < strd->GetItemNameCount(); ++i)
+	for (std::size_t i = 0; strd && i < 0xFF && i < strd->GetItemNameCount(); ++i)
 	{
 		choices.Add(wxString::Format("%02X: %s", static_cast<unsigned>(i),
 			wxString::FromUTF8(Landstalker::wstr_to_utf8(strd->GetItemDisplayName(static_cast<int>(i))))));
@@ -280,11 +315,15 @@ void RoomShopDialog::OnAddItem()
 	ps->Add(pick, 0, wxEXPAND | wxALL, 8);
 	ps->Add(picker.CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 8);
 	picker.SetSizerAndFit(ps);
+	picker.Bind(wxEVT_BUTTON, [pick](wxCommandEvent& e)
+	{
+		if (pick->CommitPendingSelection() && pick->GetSelection() >= 0) e.Skip();
+		else pick->SetFocus();
+	}, wxID_OK);
 	if (picker.ShowModal() != wxID_OK)
 	{
 		return;
 	}
-	pick->CommitPendingSelection();
 	const long id = pick->GetSelection();
 	if (id < 0)
 	{
@@ -296,7 +335,9 @@ void RoomShopDialog::OnAddItem()
 			wxOK | wxICON_INFORMATION, this);
 		return;
 	}
-	Item item;
+	FinishEntry(true);
+	Item item{};
+	item.actions.assign(3, Landstalker::ScriptTable::Action(uint16_t(0)));
 	item.item = static_cast<uint8_t>(id);
 	item.shop = static_cast<uint16_t>(m_room);
 	sd->GetItemTable()->push_back(item);
@@ -316,7 +357,8 @@ void RoomShopDialog::OnRemove()
 		return;
 	}
 	const Entry e = m_entries[static_cast<std::size_t>(row)];
-	m_tree->CommitTreeEditing();
+	if (!m_can_edit_scripts || !Valid(e)) return;
+	FinishEntry(true);
 	auto sd = m_gd->GetScriptData();
 	if (e.category == ScriptTableTreeCategory::SHOP)
 	{
@@ -329,47 +371,41 @@ void RoomShopDialog::OnRemove()
 	Rebuild(std::max(0, row - 1));
 }
 
-void RoomShopDialog::OnMarkupChange()
+void RoomShopDialog::SaveFields()
 {
-	const int row = m_list->GetSelection();
-	if (row == wxNOT_FOUND || m_entries[static_cast<std::size_t>(row)].category != ScriptTableTreeCategory::SHOP)
+	if (!m_can_edit_scripts || !m_current || !Valid(*m_current)) return;
+	auto sd = m_gd->GetScriptData();
+	if (m_current->category == ScriptTableTreeCategory::SHOP)
 	{
-		return;
+		auto& shop = sd->GetShopTable()->at(m_current->index);
+		shop.markup = PercentToMarkup(m_markup->GetValue());
+		shop.lifestock_markup = PercentToMarkup(m_lifestock_markup->GetValue());
 	}
-	auto& shop = m_gd->GetScriptData()->GetShopTable()->at(m_entries[static_cast<std::size_t>(row)].index);
-	shop.markup = PercentToMarkup(m_markup->GetValue());
-	shop.lifestock_markup = PercentToMarkup(m_lifestock_markup->GetValue());
-}
-
-void RoomShopDialog::OnExtraToggle()
-{
-	const int row = m_list->GetSelection();
-	if (row == wxNOT_FOUND || m_entries[static_cast<std::size_t>(row)].category != ScriptTableTreeCategory::ITEM)
+	else
 	{
-		return;
-	}
-	auto& item = m_gd->GetScriptData()->GetItemTable()->at(m_entries[static_cast<std::size_t>(row)].index);
-	const bool on = m_extra_check->GetValue();
-	m_extra_data->Enable(on);
-	item.other = on ? std::optional<uint16_t>(static_cast<uint16_t>(m_extra_data->GetValue())) : std::nullopt;
-}
-
-void RoomShopDialog::OnExtraDataChange()
-{
-	const int row = m_list->GetSelection();
-	if (row == wxNOT_FOUND || m_entries[static_cast<std::size_t>(row)].category != ScriptTableTreeCategory::ITEM)
-	{
-		return;
-	}
-	auto& item = m_gd->GetScriptData()->GetItemTable()->at(m_entries[static_cast<std::size_t>(row)].index);
-	if (m_extra_check->GetValue())
-	{
-		item.other = static_cast<uint16_t>(m_extra_data->GetValue());
+		auto& item = sd->GetItemTable()->at(m_current->index);
+		const bool on = m_extra_check->GetValue();
+		m_extra_data->Enable(on);
+		item.other = on ? std::optional<uint16_t>(m_extra_data->GetValue()) : std::nullopt;
 	}
 }
 
-void RoomShopDialog::OnOk(wxCommandEvent& evt)
+void RoomShopDialog::FinishEntry(bool detach)
 {
-	m_tree->CommitTreeEditing();
-	evt.Skip();
+	if (!m_current) return;
+	if (m_can_edit_scripts) m_tree->CommitTreeEditing();
+	SaveFields();
+	m_current.reset();
+	if (detach && m_can_edit_scripts)
+	{
+		// Resizing a script table invalidates pointers held by the tree.
+		m_tree->ClearGameData();
+		m_tree->SetGameData(m_gd);
+	}
+}
+
+void RoomShopDialog::EndModal(int result)
+{
+	FinishEntry(false);
+	wxDialog::EndModal(result);
 }

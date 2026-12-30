@@ -65,7 +65,9 @@ public:
     // rendered (i.e. visible) rows have entries, which is exactly the set a mouse can hit.
     std::optional<wxRect> GetLinkHitRect(long row) const;
 private:
-    std::unique_ptr<Landstalker::ScriptTableEntry> m_value;
+    const Landstalker::ScriptTableEntry* Entry(long index) const;
+    const Landstalker::ScriptTableEntry* m_value = nullptr; // borrowed only during Render()
+    mutable int m_last_width = 800;
     long m_index;
     std::shared_ptr<Landstalker::GameData> m_gd;
     wxLongLong m_lastEditEndTimeMs = 0;
@@ -82,10 +84,6 @@ private:
     std::map<long, wxRect> m_link_rects;
     wxRect m_cell_rect;
 
-    static const int INDEX_Y_OFFSET = 2;
-    static const int TYPE_Y_OFFSET = 40;
-    static const int OPTION_Y_OFFSET = 100;
-    static const int PREVIEW_Y_OFFSET = 400;
 };
 
 #endif // _SCRIPT_DATA_VIEW_RENDERER_H_

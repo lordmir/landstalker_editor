@@ -7,6 +7,7 @@
 #include <wx/dialog.h>
 
 #include <landstalker/main/GameData.h>
+#include <landstalker/script/RoomActionTable.h>
 
 class wxChoice;
 class LookupChoiceControl;
@@ -20,15 +21,16 @@ public:
 	// default_room >= 0 preselects Room with that value (the room being edited).
 	RoomActionAddDialog(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd, int default_room = -1);
 
-	bool IsBgm() const;
-	int GetValue() const;
+	std::optional<std::string> AddTo(Landstalker::RoomActionTable& table) const;
 
 private:
+	LookupChoiceControl* ActivePicker() const;
+	int GetValue() const;
 	void UpdateVisibility();
 
-	std::shared_ptr<Landstalker::GameData> m_gd;
 	wxChoice* m_type = nullptr;
 	LookupChoiceControl* m_room_pick = nullptr; // room list index == room number
+	LookupChoiceControl* m_original_pick = nullptr;
 	LookupChoiceControl* m_bgm_pick = nullptr;
 	std::vector<int> m_bgm_ids; // bgm_pick selection index -> real BGM id (the category is sparse)
 };

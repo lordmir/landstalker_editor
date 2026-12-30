@@ -4,6 +4,7 @@
 #include <iterator>
 
 #include <wx/scrolwin.h>
+#include <wx/wupdlock.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 
@@ -31,7 +32,7 @@ SlotGridEditorFrame::~SlotGridEditorFrame()
 
 bool SlotGridEditorFrame::Open()
 {
-	if (!m_gd)
+	if (!m_gd || !m_gd->GetSpriteData() || !m_gd->GetStringData())
 	{
 		return false;
 	}
@@ -41,11 +42,8 @@ bool SlotGridEditorFrame::Open()
 
 void SlotGridEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
+	if (m_gd != gd) ClearGameData();
 	m_gd = gd;
-	if (m_gd)
-	{
-		RebuildGrid();
-	}
 }
 
 void SlotGridEditorFrame::ClearGameData()
@@ -56,16 +54,29 @@ void SlotGridEditorFrame::ClearGameData()
 	m_panel->SetSizer(nullptr);
 }
 
+void SlotGridEditorFrame::CommitPendingEdits()
+{
+	if (!m_gd || !IsShown()) return;
+	for (auto* slot : m_slots)
+	{
+		if (slot && slot->IsEnabled()) slot->CommitPendingSelection();
+	}
+}
+
 void SlotGridEditorFrame::RebuildGrid()
 {
 	const std::size_t rows = GetRows();
 	const std::size_t cols = GetCols();
 
-	m_panel->Freeze();
+	wxWindowUpdateLocker lock(m_panel);
+	const wxArrayString choices = BuildChoices();
+	if (!m_slots.empty() && m_slots.size() == rows * cols)
+	{
+		LoadValues(choices);
+		return;
+	}
 	m_slots.clear();
 	m_panel->DestroyChildren();
-
-	const wxArrayString choices = BuildChoices();
 
 	auto* top = new wxBoxSizer(wxVERTICAL);
 	top->Add(new wxStaticText(m_panel, wxID_ANY, GetIntroText()), 0, wxALL, 8);
@@ -86,7 +97,7 @@ void SlotGridEditorFrame::RebuildGrid()
 		for (std::size_t c = 0; c < cols; ++c)
 		{
 			const std::size_t slot = r * cols + c;
-			auto* ctrl = new LookupChoiceControl(m_panel, wxID_ANY, wxEmptyString, choices,
+			auto* ctrl = new LookupChoiceControl(m_panel, wxID_ANY, wxEmptyString, wxArrayString(),
 				wxDefaultPosition, wxSize(240, -1));
 			ctrl->Bind(wxEVT_CHOICE, &SlotGridEditorFrame::OnSlotChanged, this);
 			m_slots[slot] = ctrl;
@@ -97,14 +108,13 @@ void SlotGridEditorFrame::RebuildGrid()
 	top->Add(grid, 0, wxLEFT | wxRIGHT | wxBOTTOM, 8);
 	m_panel->SetSizer(top);
 
-	LoadValues();
+	LoadValues(choices);
 
 	m_panel->FitInside();
 	m_panel->Layout();
-	m_panel->Thaw();
 }
 
-void SlotGridEditorFrame::LoadValues()
+void SlotGridEditorFrame::LoadValues(const wxArrayString& choices)
 {
 	if (!m_gd)
 	{
@@ -124,7 +134,8 @@ void SlotGridEditorFrame::LoadValues()
 		{
 			selection = ByteToSelection(bytes[slot]);
 		}
-		m_slots[slot]->SetSelection(selection);
+		m_slots[slot]->SetChoices(choices, selection);
+		m_slots[slot]->Enable(slot < bytes.size());
 	}
 }
 
@@ -147,7 +158,7 @@ void SlotGridEditorFrame::OnSlotChanged(wxCommandEvent& evt)
 	const std::size_t slot = static_cast<std::size_t>(std::distance(m_slots.cbegin(), it));
 
 	const int selection = ctrl->GetSelection();
-	if (selection == wxNOT_FOUND)
+	if (selection < 0 || static_cast<unsigned>(selection) >= ctrl->GetCount())
 	{
 		return;
 	}

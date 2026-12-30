@@ -19,8 +19,8 @@ public:
     };
 
     SpriteRenderer(std::shared_ptr<Landstalker::GameData> gd);
-    ~SpriteRenderer();
 
+    const std::vector<FrameMetadata>& AnimationFrames(const SpriteInstance& inst) const;
     void Init();
     void LoadRoom(uint16_t roomnum);
     void Render(

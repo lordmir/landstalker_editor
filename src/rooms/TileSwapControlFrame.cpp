@@ -25,12 +25,13 @@ TileSwapControlFrame::TileSwapControlFrame(RoomViewerFrame* parent, ImageList* i
 	  m_mode(RoomEdit::Mode::NORMAL),
 	  m_roomnum(0xFFFF)
 {
-	m_swap_btn = new wxBitmapToggleButton(this, static_cast<int>(ID::TILESWAP), imglst->GetImage("map_edit_tileswaps"), wxDefaultPosition, {24, -1});
-	m_door_btn = new wxBitmapToggleButton(this, static_cast<int>(ID::DOOR), imglst->GetImage("map_edit_doors"), wxDefaultPosition, { 24, -1 });
+	m_swap_btn = new wxBitmapToggleButton(this, static_cast<int>(ID::TILESWAP), imglst->GetImage("map_edit_tileswaps"));
+	m_door_btn = new wxBitmapToggleButton(this, static_cast<int>(ID::DOOR), imglst->GetImage("map_edit_doors"));
 	m_swap_btn->SetToolTip("Edit Tileswap");
 	m_door_btn->SetToolTip("Edit Doors");
 	m_buttons_boxsizer->Add(m_swap_btn, 0, wxLEFT, 5);
 	m_buttons_boxsizer->Add(m_door_btn, 0, 0, 0);
+	UseCompactButtons();
 	UpdateUI();
 
 	m_swap_btn->Bind(wxEVT_TOGGLEBUTTON, &TileSwapControlFrame::OnToggle, this);

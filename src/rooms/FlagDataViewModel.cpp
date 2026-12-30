@@ -2,29 +2,6 @@
 #include <misc/LookupDataViewRenderer.h>
 #include <numeric>
 
-namespace
-{
-const wxArrayString& GetSharedFlagChoices(const std::shared_ptr<Landstalker::GameData>& gd)
-{
-	static const Landstalker::GameData* s_cached_gd = nullptr;
-	static wxArrayString s_flag_choices;
-
-	if (gd.get() != s_cached_gd || s_flag_choices.GetCount() != 2048)
-	{
-		s_cached_gd = gd.get();
-		s_flag_choices.Clear();
-		s_flag_choices.reserve(2048);
-		for (std::size_t i = 0; i < 2048; ++i)
-		{
-			s_flag_choices.Add(gd->GetScriptData()->GetFlagDisplayName(i));
-		}
-	}
-
-	return s_flag_choices;
-}
-
-}
-
 template <>
 unsigned int FlagDataViewModel<Landstalker::EntityFlag>::GetColumnCount() const
 {
@@ -55,24 +32,23 @@ wxArrayString FlagDataViewModel<Landstalker::EntityFlag>::GetColumnChoices(unsig
 	{
 	case 0:
 	{
-		auto ent = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
+		const auto& ent = m_entities;
 		for (std::size_t i = 0; i < 15; ++i)
 		{
 			if (i < ent.size())
 			{
-				choices.Add(Landstalker::StrWPrintf("[%02d] %ls (%04.1f, %04.1f, %04.1f)", i + 1, ent[i].GetTypeName().c_str(),
+				choices.Add(Landstalker::StrWPrintf("[%02d] %ls (%04.1f, %04.1f, %04.1f)", static_cast<int>(i + 1), ent[i].GetTypeName().c_str(),
 					ent[i].GetXDbl(), ent[i].GetYDbl(), ent[i].GetZDbl()));
 			}
 			else
 			{
-				choices.Add(Landstalker::StrPrintf("[%02d] ???", i + 1));
+				choices.Add(Landstalker::StrPrintf("[%02d] ???", static_cast<int>(i + 1)));
 			}
 		}
 		break;
 	}
 	case 1:
-		return GetSharedFlagChoices(m_gd);
-		break;
+		return FlagChoices();
 	case 2:
 		choices.Add("Set");
 		choices.Add("Clear");
@@ -136,10 +112,12 @@ bool FlagDataViewModel<Landstalker::EntityFlag>::SetValueByRow(const wxVariant& 
 		switch (col)
 		{
 		case 0:
+			if (variant.GetLong() < 0 || variant.GetLong() >= 15) return false;
 			m_data[row].entity = variant.GetLong();
 			updated = true;
 			break;
 		case 1:
+			if (variant.GetLong() < 0 || variant.GetLong() >= 2048) return false;
 			m_data[row].flag = variant.GetLong();
 			updated = true;
 			break;
@@ -160,7 +138,7 @@ void FlagDataViewModel<Landstalker::EntityFlag>::InitControl(wxDataViewCtrl* ctr
 	ctrl->InsertColumn(0, new wxDataViewColumn(this->GetColumnHeader(0),
 		new wxDataViewChoiceByIndexRenderer(this->GetColumnChoices(0)), 0, 240, wxALIGN_LEFT));
 	ctrl->InsertColumn(1, new wxDataViewColumn(this->GetColumnHeader(1),
-		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetSharedFlagChoices(m_gd)), 1, 220, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, FlagChoices()), 1, 220, wxALIGN_LEFT));
 	ctrl->InsertColumn(2, new wxDataViewColumn(this->GetColumnHeader(2),
 		new wxDataViewChoiceByIndexRenderer(this->GetColumnChoices(2)), 2, 100, wxALIGN_LEFT));
 }
@@ -199,25 +177,24 @@ wxArrayString FlagDataViewModel<Landstalker::OneTimeEventFlag>::GetColumnChoices
 	{
 	case 0:
 	{
-		auto ent = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
+		const auto& ent = m_entities;
 		for (std::size_t i = 0; i < 15; ++i)
 		{
 			if (i < ent.size())
 			{
-				choices.Add(Landstalker::StrWPrintf("[%02d] %ls (%04.1f, %04.1f, %04.1f)", i + 1, ent[i].GetTypeName().c_str(),
+				choices.Add(Landstalker::StrWPrintf("[%02d] %ls (%04.1f, %04.1f, %04.1f)", static_cast<int>(i + 1), ent[i].GetTypeName().c_str(),
 					ent[i].GetXDbl(), ent[i].GetYDbl(), ent[i].GetZDbl()));
 			}
 			else
 			{
-				choices.Add(Landstalker::StrPrintf("[%02d] ???", i + 1));
+				choices.Add(Landstalker::StrPrintf("[%02d] ???", static_cast<int>(i + 1)));
 			}
 		}
 		break;
 	}
 	case 1:
 	case 3:
-		return GetSharedFlagChoices(m_gd);
-		break;
+		return FlagChoices();
 	case 2:
 	case 4:
 		choices.Add("Set");
@@ -292,10 +269,12 @@ bool FlagDataViewModel<Landstalker::OneTimeEventFlag>::SetValueByRow(const wxVar
 		switch (col)
 		{
 		case 0:
+			if (variant.GetLong() < 0 || variant.GetLong() >= 15) return false;
 			m_data[row].entity = variant.GetLong();
 			updated = true;
 			break;
 		case 1:
+			if (variant.GetLong() < 0 || variant.GetLong() >= 2048) return false;
 			m_data[row].flag_on = variant.GetLong();
 			updated = true;
 			break;
@@ -304,6 +283,7 @@ bool FlagDataViewModel<Landstalker::OneTimeEventFlag>::SetValueByRow(const wxVar
 			updated = true;
 			break;
 		case 3:
+			if (variant.GetLong() < 0 || variant.GetLong() >= 2048) return false;
 			m_data[row].flag_off = variant.GetLong();
 			updated = true;
 			break;
@@ -324,11 +304,11 @@ void FlagDataViewModel<Landstalker::OneTimeEventFlag>::InitControl(wxDataViewCtr
 	ctrl->InsertColumn(0, new wxDataViewColumn(this->GetColumnHeader(0),
 		new wxDataViewChoiceByIndexRenderer(this->GetColumnChoices(0)), 0, 160, wxALIGN_LEFT));
 	ctrl->InsertColumn(1, new wxDataViewColumn(this->GetColumnHeader(1),
-		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetSharedFlagChoices(m_gd)), 1, 120, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, FlagChoices()), 1, 120, wxALIGN_LEFT));
 	ctrl->InsertColumn(2, new wxDataViewColumn(this->GetColumnHeader(2),
 		new wxDataViewChoiceByIndexRenderer(this->GetColumnChoices(2)), 2, 80, wxALIGN_LEFT));
 	ctrl->InsertColumn(3, new wxDataViewColumn(this->GetColumnHeader(3),
-		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetSharedFlagChoices(m_gd)), 3, 120, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, FlagChoices()), 3, 120, wxALIGN_LEFT));
 	ctrl->InsertColumn(4, new wxDataViewColumn(this->GetColumnHeader(4),
 		new wxDataViewChoiceByIndexRenderer(this->GetColumnChoices(4)), 4, 80, wxALIGN_LEFT));
 }
@@ -361,24 +341,23 @@ wxArrayString FlagDataViewModel<Landstalker::RoomClearFlag>::GetColumnChoices(un
 	{
 	case 0:
 	{
-		auto ent = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
+		const auto& ent = m_entities;
 		for (std::size_t i = 0; i < 15; ++i)
 		{
 			if (i < ent.size())
 			{
-				choices.Add(Landstalker::StrWPrintf("[%02d] %ls (%04.1f, %04.1f, %04.1f)", i + 1, ent[i].GetTypeName().c_str(),
+				choices.Add(Landstalker::StrWPrintf("[%02d] %ls (%04.1f, %04.1f, %04.1f)", static_cast<int>(i + 1), ent[i].GetTypeName().c_str(),
 					ent[i].GetXDbl(), ent[i].GetYDbl(), ent[i].GetZDbl()));
 			}
 			else
 			{
-				choices.Add(Landstalker::StrPrintf("[%02d] ???", i + 1));
+				choices.Add(Landstalker::StrPrintf("[%02d] ???", static_cast<int>(i + 1)));
 			}
 		}
 		break;
 	}
 	case 1:
-		return GetSharedFlagChoices(m_gd);
-		break;
+		return FlagChoices();
 	default:
 		break;
 	}
@@ -433,10 +412,12 @@ bool FlagDataViewModel<Landstalker::RoomClearFlag>::SetValueByRow(const wxVarian
 		switch (col)
 		{
 		case 0:
+			if (variant.GetLong() < 0 || variant.GetLong() >= 15) return false;
 			m_data[row].entity = variant.GetLong();
 			updated = true;
 			break;
 		case 1:
+			if (variant.GetLong() < 0 || variant.GetLong() >= 2048) return false;
 			m_data[row].flag = variant.GetLong();
 			updated = true;
 			break;
@@ -453,7 +434,7 @@ void FlagDataViewModel<Landstalker::RoomClearFlag>::InitControl(wxDataViewCtrl* 
 	ctrl->InsertColumn(0, new wxDataViewColumn(this->GetColumnHeader(0),
 		new wxDataViewChoiceByIndexRenderer(this->GetColumnChoices(0)), 0, 240, wxALIGN_LEFT));
 	ctrl->InsertColumn(1, new wxDataViewColumn(this->GetColumnHeader(1),
-		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetSharedFlagChoices(m_gd)), 1, 220, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, FlagChoices()), 1, 220, wxALIGN_LEFT));
 }
 
 wxString LockedDoorFlagViewModel::GetColumnHeader(unsigned int col) const
@@ -524,8 +505,7 @@ wxArrayString FlagDataViewModel<Landstalker::SacredTreeFlag>::GetColumnChoices(u
 		break;
 	}
 	case 1:
-		return GetSharedFlagChoices(m_gd);
-		break;
+		return FlagChoices();
 	default:
 		break;
 	}
@@ -551,7 +531,7 @@ void FlagDataViewModel<Landstalker::SacredTreeFlag>::GetValueByRow(wxVariant& va
 {
 	if (row < m_data.size())
 	{
-		auto ent = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
+		const auto& ent = m_entities;
 		unsigned int tree = 0;
 		bool found = false;
 		switch (col)
@@ -563,7 +543,7 @@ void FlagDataViewModel<Landstalker::SacredTreeFlag>::GetValueByRow(wxVariant& va
 				{
 					if (tree == row)
 					{
-						variant = Landstalker::StrWPrintf("[%02d] %ls (%04.1f, %04.1f, %04.1f)", i + 1, ent[i].GetTypeName().c_str(),
+						variant = Landstalker::StrWPrintf("[%02d] %ls (%04.1f, %04.1f, %04.1f)", static_cast<int>(i + 1), ent[i].GetTypeName().c_str(),
 							ent[i].GetXDbl(), ent[i].GetYDbl(), ent[i].GetZDbl());
 						found = true;
 						break;
@@ -603,6 +583,7 @@ bool FlagDataViewModel<Landstalker::SacredTreeFlag>::SetValueByRow(const wxVaria
 			updated = false;
 			break;
 		case 1:
+			if (variant.GetLong() < 0 || variant.GetLong() >= 2048) return false;
 			m_data[row].flag = variant.GetLong();
 			updated = true;
 			break;
@@ -619,7 +600,7 @@ void FlagDataViewModel<Landstalker::SacredTreeFlag>::InitControl(wxDataViewCtrl*
 	ctrl->InsertColumn(0, new wxDataViewColumn(this->GetColumnHeader(0),
 		new wxDataViewTextRenderer(), 0, 270, wxALIGN_LEFT));
 	ctrl->InsertColumn(1, new wxDataViewColumn(this->GetColumnHeader(1),
-		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetSharedFlagChoices(m_gd)), 1, 290, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, FlagChoices()), 1, 290, wxALIGN_LEFT));
 }
 
 template <>
@@ -655,8 +636,7 @@ wxArrayString FlagDataViewModel<Landstalker::WarpList::Transition>::GetColumnCho
 		}
 		break;
 	case 1:
-		return GetSharedFlagChoices(m_gd);
-		break;
+		return FlagChoices();
 	default:
 		break;
 	}
@@ -711,10 +691,12 @@ bool FlagDataViewModel<Landstalker::WarpList::Transition>::SetValueByRow(const w
 		switch (col)
 		{
 		case 0:
+			if (variant.GetLong() < 0 || variant.GetLong() >= static_cast<long>(m_gd->GetRoomData()->GetRoomCount())) return false;
 			m_data[row].dst_rm = variant.GetLong();
 			updated = true;
 			break;
 		case 1:
+			if (variant.GetLong() < 0 || variant.GetLong() >= 2048) return false;
 			m_data[row].flag = variant.GetLong();
 			updated = true;
 			break;
@@ -731,7 +713,7 @@ void FlagDataViewModel<Landstalker::WarpList::Transition>::InitControl(wxDataVie
 	ctrl->InsertColumn(0, new wxDataViewColumn(this->GetColumnHeader(0),
 		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, this->GetColumnChoices(0)), 0, 290, wxALIGN_LEFT));
 	ctrl->InsertColumn(1, new wxDataViewColumn(this->GetColumnHeader(1),
-		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetSharedFlagChoices(m_gd)), 1, 270, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, FlagChoices()), 1, 270, wxALIGN_LEFT));
 }
 
 template <>
@@ -762,7 +744,7 @@ wxArrayString FlagDataViewModel<Landstalker::ChestItem>::GetColumnChoices(unsign
 	{
 	case 1:
 	{
-		for (std::size_t i = 0; i < 0x41; ++i)
+		for (unsigned i = 0; i < 0x40; ++i)
 		{
 			if (i < m_gd->GetStringData()->GetItemNameCount())
 			{
@@ -798,7 +780,7 @@ wxString FlagDataViewModel<Landstalker::ChestItem>::GetColumnType(unsigned int c
 template <>
 void FlagDataViewModel<Landstalker::ChestItem>::GetValueByRow(wxVariant& variant, unsigned int row, unsigned int col) const
 {
-	auto ent = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
+	const auto& ent = m_entities;
 	unsigned int count = 0;
 	int idx = 0;
 	switch (col)
@@ -851,21 +833,11 @@ bool FlagDataViewModel<Landstalker::ChestItem>::GetAttrByRow(unsigned int /*row*
 template <>
 bool FlagDataViewModel<Landstalker::ChestItem>::SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col)
 {
-	bool updated = false;
-	switch (col)
-	{
-	case 1:
-		if (row >= m_data.size())
-		{
-			m_data.resize(row + 1);
-		}
-		m_data[row] = variant.GetLong() & 0x3F;
-		updated = true;
-		break;
-	default:
-		break;
-	}
-	return updated;
+	if (row >= GetRowCount() || col != 1 || !variant.IsType("long")) return false;
+	const long value = variant.GetLong();
+	if (value < 0 || value >= 64) return false;
+	m_data[row] = value;
+	return true;
 }
 
 template <>
@@ -936,7 +908,7 @@ void FlagDataViewModel<Landstalker::Character>::GetValueByRow(wxVariant& variant
 {
 	if (row < m_data.size())
 	{
-		auto ent = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
+		const auto& ent = m_entities;
 		wxString label;
 		int idx = 0;
 		switch (col)
@@ -983,20 +955,11 @@ bool FlagDataViewModel<Landstalker::Character>::GetAttrByRow(unsigned int /*row*
 template <>
 bool FlagDataViewModel<Landstalker::Character>::SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col)
 {
-	bool updated = false;
-	if (row < m_data.size())
-	{
-		switch (col)
-		{
-		case 2:
-			m_data[row] = variant.GetLong() & 0x3FF;
-			updated = true;
-			break;
-		default:
-			break;
-		}
-	}
-	return updated;
+	if (row >= GetRowCount() || col != 2 || !variant.IsType("long")) return false;
+	const long value = variant.GetLong();
+	if (value < 0 || value >= 1024) return false;
+	m_data[row] = value;
+	return true;
 }
 
 template <>
@@ -1013,7 +976,7 @@ void FlagDataViewModel<Landstalker::Character>::InitControl(wxDataViewCtrl* ctrl
 template <>
 bool FlagDataViewModel<Landstalker::TileSwapFlag>::AddRow(unsigned int /*row*/)
 {
-	if (m_data.size() < 32)
+	if (m_data.size() < 31)
 	{
 		uint8_t next_idx = 1;
 		while (next_idx < 32)
@@ -1028,18 +991,6 @@ bool FlagDataViewModel<Landstalker::TileSwapFlag>::AddRow(unsigned int /*row*/)
 				next_idx++;
 		};
 		m_data.insert(m_data.end(), Landstalker::TileSwapFlag(m_roomnum, next_idx));
-		Reset(GetRowCount());
-		return true;
-	}
-	return false;
-}
-
-template <>
-bool FlagDataViewModel<Landstalker::TileSwapFlag>::DeleteRow(unsigned int row)
-{
-	if (row < m_data.size())
-	{
-		m_data.erase(m_data.begin() + row);
 		Reset(GetRowCount());
 		return true;
 	}
@@ -1075,7 +1026,9 @@ wxArrayString FlagDataViewModel<Landstalker::TileSwapFlag>::GetColumnChoices(uns
 	switch (col)
 	{
 	case 2:
-		return GetSharedFlagChoices(m_gd);
+		// A high byte of 0xff means unconditional.
+		choices = FlagChoices();
+		choices.RemoveAt(2040, 8);
 		break;
 	default:
 		break;
@@ -1104,8 +1057,6 @@ void FlagDataViewModel<Landstalker::TileSwapFlag>::GetValueByRow(wxVariant& vari
 {
 	if (row < m_data.size())
 	{
-		auto ent = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
-		wxString label;
 		switch (col)
 		{
 		case 0:
@@ -1134,18 +1085,18 @@ bool FlagDataViewModel<Landstalker::TileSwapFlag>::SetValueByRow(const wxVariant
 {
 	if (row < m_data.size())
 	{
-		auto ent = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
-		wxString label;
 		switch (col)
 		{
 		case 0:
+			if (variant.GetLong() < 1 || variant.GetLong() > 31) return false;
 			m_data[row].index = variant.GetLong();
 			return true;
 		case 1:
 			m_data[row].always = variant.GetBool();
+			RowChanged(row);
 			return true;
 		case 2:
-			if (!m_data[row].always)
+			if (!m_data[row].always && variant.GetLong() >= 0 && variant.GetLong() < 2040)
 			{
 				m_data[row].flag = variant.GetLong();
 				return true;
@@ -1166,7 +1117,7 @@ void FlagDataViewModel<Landstalker::TileSwapFlag>::InitControl(wxDataViewCtrl* c
 	ctrl->InsertColumn(1, new wxDataViewColumn(this->GetColumnHeader(1),
 		new wxDataViewToggleRenderer("bool", wxDATAVIEW_CELL_ACTIVATABLE), 1, 100, wxALIGN_LEFT));
 	ctrl->InsertColumn(2, new wxDataViewColumn(this->GetColumnHeader(2),
-		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetSharedFlagChoices(m_gd)), 2, 240, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetColumnChoices(2)), 2, 240, wxALIGN_LEFT));
 }
 
 
@@ -1176,18 +1127,6 @@ bool FlagDataViewModel<Landstalker::TreeWarpFlag>::AddRow(unsigned int /*row*/)
 	if (m_data.size() < 1)
 	{
 		m_data.insert(m_data.end(), Landstalker::TreeWarpFlag(m_roomnum, 0, 0));
-		Reset(GetRowCount());
-		return true;
-	}
-	return false;
-}
-
-template <>
-bool FlagDataViewModel<Landstalker::TreeWarpFlag>::DeleteRow(unsigned int row)
-{
-	if (row < m_data.size())
-	{
-		m_data.erase(m_data.begin() + row);
 		Reset(GetRowCount());
 		return true;
 	}
@@ -1221,7 +1160,11 @@ wxArrayString FlagDataViewModel<Landstalker::TreeWarpFlag>::GetColumnChoices(uns
 {
 	if (col == 2)
 	{
-		return GetSharedFlagChoices(m_gd);
+		// Each tree pair consumes two consecutive flags.
+		wxArrayString choices;
+		const auto& flags = FlagChoices();
+		for (unsigned i = 0; i < flags.size(); i += 2) choices.Add(flags[i]);
+		return choices;
 	}
 	else
 	{
@@ -1250,8 +1193,6 @@ void FlagDataViewModel<Landstalker::TreeWarpFlag>::GetValueByRow(wxVariant& vari
 {
 	if (row < m_data.size())
 	{
-		auto ent = m_gd->GetSpriteData()->GetRoomEntities(m_roomnum);
-		wxString label;
 		switch (col)
 		{
 		case 0:
@@ -1261,7 +1202,7 @@ void FlagDataViewModel<Landstalker::TreeWarpFlag>::GetValueByRow(wxVariant& vari
 			variant = static_cast<long>(m_data[row].room2);
 			break;
 		case 2:
-			variant = static_cast<long>(m_data[row].flag);
+			variant = static_cast<long>(m_data[row].flag / 2);
 			break;
 		default:
 			break;
@@ -1283,10 +1224,12 @@ bool FlagDataViewModel<Landstalker::TreeWarpFlag>::SetValueByRow(const wxVariant
 		switch (col)
 		{
 		case 1:
+			if (variant.GetLong() < 0 || variant.GetLong() >= static_cast<long>(m_list[0].size())) return false;
 			m_data[row].room2 = variant.GetLong();
 			return true;
 		case 2:
-			m_data[row].flag = variant.GetLong();
+			if (variant.GetLong() < 0 || variant.GetLong() >= 1024) return false;
+			m_data[row].flag = variant.GetLong() * 2;
 			return true;
 		default:
 			break;
@@ -1301,7 +1244,7 @@ void FlagDataViewModel<Landstalker::TreeWarpFlag>::InitControl(wxDataViewCtrl* c
 	ctrl->InsertColumn(0, new wxDataViewColumn(this->GetColumnHeader(0),
 		new wxDataViewChoiceByIndexRenderer(this->GetColumnChoices(0), wxDATAVIEW_CELL_INERT), 0, 200, wxALIGN_LEFT));
 	ctrl->InsertColumn(1, new wxDataViewColumn(this->GetColumnHeader(1),
-		new wxDataViewChoiceByIndexRenderer(this->GetColumnChoices(1)), 1, 200, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetColumnChoices(1)), 1, 200, wxALIGN_LEFT));
 	ctrl->InsertColumn(2, new wxDataViewColumn(this->GetColumnHeader(2),
-		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetSharedFlagChoices(m_gd)), 2, 200, wxALIGN_LEFT));
+		new LookupDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, GetColumnChoices(2)), 2, 200, wxALIGN_LEFT));
 }

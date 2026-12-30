@@ -12,29 +12,13 @@ class CharacterDialog : public wxDialog
 {
 public:
 	CharacterDialog(wxWindow* parent, ImageList* imglst, uint16_t room, std::shared_ptr<Landstalker::GameData> gd);
-	virtual ~CharacterDialog();
-
-	void CommitAll();
 private:
+	bool TransferDataFromWindow() override;
 	void UpdateUI();
 	void AddRow();
 	void DeleteRow();
-
-	void OnOK(wxCommandEvent& evt);
-	void OnCancel(wxCommandEvent& evt);
-	void OnAdd(wxCommandEvent& evt);
-	void OnDelete(wxCommandEvent& evt);
-	void OnKeyPress(wxKeyEvent& evt);
-
-	std::shared_ptr<Landstalker::GameData> m_gd;
-	ImageList* m_imglst;
-	uint16_t m_roomnum;
-
 	wxDataViewCtrl* m_ctrl_list;
 	RoomDialogueFlagViewModel* m_model;
-	wxStdDialogButtonSizer* m_button_sizer;
-	wxButton* m_ok;
-	wxButton* m_cancel;
 	wxBitmapButton* m_add;
 	wxBitmapButton* m_delete;
 };

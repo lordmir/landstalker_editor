@@ -6,12 +6,12 @@
 
 #include <wx/filedlg.h>
 
-#include <landstalker/3d_maps/MapToTmx.h>
 #include <landstalker/3d_maps/RoomToTmx.h>
 #include <landstalker/3d_maps/RoomToYaml.h>
 #include <landstalker/misc/Labels.h>
 #include <landstalker/misc/Utils.h>
-#include <main/ImageBufferWx.h>
+#include <rooms/ManagerPreview.h>
+#include <wx/wupdlock.h>
 #include <rooms/MapFileIo.h>
 #include <rooms/NewMapDialog.h>
 #include <rooms/NewRoomDialog.h>
@@ -176,7 +176,6 @@ RoomManagerDialog::RoomManagerDialog(wxWindow* parent, std::shared_ptr<Landstalk
 	  m_gd(gd),
 	  m_changed(false),
 	  m_room_to_open(-1),
-	  m_previewed_room(-1),
 	  m_room_list(nullptr),
 	  m_preview(nullptr),
 	  m_preview_message(nullptr),
@@ -276,16 +275,16 @@ RoomManagerDialog::RoomManagerDialog(wxWindow* parent, std::shared_ptr<Landstalk
 
 	PopulateRoomList(roomnum < m_gd->GetRoomData()->GetRoomCount() ? roomnum : 0);
 
-	m_room_list->Connect(wxEVT_LISTBOX, wxCommandEventHandler(RoomManagerDialog::OnRoomSelected), nullptr, this);
-	m_room_list->Connect(wxEVT_LISTBOX_DCLICK, wxCommandEventHandler(RoomManagerDialog::OnRoomActivated), nullptr, this);
-	m_add->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnAdd), nullptr, this);
-	m_duplicate->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnDuplicate), nullptr, this);
-	m_import->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnImport), nullptr, this);
-	m_export->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnExport), nullptr, this);
-	m_delete->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnDelete), nullptr, this);
-	m_move_up->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnMoveUp), nullptr, this);
-	m_move_down->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnMoveDown), nullptr, this);
-	m_rename->Connect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnRename), nullptr, this);
+	m_room_list->Bind(wxEVT_LISTBOX, &RoomManagerDialog::OnRoomSelected, this);
+	m_room_list->Bind(wxEVT_LISTBOX_DCLICK, &RoomManagerDialog::OnRoomActivated, this);
+	m_add->Bind(wxEVT_BUTTON, &RoomManagerDialog::OnAdd, this);
+	m_duplicate->Bind(wxEVT_BUTTON, &RoomManagerDialog::OnDuplicate, this);
+	m_import->Bind(wxEVT_BUTTON, &RoomManagerDialog::OnImport, this);
+	m_export->Bind(wxEVT_BUTTON, &RoomManagerDialog::OnExport, this);
+	m_delete->Bind(wxEVT_BUTTON, &RoomManagerDialog::OnDelete, this);
+	m_move_up->Bind(wxEVT_BUTTON, &RoomManagerDialog::OnMoveUp, this);
+	m_move_down->Bind(wxEVT_BUTTON, &RoomManagerDialog::OnMoveDown, this);
+	m_rename->Bind(wxEVT_BUTTON, &RoomManagerDialog::OnRename, this);
 
 	if (initial_action != InitialAction::NONE)
 	{
@@ -299,8 +298,11 @@ void RoomManagerDialog::RunInitialAction(InitialAction action)
 	wxCommandEvent dummy;
 	if (action == InitialAction::ADD)
 	{
+		// Creating a map in New Room can change the project even if
+		// the user then cancels adding the room.
+		const auto count = m_gd->GetRoomData()->GetRoomCount();
 		OnAdd(dummy);
-		if (m_changed)
+		if (m_gd->GetRoomData()->GetRoomCount() > count)
 		{
 			// Close and hand back the new room, as if it had been double-clicked.
 			m_room_to_open = GetSelectedRoom();
@@ -315,20 +317,6 @@ void RoomManagerDialog::RunInitialAction(InitialAction action)
 			EndModal(wxID_OK);
 		}
 	}
-}
-
-RoomManagerDialog::~RoomManagerDialog()
-{
-	m_room_list->Disconnect(wxEVT_LISTBOX, wxCommandEventHandler(RoomManagerDialog::OnRoomSelected), nullptr, this);
-	m_room_list->Disconnect(wxEVT_LISTBOX_DCLICK, wxCommandEventHandler(RoomManagerDialog::OnRoomActivated), nullptr, this);
-	m_add->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnAdd), nullptr, this);
-	m_duplicate->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnDuplicate), nullptr, this);
-	m_import->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnImport), nullptr, this);
-	m_export->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnExport), nullptr, this);
-	m_delete->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnDelete), nullptr, this);
-	m_move_up->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnMoveUp), nullptr, this);
-	m_move_down->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnMoveDown), nullptr, this);
-	m_rename->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(RoomManagerDialog::OnRename), nullptr, this);
 }
 
 wxString RoomManagerDialog::RoomListLabel(uint16_t room) const
@@ -349,13 +337,14 @@ void RoomManagerDialog::PopulateRoomList(int select)
 {
 	const auto room_data = m_gd->GetRoomData();
 	const auto count = room_data->GetRoomCount();
-	m_room_list->Freeze();
-	m_room_list->Clear();
+	wxWindowUpdateLocker lock(m_room_list);
+	wxArrayString names;
+	names.Alloc(count);
 	for (std::size_t i = 0; i < count; ++i)
 	{
-		m_room_list->Append(RoomListLabel(static_cast<uint16_t>(i)));
+		names.Add(RoomListLabel(static_cast<uint16_t>(i)));
 	}
-	m_room_list->Thaw();
+	m_room_list->Set(names);
 
 	if (count > 0)
 	{
@@ -365,9 +354,10 @@ void RoomManagerDialog::PopulateRoomList(int select)
 	}
 	// The list was rebuilt, so whatever the preview was showing may now be a different
 	// room at the same number.
-	m_previewed_room = -1;
+	m_previewed_room.reset();
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
 	UpdateUI();
 }
 
@@ -408,7 +398,6 @@ void RoomManagerDialog::PopulateDetails()
 		{
 			field->SetLabel(unknown);
 		}
-		Layout();
 		return;
 	}
 
@@ -417,11 +406,12 @@ void RoomManagerDialog::PopulateDetails()
 	const auto entry = room_data->GetRoom(roomnum);
 
 	m_detail_map->SetLabel(wxString(room_data->GetMapDisplayName(entry->map)));
-	const auto tileset = room_data->GetTilesetForRoom(roomnum);
+	const RoomRenderAssets assets(*room_data, *entry);
+	const auto& tileset = assets.tileset;
 	m_detail_tileset->SetLabel(tileset ? wxString::FromUTF8(tileset->GetName()) : unknown);
 
 	std::string blocksets;
-	for (const auto& blockset : room_data->GetBlocksetsForRoom(roomnum))
+	for (const auto& blockset : { assets.base, assets.alternate })
 	{
 		if (!blockset)
 		{
@@ -435,7 +425,7 @@ void RoomManagerDialog::PopulateDetails()
 	}
 	m_detail_blocksets->SetLabel(blocksets.empty() ? unknown : wxString::FromUTF8(blocksets));
 
-	const auto palette = room_data->GetPaletteForRoom(roomnum);
+	const auto& palette = assets.palette;
 	m_detail_palette->SetLabel(palette ? wxString::FromUTF8(palette->GetName()) : unknown);
 	m_detail_heights->SetLabel(wxString::Format("%d / %d", entry->room_z_begin, entry->room_z_end));
 	m_detail_bgm->SetLabel(Landstalker::Labels::Get(Landstalker::Labels::C_BGMS, entry->bgm)
@@ -447,7 +437,6 @@ void RoomManagerDialog::PopulateDetails()
 		: unknown);
 	m_detail_warps->SetLabel(wxString::Format("%d",
 		static_cast<int>(room_data->GetWarpsForRoom(roomnum).size())));
-	Layout();
 }
 
 void RoomManagerDialog::PopulatePreview()
@@ -465,7 +454,6 @@ void RoomManagerDialog::PopulatePreview()
 		m_preview->Hide();
 		m_preview_message->SetLabel(message);
 		m_preview_message->Show();
-		Layout();
 	};
 
 	if (room < 0)
@@ -474,54 +462,15 @@ void RoomManagerDialog::PopulatePreview()
 		return;
 	}
 
-	const auto room_data = m_gd->GetRoomData();
-	const auto roomnum = static_cast<uint16_t>(room);
-	const auto map_entry = room_data->GetMapForRoom(roomnum);
-	const auto tileset_entry = room_data->GetTilesetForRoom(roomnum);
-	const auto palette_entry = room_data->GetPaletteForRoom(roomnum);
-	const auto blockset = room_data->GetCombinedBlocksetForRoom(roomnum);
-	if (!map_entry || !map_entry->GetData() || !tileset_entry || !palette_entry || !blockset)
+	const auto bitmap = ManagerPreview::RenderRoom(*m_gd->GetRoomData(), static_cast<uint16_t>(room), PREVIEW_SIZE);
+	if (!bitmap.IsOk())
 	{
 		show_message("Preview unavailable.");
 		return;
 	}
-
-	const auto map = map_entry->GetData();
-	const int width = static_cast<int>(map->GetPixelWidth());
-	const int height = static_cast<int>(map->GetPixelHeight());
-	if (width <= 0 || height <= 0)
-	{
-		show_message("Preview unavailable.");
-		return;
-	}
-
-	const std::vector<std::shared_ptr<Landstalker::Palette>> palette{ palette_entry->GetData() };
-	const auto tileset = tileset_entry->GetData();
-	ImageBufferWx buffer(width, height);
-	buffer.Insert3DMapLayer(0, 0, 0, Landstalker::Tilemap3D::Layer::BG, map, tileset, blockset);
-	buffer.Insert3DMapLayer(0, 0, 0, Landstalker::Tilemap3D::Layer::FG, map, tileset, blockset);
-
-	wxImage image = buffer.MakeImage(palette);
-	// Rooms run to a few thousand pixels across, so only ever scale down, and keep the
-	// aspect ratio so the isometric geometry still reads correctly.
-	const double scale = std::min({ 1.0,
-		static_cast<double>(PREVIEW_SIZE.GetWidth()) / width,
-		static_cast<double>(PREVIEW_SIZE.GetHeight()) / height });
-	if (scale < 1.0)
-	{
-		image.Rescale(std::max(1, static_cast<int>(width * scale)),
-			std::max(1, static_cast<int>(height * scale)), wxIMAGE_QUALITY_NORMAL);
-	}
-
-	wxImage canvas(PREVIEW_SIZE.GetWidth(), PREVIEW_SIZE.GetHeight());
-	canvas.SetRGB(wxRect(0, 0, canvas.GetWidth(), canvas.GetHeight()), 0, 0, 0);
-	canvas.Paste(image, (canvas.GetWidth() - image.GetWidth()) / 2,
-		(canvas.GetHeight() - image.GetHeight()) / 2);
-
 	m_preview_message->Hide();
-	m_preview->SetBitmap(wxBitmap(canvas));
+	m_preview->SetBitmap(bitmap);
 	m_preview->Show();
-	Layout();
 }
 
 void RoomManagerDialog::UpdateUI()
@@ -567,6 +516,7 @@ void RoomManagerDialog::OnRoomSelected(wxCommandEvent& /*evt*/)
 {
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
 	UpdateUI();
 }
 
@@ -904,8 +854,8 @@ void RoomManagerDialog::OnExport(wxCommandEvent& /*evt*/)
 			const auto blockset_name = Landstalker::StrPrintf("BT%02d_%01d%01d_p%02d.png",
 				entry->tileset + 1, entry->pri_blockset, entry->sec_blockset + 1, entry->room_palette + 1);
 			const auto blockset_path = (chosen.parent_path() / blockset_name).string();
-			MapFileIo::RenderBlocksetPng(blockset_path, m_gd, roomnum);
-			if (!Landstalker::RoomToTmx::ExportToTmx(chosen.string(), roomnum, m_gd, blockset_path))
+			if (!MapFileIo::RenderBlocksetPng(blockset_path, m_gd, roomnum) ||
+				!Landstalker::RoomToTmx::ExportToTmx(chosen.string(), roomnum, m_gd, blockset_path))
 			{
 				wxMessageBox("Unable to write the room to the selected location.",
 					"Export Room", wxOK | wxICON_ERROR, this);
@@ -950,6 +900,7 @@ void RoomManagerDialog::OnImport(wxCommandEvent& /*evt*/)
 	const bool is_tmx = ToLower(chosen.extension().string()) == ".tmx";
 	// A TMX carries both the room settings and the tilemap. Importing the tilemap
 	// overwrites the shared map, which every other room drawing it will see too.
+	const auto previous_map = m_gd->GetRoomData()->GetRoom(roomnum)->map;
 	bool import_map = false;
 	if (is_tmx)
 	{
@@ -980,12 +931,22 @@ void RoomManagerDialog::OnImport(wxCommandEvent& /*evt*/)
 					"Import Room", wxOK | wxICON_ERROR, this);
 				return;
 			}
-			// Re-fetch the map: the room settings just imported may have repointed it.
+			// Metadata can redirect this room to a different shared map. The
+			// original confirmation only covered the old map's other rooms.
+			const auto data = m_gd->GetRoomData();
+			const auto& target = data->GetRoom(roomnum)->map;
+			if (import_map && target != previous_map && CountOtherRoomsUsingMap(roomnum) > 0)
+			{
+				import_map = wxMessageBox("The imported settings now use the shared map '" +
+					wxString::FromUTF8(target) + "'. Overwrite this map for every room using it?",
+					"Import Room", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) == wxYES;
+			}
 			if (import_map)
 			{
-				const auto map = m_gd->GetRoomData()->GetMapForRoom(roomnum);
-				if (!map || !map->GetData() ||
-					!Landstalker::MapToTmx::ImportFromTmx(chosen.string(), *map->GetData()))
+				const auto& maps = data->GetMaps();
+				const auto it = maps.find(target);
+				if (it == maps.end() || !it->second || !it->second->GetData() ||
+					!MapFileIo::ImportTmx(chosen.string(), *it->second->GetData()))
 				{
 					wxMessageBox("The room settings were imported, but the map data could not be read.",
 						"Import Room", wxOK | wxICON_WARNING, this);

@@ -9,7 +9,8 @@
 
 #include <landstalker/misc/Labels.h>
 #include <landstalker/misc/Utils.h>
-#include <main/ImageBufferWx.h>
+#include <rooms/ManagerPreview.h>
+#include <wx/wupdlock.h>
 
 namespace
 {
@@ -154,7 +155,7 @@ public:
 	uint16_t GetBase() const { return static_cast<uint16_t>(m_base->GetValue()); }
 	uint8_t GetFrames() const { return static_cast<uint8_t>(m_frames->GetValue()); }
 	uint8_t GetSpeed() const { return static_cast<uint8_t>(m_speed->GetValue()); }
-	// The game stores the frame size in bytes; one 4bpp 8x8 tile is 32 of them.
+	// Each 4bpp 8x8 tile occupies 32 bytes.
 	uint16_t GetFrameSizeBytes() const
 	{
 		return static_cast<uint16_t>(m_frame_tiles->GetValue() * 32);
@@ -314,16 +315,16 @@ TilesetManagerDialog::TilesetManagerDialog(wxWindow* parent, std::shared_ptr<Lan
 
 	PopulateTree(select);
 
-	m_tree->Connect(wxEVT_TREE_SEL_CHANGED, wxTreeEventHandler(TilesetManagerDialog::OnSelectionChanged), nullptr, this);
-	m_tree->Connect(wxEVT_TREE_ITEM_ACTIVATED, wxTreeEventHandler(TilesetManagerDialog::OnItemActivated), nullptr, this);
-	m_add->Connect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnAdd), nullptr, this);
-	m_add_animation->Connect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnAddAnimation), nullptr, this);
-	m_import->Connect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnImport), nullptr, this);
-	m_export->Connect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnExport), nullptr, this);
-	m_remove->Connect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnRemove), nullptr, this);
-	m_move_up->Connect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnMoveUp), nullptr, this);
-	m_move_down->Connect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnMoveDown), nullptr, this);
-	m_rename->Connect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnRename), nullptr, this);
+	m_tree->Bind(wxEVT_TREE_SEL_CHANGED, &TilesetManagerDialog::OnSelectionChanged, this);
+	m_tree->Bind(wxEVT_TREE_ITEM_ACTIVATED, &TilesetManagerDialog::OnItemActivated, this);
+	m_add->Bind(wxEVT_BUTTON, &TilesetManagerDialog::OnAdd, this);
+	m_add_animation->Bind(wxEVT_BUTTON, &TilesetManagerDialog::OnAddAnimation, this);
+	m_import->Bind(wxEVT_BUTTON, &TilesetManagerDialog::OnImport, this);
+	m_export->Bind(wxEVT_BUTTON, &TilesetManagerDialog::OnExport, this);
+	m_remove->Bind(wxEVT_BUTTON, &TilesetManagerDialog::OnRemove, this);
+	m_move_up->Bind(wxEVT_BUTTON, &TilesetManagerDialog::OnMoveUp, this);
+	m_move_down->Bind(wxEVT_BUTTON, &TilesetManagerDialog::OnMoveDown, this);
+	m_rename->Bind(wxEVT_BUTTON, &TilesetManagerDialog::OnRename, this);
 
 	if (initial_action != InitialAction::NONE)
 	{
@@ -360,20 +361,6 @@ void TilesetManagerDialog::RunInitialAction(InitialAction action)
 	}
 }
 
-TilesetManagerDialog::~TilesetManagerDialog()
-{
-	m_tree->Disconnect(wxEVT_TREE_SEL_CHANGED, wxTreeEventHandler(TilesetManagerDialog::OnSelectionChanged), nullptr, this);
-	m_tree->Disconnect(wxEVT_TREE_ITEM_ACTIVATED, wxTreeEventHandler(TilesetManagerDialog::OnItemActivated), nullptr, this);
-	m_add->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnAdd), nullptr, this);
-	m_add_animation->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnAddAnimation), nullptr, this);
-	m_import->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnImport), nullptr, this);
-	m_export->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnExport), nullptr, this);
-	m_remove->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnRemove), nullptr, this);
-	m_move_up->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnMoveUp), nullptr, this);
-	m_move_down->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnMoveDown), nullptr, this);
-	m_rename->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(TilesetManagerDialog::OnRename), nullptr, this);
-}
-
 void TilesetManagerDialog::MarkChanged()
 {
 	m_changed = true;
@@ -386,7 +373,8 @@ void TilesetManagerDialog::MarkChanged()
 void TilesetManagerDialog::PopulateTree(const std::string& select)
 {
 	const auto room_data = m_gd->GetRoomData();
-	m_tree->Freeze();
+	wxWindowUpdateLocker lock(m_tree);
+	wxEventBlocker suppress_selection(m_tree, wxEVT_TREE_SEL_CHANGED);
 	m_tree->DeleteAllItems();
 	const auto root = m_tree->AddRoot("");
 	wxTreeItemId to_select;
@@ -438,7 +426,6 @@ void TilesetManagerDialog::PopulateTree(const std::string& select)
 		}
 		m_tree->Expand(node);
 	}
-	m_tree->Thaw();
 
 	if (!to_select.IsOk())
 	{
@@ -451,6 +438,7 @@ void TilesetManagerDialog::PopulateTree(const std::string& select)
 	}
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
 	UpdateUI();
 }
 
@@ -513,7 +501,6 @@ void TilesetManagerDialog::PopulatePreview()
 		m_preview->Hide();
 		m_preview_message->SetLabel(message);
 		m_preview_message->Show();
-		Layout();
 	};
 
 	if (!selection.valid)
@@ -568,27 +555,15 @@ void TilesetManagerDialog::PopulatePreview()
 			static_cast<int>((i / PREVIEW_COLUMNS) * tiles->GetTileHeight()), 0,
 			Landstalker::Tile(static_cast<int>(i)), *tiles);
 	}
-	wxImage image = buffer.MakeImage({ palette });
-
-	// Only ever scale down, keeping the aspect ratio so the tiles stay square.
-	const double scale = std::min({ 1.0,
-		static_cast<double>(PREVIEW_SIZE.GetWidth()) / width,
-		static_cast<double>(PREVIEW_SIZE.GetHeight()) / height });
-	if (scale < 1.0)
+	const auto bitmap = ManagerPreview::Fit(buffer.MakeImage({ palette }), PREVIEW_SIZE);
+	if (!bitmap.IsOk())
 	{
-		image.Rescale(std::max(1, static_cast<int>(width * scale)),
-			std::max(1, static_cast<int>(height * scale)), wxIMAGE_QUALITY_NORMAL);
+		show_message("Preview unavailable.");
+		return;
 	}
-
-	wxImage canvas(PREVIEW_SIZE.GetWidth(), PREVIEW_SIZE.GetHeight());
-	canvas.SetRGB(wxRect(0, 0, canvas.GetWidth(), canvas.GetHeight()), 0, 0, 0);
-	canvas.Paste(image, (canvas.GetWidth() - image.GetWidth()) / 2,
-		(canvas.GetHeight() - image.GetHeight()) / 2);
-
 	m_preview_message->Hide();
-	m_preview->SetBitmap(wxBitmap(canvas));
+	m_preview->SetBitmap(bitmap);
 	m_preview->Show();
-	Layout();
 }
 
 void TilesetManagerDialog::SetDetail(std::size_t row, const wxString& caption, const wxString& value)
@@ -612,7 +587,6 @@ void TilesetManagerDialog::PopulateDetails()
 
 	if (!selection.valid)
 	{
-		Layout();
 		return;
 	}
 
@@ -622,7 +596,6 @@ void TilesetManagerDialog::PopulateDetails()
 		const auto parent = room_data->GetTileset(selection.tileset);
 		if (!entry || !entry->GetData())
 		{
-			Layout();
 			return;
 		}
 		const auto anim = entry->GetData();
@@ -630,19 +603,18 @@ void TilesetManagerDialog::PopulateDetails()
 		SetDetail(1, "Slot", wxString::Format("%d of %d", selection.anim + 1,
 			static_cast<int>(Landstalker::RoomData::MAX_ANIMS_PER_TILESET)));
 		SetDetail(2, "Frames", wxString::Format("%d", anim->GetAnimationFrames()));
+		// The stored DMA length counts words despite the legacy getter name.
 		SetDetail(3, "Tiles per frame", wxString::Format("%d (%d bytes)",
-			static_cast<int>(anim->GetFrameSizeTiles()), anim->GetFrameSizeBytes()));
+			static_cast<int>(anim->GetFrameSizeTiles()), anim->GetFrameSizeBytes() * 2));
 		SetDetail(4, "VRAM address", wxString::Format("$%04X", anim->GetBaseBytes()));
 		// Higher is slower: it is the number of game frames between animation steps.
 		SetDetail(5, "Frame delay", wxString::Format("%d", anim->GetAnimationSpeed()));
-		Layout();
 		return;
 	}
 
 	const auto entry = room_data->GetTileset(selection.tileset);
 	if (!entry || !entry->GetData())
 	{
-		Layout();
 		return;
 	}
 	const auto tiles = entry->GetData();
@@ -685,7 +657,6 @@ void TilesetManagerDialog::PopulateDetails()
 		}
 		SetDetail(5, "Used by rooms", wxString::Format("%d (%s)", static_cast<int>(refs.rooms), rooms));
 	}
-	Layout();
 }
 
 void TilesetManagerDialog::UpdateUI()
@@ -735,6 +706,7 @@ void TilesetManagerDialog::OnSelectionChanged(wxTreeEvent& /*evt*/)
 {
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
 	UpdateUI();
 }
 
@@ -798,6 +770,19 @@ void TilesetManagerDialog::OnAddAnimation(wxCommandEvent& /*evt*/)
 				"New Animated Tileset", wxOK | wxICON_ERROR, this);
 			continue;
 		}
+		if (dialog.GetBase() % 32 || dialog.GetBase() + dialog.GetFrameSizeBytes() > 0x10000)
+		{
+			wxMessageBox("Choose a tile-aligned VRAM address with space for the entire frame.",
+				"New Animated Tileset", wxOK | wxICON_ERROR, this);
+			continue;
+		}
+		if (static_cast<std::size_t>(dialog.GetFrameSizeBytes() / 32) * dialog.GetFrames() >
+			Landstalker::RoomData::MAX_TILESET_TILES)
+		{
+			wxMessageBox("The animation exceeds the tileset size limit. Reduce the frame count or frame size.",
+				"New Animated Tileset", wxOK | wxICON_ERROR, this);
+			continue;
+		}
 		if (!room_data->AddAnimatedTileset(selection.tileset, name, dialog.GetBase(),
 			dialog.GetFrameSizeBytes(), dialog.GetSpeed(), dialog.GetFrames()))
 		{
@@ -812,6 +797,7 @@ void TilesetManagerDialog::OnAddAnimation(wxCommandEvent& /*evt*/)
 }
 
 void TilesetManagerDialog::OnImport(wxCommandEvent& /*evt*/)
+try
 {
 	const auto selection = GetSelection();
 	if (!selection.valid)
@@ -820,10 +806,16 @@ void TilesetManagerDialog::OnImport(wxCommandEvent& /*evt*/)
 	}
 	const auto room_data = m_gd->GetRoomData();
 	std::shared_ptr<Landstalker::Tileset> tiles;
+	std::size_t required_tiles = 0;
 	if (selection.animated)
 	{
 		const auto entry = room_data->GetAnimatedTileset(selection.tileset, selection.anim);
-		tiles = entry ? entry->GetData() : nullptr;
+		if (entry && entry->GetData())
+		{
+			const auto animation = entry->GetData();
+			required_tiles = animation->GetFrameSizeTiles() * animation->GetAnimationFrames();
+			tiles = animation;
+		}
 	}
 	else
 	{
@@ -848,33 +840,49 @@ void TilesetManagerDialog::OnImport(wxCommandEvent& /*evt*/)
 	const std::filesystem::path chosen(fd.GetPath().ToStdString());
 	const bool compressed = ToLower(chosen.extension().string()) == ".lz77";
 	const auto bytes = Landstalker::ReadBytes(chosen.string());
-	if (bytes.empty())
+	if (bytes.empty() || (!compressed && bytes.size() >
+		Landstalker::RoomData::MAX_TILESET_TILES * tiles->GetTileSizeBytes()))
 	{
-		wxMessageBox("Unable to read tileset data from the selected file.",
+		wxMessageBox("The file is empty or exceeds the tileset size limit.",
 			"Import Tileset", wxOK | wxICON_ERROR, this);
 		return;
 	}
-	// Replacing the graphics changes the tile count, which is what the room's blocks index
-	// into - a shorter tileset leaves blocks pointing past the end.
-	const auto old_count = tiles->GetTileCount();
-	tiles->SetBits(bytes, compressed);
-	if (tiles->GetTileCount() < old_count && !selection.animated &&
-		room_data->IsTilesetUsedByRooms(selection.tileset))
+	// Decode separately so a failed import or a cancelled warning leaves the
+	// live graphics and compression setting unchanged.
+	auto imported = *tiles;
+	imported.SetBits(bytes, compressed);
+	const auto count = imported.GetTileCount();
+	if (count == 0 || count < required_tiles || count > Landstalker::RoomData::MAX_TILESET_TILES)
 	{
-		wxMessageBox(wxString::Format(
-			"The imported tileset has %d tiles, fewer than the %d it replaced. Blocks in rooms "
-			"using this tileset may now refer to tiles that no longer exist.",
-			static_cast<int>(tiles->GetTileCount()), static_cast<int>(old_count)),
-			"Import Tileset", wxOK | wxICON_WARNING, this);
+		wxMessageBox("The tile count is outside the supported range or cannot fill all animation frames.",
+			"Import Tileset", wxOK | wxICON_ERROR, this);
+		return;
 	}
+	if (count < tiles->GetTileCount() && !selection.animated &&
+		room_data->IsTilesetUsedByRooms(selection.tileset) &&
+		wxMessageBox(wxString::Format(
+			"The imported tileset has %d tiles, fewer than the %d it replaces. Blocks in rooms "
+			"using this tileset may refer to missing tiles. Import anyway?",
+			static_cast<int>(count), static_cast<int>(tiles->GetTileCount())),
+			"Import Tileset", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+	{
+		return;
+	}
+	*tiles = imported;
 	MarkChanged();
 	// Force the preview to redraw even though the selection has not moved.
 	m_previewed.clear();
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
+}
+catch (const std::exception& e)
+{
+	wxMessageBox(wxString::FromUTF8(e.what()), "Import Tileset", wxOK | wxICON_ERROR, this);
 }
 
 void TilesetManagerDialog::OnExport(wxCommandEvent& /*evt*/)
+try
 {
 	const auto selection = GetSelection();
 	if (!selection.valid)
@@ -902,7 +910,7 @@ void TilesetManagerDialog::OnExport(wxCommandEvent& /*evt*/)
 			preferences = entry.get();
 		}
 	}
-	if (!tiles)
+	if (!tiles || !tiles->GetTileCount())
 	{
 		return;
 	}
@@ -938,12 +946,19 @@ void TilesetManagerDialog::OnExport(wxCommandEvent& /*evt*/)
 				static_cast<int>((i / PREVIEW_COLUMNS) * tiles->GetTileHeight()), 0,
 				Landstalker::Tile(static_cast<int>(i)), *tiles);
 		}
-		buffer.WritePNG(chosen.string(), { palette });
+		if (!buffer.WritePNG(chosen.string(), { palette }))
+		{
+			wxMessageBox("Unable to write the PNG image.", "Export Tileset", wxOK | wxICON_ERROR, this);
+		}
 		return;
 	}
 
 	const bool compressed = extension == ".lz77";
 	Landstalker::WriteBytes(tiles->GetBits(compressed), chosen.string());
+}
+catch (const std::exception& e)
+{
+	wxMessageBox(wxString::FromUTF8(e.what()), "Export Tileset", wxOK | wxICON_ERROR, this);
 }
 
 void TilesetManagerDialog::OnRemove(wxCommandEvent& /*evt*/)

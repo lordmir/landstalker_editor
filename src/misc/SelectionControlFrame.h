@@ -25,6 +25,7 @@ protected:
 	virtual int MovableCount() const { return static_cast<int>(m_ctrl_list->GetCount()); }
 	void FireEvent(const wxEventType& e);
 	void UpdateUI();
+	void UseCompactButtons();
 	virtual std::wstring MakeLabel(int index) const = 0;
 
 	wxBoxSizer* m_buttons_boxsizer;

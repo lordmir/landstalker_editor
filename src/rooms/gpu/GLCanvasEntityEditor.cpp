@@ -156,7 +156,6 @@ void GLCanvasEntityEditor::BeginAddEntity()
 	float room_top = static_cast<float>(m_canvas.m_mapRenderer.GetRoomTop());
 	float z_extent = m_canvas.m_heightmapRenderer.GetZExtent();
 
-	m_canvas.m_pending_add_floor_snap = true;
 
 	float seed_center_x = 0.5f;
 	float seed_center_y = 0.5f;
@@ -169,26 +168,8 @@ void GLCanvasEntityEditor::BeginAddEntity()
 	}
 
 	m_canvas.m_pending_add_plane_z = std::clamp(m_canvas.FloorUnderPoint(seed_center_x, seed_center_y), 0.0f, 15.5f);
-	m_canvas.m_pending_add_entity_cursor_offset_x = 0.0f;
-	m_canvas.m_pending_add_entity_cursor_offset_y = 0.0f;
 
 	m_canvas.UpdatePendingObjectAddHover();
-
-	if (m_canvas.m_pending_add_hover_x >= 0 && m_canvas.m_pending_add_hover_y >= 0) {
-		seed_center_x = static_cast<float>(m_canvas.m_pending_add_hover_x) + 0.5f;
-		seed_center_y = static_cast<float>(m_canvas.m_pending_add_hover_y) + 0.5f;
-	} else if (m_canvas.m_last_mouse_pos.x >= 0 && m_canvas.m_last_mouse_pos.y >= 0) {
-		float world_x = m_canvas.ScreenToWorldX(m_canvas.m_last_mouse_pos.x);
-		float world_y = m_canvas.ScreenToWorldY(m_canvas.m_last_mouse_pos.y);
-		PickPoint precise = ScreenToMapPoint(world_x, world_y, m_canvas.m_pending_add_plane_z, room_left, room_top, z_extent);
-		seed_center_x = std::clamp(precise.x, 0.0f, 63.5f);
-		seed_center_y = std::clamp(precise.y, 0.0f, 63.5f);
-	}
-
-	m_canvas.m_pending_add_start_x = seed_center_x;
-	m_canvas.m_pending_add_start_y = seed_center_y;
-	m_canvas.m_pending_add_start_z = m_canvas.m_pending_add_plane_z;
-	m_canvas.m_pending_add_mouse_start = m_canvas.m_last_mouse_pos;
 
 	m_canvas.SetCursor(wxCursor(wxCURSOR_CROSS));
 	m_canvas.Refresh();
@@ -246,7 +227,8 @@ void GLCanvasEntityEditor::StartEntityDrag(int entity_idx, const wxMouseEvent& e
 		return;
 	}
 
-	m_canvas.CaptureObjectUndoState();
+	m_canvas.m_entity_drag_changed = false;
+	m_canvas.m_drag_new_entity = false;
 	SpriteInstance& inst = m_canvas.m_instances[static_cast<std::size_t>(entity_idx)];
 	m_canvas.m_dragging_entity = true;
 	m_canvas.m_drag_z_axis_only = z_axis_only;
@@ -327,10 +309,11 @@ void GLCanvasEntityEditor::UpdateEntityDrag(const wxMouseEvent& evt)
 	}
 
 	SpriteInstance& inst = m_canvas.m_instances[static_cast<std::size_t>(entity_idx)];
-	bool z_axis_only = m_canvas.m_drag_z_axis_only || evt.ControlDown() || evt.RightIsDown();
+	bool z_axis_only = m_canvas.m_drag_z_axis_only || evt.ControlDown();
 	m_canvas.SetCursor(wxCursor(z_axis_only ? wxCURSOR_SIZENS : wxCURSOR_HAND));
+	auto next = inst;
 	ApplyEntityDragStep(
-		inst,
+		next,
 		evt.GetPosition(),
 		z_axis_only,
 		m_canvas.m_drag_start_mouse,
@@ -341,6 +324,12 @@ void GLCanvasEntityEditor::UpdateEntityDrag(const wxMouseEvent& evt)
 		m_canvas.m_drag_cursor_offset_x,
 		m_canvas.m_drag_cursor_offset_y,
 		m_canvas.m_drag_floor_snap);
+	if (next.map_x == inst.map_x && next.map_y == inst.map_y && next.map_z == inst.map_z) return;
+	if (!m_canvas.m_entity_drag_changed && !m_canvas.m_drag_new_entity) {
+		m_canvas.CaptureObjectUndoState();
+	}
+	m_canvas.m_entity_drag_changed = true;
+	inst = next;
 	UpdateEntityProjection(inst);
 	GLCanvasObjectSupport::SortEntitiesGeometrically(m_canvas.m_instances);
 	entity_idx = m_canvas.FindInstanceIndex(m_canvas.m_drag_instance_id);
@@ -355,17 +344,12 @@ void GLCanvasEntityEditor::EndEntityDrag()
 		return;
 	}
 
-	uint32_t dragged_id = m_canvas.m_drag_instance_id;
 	m_canvas.m_dragging_entity = false;
 	if (m_canvas.HasCapture()) {
 		m_canvas.ReleaseMouse();
 	}
-	GLCanvasObjectSupport::SortEntitiesGeometrically(m_canvas.m_instances);
-	m_canvas.m_selected_entity_idx = m_canvas.FindInstanceIndex(dragged_id);
-	m_canvas.m_hovered_entity_idx = m_canvas.m_selected_entity_idx;
 	m_canvas.SetCursor(wxCursor(m_canvas.m_hovered_entity_idx >= 0 ? wxCURSOR_HAND : wxCURSOR_ARROW));
-	m_canvas.NotifyRoomDataChanged(true, false, false, false);
-	m_canvas.Refresh();
+	if (m_canvas.m_entity_drag_changed) m_canvas.NotifyRoomDataChanged(true, false, false, false);
 }
 
 void GLCanvasEntityEditor::UpdateEntityProjection(SpriteInstance& inst)

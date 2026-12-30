@@ -15,15 +15,11 @@ public:
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
 	virtual void ClearGameData();
 
-	void UpdateUI() const;
+	void CommitPendingEdits() override;
 private:
-	virtual void InitProperties(wxPropertyGridManager& props) const;
-	virtual void UpdateProperties(wxPropertyGridManager& props) const;
-	void RefreshProperties(wxPropertyGridManager& props) const;
-	virtual void OnPropertyChange(wxPropertyGridEvent& evt);
+	void InitProperties(wxPropertyGridManager& props) const override;
 
-	mutable bool m_reset_props = false;
-	mutable wxAuiManager m_mgr;
+	wxAuiManager m_mgr;
 	RoomConstantsEditorCtrl* m_editor = nullptr;
 };
 

@@ -14,13 +14,13 @@ class ProgressFlagsEditorCtrl : public wxPanel
 public:
 
 	ProgressFlagsEditorCtrl(wxWindow* parent);
-	virtual ~ProgressFlagsEditorCtrl();
+	void CommitPendingEdits();
 
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
 	virtual void ClearGameData();
 
 	void Open(int quest = -1, int prog = -1);
-	void RefreshData();
+	void ImportYaml(const std::string& yaml);
 
 	void AddQuest();
 	void DeleteQuest();
@@ -30,17 +30,10 @@ public:
 	void MoveRowUp();
 	void MoveRowDown();
 
-	bool IsRowSelected() const;
-	bool IsSelTop() const;
-	bool IsSelBottom() const;
-	std::pair<int, int> GetSelectedQuestProgress() const;
-	const ProgressFlagsDataViewModel* GetModel() const;
-
 private:
-	void OnSelectionChange(wxDataViewEvent& evt);
-	void UpdateUI();
+	int SelectedRow() const;
+	void SelectRow(int row);
 	void UpdateButtonStates();
-	void FireEvent(const wxEventType& e, const wxString& data = wxEmptyString, long numeric_data = 0, long extra_numeric_data = 0, long extra_extra_numeric_data = 0);
 
 	wxDataViewCtrl* m_dvc_ctrl;
 	ProgressFlagsDataViewModel* m_model;
@@ -55,9 +48,6 @@ private:
 
 	std::shared_ptr<Landstalker::GameData> m_gd;
 
-	int m_last_tooltip_item = -1;
-
-	wxDECLARE_EVENT_TABLE();
 };
 
 #endif // _PROGRESS_FLAGS_CTRL_H_

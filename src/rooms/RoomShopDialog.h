@@ -2,7 +2,7 @@
 #define _ROOM_SHOP_DIALOG_H_
 
 #include <memory>
-#include <utility>
+#include <optional>
 #include <vector>
 
 #include <wx/dialog.h>
@@ -43,10 +43,12 @@ private:
 	void OnAddShop();
 	void OnAddItem();
 	void OnRemove();
-	void OnMarkupChange();
-	void OnExtraToggle();
-	void OnExtraDataChange();
-	void OnOk(wxCommandEvent& evt);
+	bool Valid(const Entry& entry) const;
+	void SaveFields();
+	void FinishEntry(bool detach);
+	void EndModal(int result) override;
+	std::optional<Entry> m_current;
+	bool m_can_edit_scripts = false;
 
 	std::shared_ptr<Landstalker::GameData> m_gd;
 	int m_room;

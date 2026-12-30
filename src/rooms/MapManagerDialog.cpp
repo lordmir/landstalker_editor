@@ -11,7 +11,8 @@
 
 #include <landstalker/misc/Labels.h>
 #include <landstalker/misc/Utils.h>
-#include <main/ImageBufferWx.h>
+#include <rooms/ManagerPreview.h>
+#include <wx/wupdlock.h>
 #include <rooms/MapFileIo.h>
 #include <rooms/NewMapDialog.h>
 
@@ -140,7 +141,6 @@ MapManagerDialog::MapManagerDialog(wxWindow* parent, std::shared_ptr<Landstalker
 	  m_roomnum(roomnum),
 	  m_changed(false),
 	  m_room_to_open(-1),
-	  m_previewed_room(-1),
 	  m_map_list(nullptr),
 	  m_room_list(nullptr),
 	  m_preview(nullptr),
@@ -251,46 +251,38 @@ MapManagerDialog::MapManagerDialog(wxWindow* parent, std::shared_ptr<Landstalker
 		: std::string();
 	PopulateMapList(current_map);
 
-	m_map_list->Connect(wxEVT_LISTBOX, wxCommandEventHandler(MapManagerDialog::OnMapSelected), nullptr, this);
-	m_map_list->Connect(wxEVT_LISTBOX_DCLICK, wxCommandEventHandler(MapManagerDialog::OnRoomActivated), nullptr, this);
-	m_room_list->Connect(wxEVT_LISTBOX, wxCommandEventHandler(MapManagerDialog::OnRoomSelected), nullptr, this);
-	m_room_list->Connect(wxEVT_LISTBOX_DCLICK, wxCommandEventHandler(MapManagerDialog::OnRoomActivated), nullptr, this);
-	m_add->Connect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnAdd), nullptr, this);
-	m_duplicate->Connect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnDuplicate), nullptr, this);
-	m_import->Connect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnImport), nullptr, this);
-	m_export->Connect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnExport), nullptr, this);
-	m_remove->Connect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnRemove), nullptr, this);
-	m_move_up->Connect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnMoveUp), nullptr, this);
-	m_move_down->Connect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnMoveDown), nullptr, this);
-	m_rename->Connect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnRename), nullptr, this);
-}
-
-MapManagerDialog::~MapManagerDialog()
-{
-	m_map_list->Disconnect(wxEVT_LISTBOX, wxCommandEventHandler(MapManagerDialog::OnMapSelected), nullptr, this);
-	m_map_list->Disconnect(wxEVT_LISTBOX_DCLICK, wxCommandEventHandler(MapManagerDialog::OnRoomActivated), nullptr, this);
-	m_room_list->Disconnect(wxEVT_LISTBOX, wxCommandEventHandler(MapManagerDialog::OnRoomSelected), nullptr, this);
-	m_room_list->Disconnect(wxEVT_LISTBOX_DCLICK, wxCommandEventHandler(MapManagerDialog::OnRoomActivated), nullptr, this);
-	m_add->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnAdd), nullptr, this);
-	m_duplicate->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnDuplicate), nullptr, this);
-	m_import->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnImport), nullptr, this);
-	m_export->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnExport), nullptr, this);
-	m_remove->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnRemove), nullptr, this);
-	m_move_up->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnMoveUp), nullptr, this);
-	m_move_down->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnMoveDown), nullptr, this);
-	m_rename->Disconnect(wxEVT_BUTTON, wxCommandEventHandler(MapManagerDialog::OnRename), nullptr, this);
+	m_map_list->Bind(wxEVT_LISTBOX, &MapManagerDialog::OnMapSelected, this);
+	m_map_list->Bind(wxEVT_LISTBOX_DCLICK, &MapManagerDialog::OnRoomActivated, this);
+	m_room_list->Bind(wxEVT_LISTBOX, &MapManagerDialog::OnRoomSelected, this);
+	m_room_list->Bind(wxEVT_LISTBOX_DCLICK, &MapManagerDialog::OnRoomActivated, this);
+	m_add->Bind(wxEVT_BUTTON, &MapManagerDialog::OnAdd, this);
+	m_duplicate->Bind(wxEVT_BUTTON, &MapManagerDialog::OnDuplicate, this);
+	m_import->Bind(wxEVT_BUTTON, &MapManagerDialog::OnImport, this);
+	m_export->Bind(wxEVT_BUTTON, &MapManagerDialog::OnExport, this);
+	m_remove->Bind(wxEVT_BUTTON, &MapManagerDialog::OnRemove, this);
+	m_move_up->Bind(wxEVT_BUTTON, &MapManagerDialog::OnMoveUp, this);
+	m_move_down->Bind(wxEVT_BUTTON, &MapManagerDialog::OnMoveDown, this);
+	m_rename->Bind(wxEVT_BUTTON, &MapManagerDialog::OnRename, this);
 }
 
 void MapManagerDialog::PopulateMapList(const std::string& select)
 {
 	const auto& order = m_gd->GetRoomData()->GetMapOrder();
-	m_map_list->Freeze();
-	m_map_list->Clear();
-	for (const auto& name : order)
+	wxWindowUpdateLocker lock(m_map_list);
+	wxArrayString names;
+	names.Alloc(order.size());
+	for (std::size_t i = 0; i < order.size(); ++i)
 	{
-		m_map_list->Append(MapListLabel(name));
+		// Labels use the map's position. Avoid looking up every name in the order again.
+		auto label = wxString::FromUTF8(order[i]);
+		const auto display = Landstalker::Labels::Get(Landstalker::Labels::C_MAPS, static_cast<int>(i));
+		if (display && !display->empty() && wxString(*display) != label)
+		{
+			label += " (" + wxString(*display) + ")";
+		}
+		names.Add(label);
 	}
-	m_map_list->Thaw();
+	m_map_list->Set(names);
 
 	const auto selected = std::find(order.cbegin(), order.cend(), select);
 	if (!order.empty())
@@ -302,6 +294,7 @@ void MapManagerDialog::PopulateMapList(const std::string& select)
 	PopulateRoomList();
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
 	UpdateUI();
 }
 
@@ -309,7 +302,8 @@ void MapManagerDialog::PopulateRoomList()
 {
 	const auto map = GetSelectedMap();
 	const auto room_data = m_gd->GetRoomData();
-	m_room_list->Freeze();
+	wxWindowUpdateLocker lock(m_room_list);
+	const int previous_room = GetSelectedRoom();
 	m_room_list->Clear();
 	m_listed_rooms.clear();
 	int current_room_entry = wxNOT_FOUND;
@@ -322,7 +316,7 @@ void MapManagerDialog::PopulateRoomList()
 			{
 				continue;
 			}
-			if (i == m_roomnum)
+			if (static_cast<int>(i) == previous_room || (i == m_roomnum && current_room_entry == wxNOT_FOUND))
 			{
 				current_room_entry = static_cast<int>(m_room_list->GetCount());
 			}
@@ -330,7 +324,6 @@ void MapManagerDialog::PopulateRoomList()
 			m_listed_rooms.push_back(static_cast<uint16_t>(i));
 		}
 	}
-	m_room_list->Thaw();
 	// Fall back to the first room so the preview always has something to draw.
 	if (current_room_entry == wxNOT_FOUND && !m_listed_rooms.empty())
 	{
@@ -367,7 +360,6 @@ void MapManagerDialog::PopulatePreview()
 		m_preview->Hide();
 		m_preview_message->SetLabel(message);
 		m_preview_message->Show();
-		Layout();
 	};
 
 	if (room < 0)
@@ -377,56 +369,15 @@ void MapManagerDialog::PopulatePreview()
 		return;
 	}
 
-	const auto room_data = m_gd->GetRoomData();
-	const auto roomnum = static_cast<uint16_t>(room);
-	const auto map_entry = room_data->GetMapForRoom(roomnum);
-	const auto tileset_entry = room_data->GetTilesetForRoom(roomnum);
-	const auto palette_entry = room_data->GetPaletteForRoom(roomnum);
-	const auto blockset = room_data->GetCombinedBlocksetForRoom(roomnum);
-	if (!map_entry || !map_entry->GetData() || !tileset_entry || !palette_entry || !blockset)
+	const auto bitmap = ManagerPreview::RenderRoom(*m_gd->GetRoomData(), static_cast<uint16_t>(room), PREVIEW_SIZE);
+	if (!bitmap.IsOk())
 	{
 		show_message("Preview unavailable.");
 		return;
 	}
-
-	const auto map = map_entry->GetData();
-	const int width = static_cast<int>(map->GetPixelWidth());
-	const int height = static_cast<int>(map->GetPixelHeight());
-	if (width <= 0 || height <= 0)
-	{
-		show_message("Preview unavailable.");
-		return;
-	}
-
-	const std::vector<std::shared_ptr<Landstalker::Palette>> palette{ palette_entry->GetData() };
-	const auto tileset = tileset_entry->GetData();
-	ImageBufferWx buffer(width, height);
-	buffer.Insert3DMapLayer(0, 0, 0, Landstalker::Tilemap3D::Layer::BG, map, tileset, blockset);
-	buffer.Insert3DMapLayer(0, 0, 0, Landstalker::Tilemap3D::Layer::FG, map, tileset, blockset);
-
-	wxImage image = buffer.MakeImage(palette);
-	// Maps run to a few thousand pixels across, so only ever scale down, and keep the
-	// aspect ratio so the isometric geometry still reads correctly.
-	const double scale = std::min({ 1.0,
-		static_cast<double>(PREVIEW_SIZE.GetWidth()) / width,
-		static_cast<double>(PREVIEW_SIZE.GetHeight()) / height });
-	if (scale < 1.0)
-	{
-		image.Rescale(std::max(1, static_cast<int>(width * scale)),
-			std::max(1, static_cast<int>(height * scale)), wxIMAGE_QUALITY_NORMAL);
-	}
-
-	// Letterbox onto a fixed black canvas, so the pane keeps one size and the padding
-	// left by the aspect ratio reads as background rather than as the pane resizing.
-	wxImage canvas(PREVIEW_SIZE.GetWidth(), PREVIEW_SIZE.GetHeight());
-	canvas.SetRGB(wxRect(0, 0, canvas.GetWidth(), canvas.GetHeight()), 0, 0, 0);
-	canvas.Paste(image, (canvas.GetWidth() - image.GetWidth()) / 2,
-		(canvas.GetHeight() - image.GetHeight()) / 2);
-
 	m_preview_message->Hide();
-	m_preview->SetBitmap(wxBitmap(canvas));
+	m_preview->SetBitmap(bitmap);
 	m_preview->Show();
-	Layout();
 }
 
 void MapManagerDialog::PopulateDetails()
@@ -443,7 +394,6 @@ void MapManagerDialog::PopulateDetails()
 		m_detail_tileset->SetLabel(unknown);
 		m_detail_blocksets->SetLabel(unknown);
 		m_detail_palette->SetLabel(unknown);
-		Layout();
 		return;
 	}
 
@@ -462,16 +412,13 @@ void MapManagerDialog::PopulateDetails()
 	bool blocksets_varies = false;
 	bool palette_varies = false;
 	const auto& rooms = room_data->GetRoomlist();
-	for (std::size_t i = 0; i < rooms.size(); ++i)
+	for (const auto i : m_listed_rooms)
 	{
-		if (rooms[i]->map != name)
-		{
-			continue;
-		}
-		const auto tileset_entry = room_data->GetTilesetForRoom(static_cast<uint16_t>(i));
+		const RoomRenderAssets assets(*room_data, *rooms[i]);
+		const auto& tileset_entry = assets.tileset;
 		const std::string room_tileset = tileset_entry ? tileset_entry->GetName() : std::string();
 		std::string room_blocksets;
-		for (const auto& blockset : room_data->GetBlocksetsForRoom(static_cast<uint16_t>(i)))
+		for (const auto& blockset : { assets.base, assets.alternate })
 		{
 			if (!blockset)
 			{
@@ -483,7 +430,7 @@ void MapManagerDialog::PopulateDetails()
 			}
 			room_blocksets += blockset->GetName();
 		}
-		const auto palette_entry = room_data->GetPaletteForRoom(static_cast<uint16_t>(i));
+		const auto& palette_entry = assets.palette;
 		const std::string room_palette = palette_entry ? palette_entry->GetName() : std::string();
 
 		if (first)
@@ -516,7 +463,6 @@ void MapManagerDialog::PopulateDetails()
 	m_detail_tileset->SetLabel(describe(tileset_varies, tileset));
 	m_detail_blocksets->SetLabel(describe(blocksets_varies, blocksets));
 	m_detail_palette->SetLabel(describe(palette_varies, palette));
-	Layout();
 }
 
 void MapManagerDialog::UpdateUI()
@@ -529,19 +475,6 @@ void MapManagerDialog::UpdateUI()
 	m_rename->Enable(index != wxNOT_FOUND);
 	m_move_up->Enable(index > 0);
 	m_move_down->Enable(index != wxNOT_FOUND && index < count - 1);
-}
-
-int MapManagerDialog::FirstRoomUsing(const std::string& map) const
-{
-	const auto& rooms = m_gd->GetRoomData()->GetRoomlist();
-	for (std::size_t i = 0; i < rooms.size(); ++i)
-	{
-		if (rooms[i]->map == map)
-		{
-			return static_cast<int>(i);
-		}
-	}
-	return -1;
 }
 
 std::string MapManagerDialog::GetSelectedMap() const
@@ -557,19 +490,6 @@ std::string MapManagerDialog::GetSelectedMap() const
 	return order[index];
 }
 
-wxString MapManagerDialog::MapListLabel(const std::string& name) const
-{
-	const auto internal = wxString::FromUTF8(name);
-	const auto display = m_gd->GetRoomData()->GetMapDisplayName(name);
-	// With no label set, GetMapDisplayName echoes the internal name back; showing it twice
-	// would just be noise.
-	if (display == std::wstring(name.cbegin(), name.cend()))
-	{
-		return internal;
-	}
-	return internal + " (" + wxString(display) + ")";
-}
-
 int MapManagerDialog::GetSelectedMapIndex() const
 {
 	return m_map_list->GetSelection();
@@ -579,16 +499,6 @@ bool MapManagerDialog::CanDeleteSelectedMap() const
 {
 	const auto map = GetSelectedMap();
 	return !map.empty() && !m_gd->GetRoomData()->IsMapReferenced(map);
-}
-
-std::string MapManagerDialog::SuggestMapName() const
-{
-	return ::SuggestMapName(*m_gd->GetRoomData());
-}
-
-bool MapManagerDialog::PromptForName(const wxString& title, const std::string& initial, std::string& name)
-{
-	return PromptForMapName(this, title, *m_gd->GetRoomData(), initial, name);
 }
 
 void MapManagerDialog::Move(int delta)
@@ -616,6 +526,7 @@ void MapManagerDialog::OnMapSelected(wxCommandEvent& /*evt*/)
 	PopulateRoomList();
 	PopulateDetails();
 	PopulatePreview();
+	Layout();
 	UpdateUI();
 }
 
@@ -624,6 +535,7 @@ void MapManagerDialog::OnRoomSelected(wxCommandEvent& /*evt*/)
 	// Rooms sharing a map can use different tilesets and palettes, so the preview follows
 	// whichever room is selected.
 	PopulatePreview();
+	Layout();
 }
 
 void MapManagerDialog::OnRoomActivated(wxCommandEvent& /*evt*/)
@@ -717,9 +629,9 @@ void MapManagerDialog::OnImport(wxCommandEvent& /*evt*/)
 	// Offer the file's own name if it happens to be usable as a map label.
 	const auto stem = chosen.stem().string();
 	const auto suggested = Landstalker::RoomData::IsValidMapName(stem) &&
-		m_gd->GetRoomData()->GetMaps().count(stem) == 0 ? stem : SuggestMapName();
+		m_gd->GetRoomData()->GetMaps().count(stem) == 0 ? stem : SuggestMapName(*m_gd->GetRoomData());
 	std::string name;
-	if (!PromptForName("Import Map", suggested, name))
+	if (!PromptForMapName(this, "Import Map", *m_gd->GetRoomData(), suggested, name))
 	{
 		return;
 	}
@@ -799,7 +711,7 @@ void MapManagerDialog::OnExport(wxCommandEvent& /*evt*/)
 		// Tiled draws the map through a blockset image, and only a room using the map can
 		// say which tileset and palette to render it with.
 		const auto blockset_path = (chosen.parent_path() / (name + "_blockset.png")).string();
-		const int room = FirstRoomUsing(name);
+		const int room = GetSelectedRoom();
 		blockset_rendered = room >= 0 &&
 			MapFileIo::RenderBlocksetPng(blockset_path, m_gd, static_cast<uint16_t>(room));
 		exported = MapFileIo::ExportTmx(chosen.string(), *entry->GetData(), blockset_path);
@@ -817,7 +729,7 @@ void MapManagerDialog::OnExport(wxCommandEvent& /*evt*/)
 	}
 	if (!blockset_rendered)
 	{
-		wxMessageBox("The TMX was written, but no room uses this map, so its blockset image "
+		wxMessageBox("The TMX was written, but its blockset image "
 			"could not be rendered. Tiled will show the tiles as missing.",
 			"Export Map", wxOK | wxICON_INFORMATION, this);
 	}

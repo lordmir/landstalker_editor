@@ -141,7 +141,7 @@ void GLCanvasObjectCoordinator::LoadRoomObjects(uint16_t roomnum)
 		float ex_block = entity_x + hitbox_offset - m_canvas.m_mapRenderer.GetRoomLeft();
 		float ey_block = entity_y + hitbox_offset - m_canvas.m_mapRenderer.GetRoomTop();
 		float px = mat[0] * ex_block + mat[3] * ey_block + mat[6];
-		float py = mat[1] * ex_block + mat[4] * ey_block + mat[7] - entity_z * 32.0f;
+		float py = mat[1] * ex_block + mat[4] * ey_block + mat[7] - entity_z * m_canvas.m_heightmapRenderer.GetZExtent();
 
 		SpriteInstance inst{};
 		inst.instance_id = instance_id++;
@@ -535,6 +535,19 @@ void GLCanvasObjectCoordinator::NotifySelectionChanged()
 
 void GLCanvasObjectCoordinator::NotifyRoomDataChanged(bool entities, bool warps, bool swaps, bool doors)
 {
+	// Slot order and hitbox changes affect depth even when no sprite moved.
+	if (entities && m_canvas.m_instances.size() > 1) {
+		auto id_at = [&](int index) -> uint32_t {
+			return index >= 0 && index < static_cast<int>(m_canvas.m_instances.size())
+				? m_canvas.m_instances[index].instance_id : 0;
+		};
+		const auto selected = id_at(m_canvas.m_selected_entity_idx);
+		const auto hovered = id_at(m_canvas.m_hovered_entity_idx);
+		GLCanvasObjectSupport::SortEntitiesGeometrically(m_canvas.m_instances);
+		m_canvas.m_selected_entity_idx = m_canvas.FindInstanceIndex(selected);
+		m_canvas.m_hovered_entity_idx = m_canvas.FindInstanceIndex(hovered);
+	}
+	m_canvas.Refresh(false);
 	m_canvas.CommitPendingEdits();
 	wxWindow* target = m_canvas.EventTarget();
 	if (!target) {
@@ -867,44 +880,50 @@ void GLCanvasObjectCoordinator::SelectNextObject(int direction)
 	std::vector<TabEntry> order;
 	order.reserve(m_canvas.m_instances.size() + m_canvas.m_warps.size());
 
-	for (const auto& inst : m_canvas.m_instances) {
-		order.push_back({
-			SelectionType::Entity,
-			static_cast<int>(inst.instance_id),
-			static_cast<int>(inst.instance_id),
-			0
-		});
-	}
-
-	for (const auto& warp : m_canvas.m_warps) {
-		order.push_back({
-			SelectionType::Warp,
-			static_cast<int>(warp.instance_id),
-			static_cast<int>(warp.instance_id),
-			0
-		});
-	}
-
-	auto regions = GLCanvasObjectSupport::BuildTileSwapRegionGeometries(m_canvas.m_gd, m_canvas.m_current_room, m_canvas.m_mapRenderer, m_canvas.m_heightmapRenderer.GetZExtent());
-	auto rd = m_canvas.m_gd ? m_canvas.m_gd->GetRoomData() : nullptr;
-	std::vector<Landstalker::TileSwap> swaps = rd ? rd->GetTileSwaps(m_canvas.m_current_room) : std::vector<Landstalker::TileSwap>{};
-	for (const auto& region : regions) {
-		if (region.swap_index < 0 || region.swap_index >= static_cast<int>(swaps.size())) {
-			continue;
+	if (m_canvas.m_show_hitboxes || (m_canvas.m_show_entities && m_canvas.m_sprite_opacity > 0.0f)) {
+		for (const auto& inst : m_canvas.m_instances) {
+			order.push_back({
+				SelectionType::Entity,
+				static_cast<int>(inst.instance_id),
+				static_cast<int>(inst.instance_id),
+				0
+			});
 		}
-		const Landstalker::TileSwap& swap = swaps[static_cast<std::size_t>(region.swap_index)];
-		order.push_back({
-			SelectionType::TileSwapRegion,
-			region.flat_index,
-			static_cast<int>(swap.trigger),
-			region_part_order(region.part)
-		});
 	}
 
-	if (rd) {
-		auto doors = rd->GetDoors(m_canvas.m_current_room);
-		for (int i = 0; i < static_cast<int>(doors.size()); ++i) {
-			order.push_back({SelectionType::Door, i, i + 1, 0});
+	if (m_canvas.m_show_warps) {
+		for (const auto& warp : m_canvas.m_warps) {
+			order.push_back({
+				SelectionType::Warp,
+				static_cast<int>(warp.instance_id),
+				static_cast<int>(warp.instance_id),
+				0
+			});
+		}
+	}
+
+	if (m_canvas.m_show_tile_swaps) {
+		auto regions = GLCanvasObjectSupport::BuildTileSwapRegionGeometries(m_canvas.m_gd, m_canvas.m_current_room, m_canvas.m_mapRenderer, m_canvas.m_heightmapRenderer.GetZExtent());
+		auto rd = m_canvas.m_gd ? m_canvas.m_gd->GetRoomData() : nullptr;
+		std::vector<Landstalker::TileSwap> swaps = rd ? rd->GetTileSwaps(m_canvas.m_current_room) : std::vector<Landstalker::TileSwap>{};
+		for (const auto& region : regions) {
+			if (region.swap_index < 0 || region.swap_index >= static_cast<int>(swaps.size())) {
+				continue;
+			}
+			const Landstalker::TileSwap& swap = swaps[static_cast<std::size_t>(region.swap_index)];
+			order.push_back({
+				SelectionType::TileSwapRegion,
+				region.flat_index,
+				static_cast<int>(swap.trigger),
+				region_part_order(region.part)
+			});
+		}
+
+		if (rd) {
+			auto doors = rd->GetDoors(m_canvas.m_current_room);
+			for (int i = 0; i < static_cast<int>(doors.size()); ++i) {
+				order.push_back({SelectionType::Door, i, i + 1, 0});
+			}
 		}
 	}
 

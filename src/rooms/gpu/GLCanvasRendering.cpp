@@ -9,35 +9,23 @@
 #include <wx/dcclient.h>
 #include <wx/log.h>
 
-namespace {
-
-constexpr long kTargetFrameMs = 1000 / 60;
-
-}  // namespace
-
-void GLCanvas::OnIdle(wxIdleEvent& evt)
+void GLCanvas::OnAnimationTimer(wxTimerEvent&)
 {
-    if (!m_initialized || !m_gd || !IsShownOnScreen()) {
-        return;
-    }
+    if (!m_initialized || !m_gd || !IsShownOnScreen()) return;
 
-    long now_ms = m_anim_stopwatch.Time();
-    if (now_ms - m_last_frame_ms >= kTargetFrameMs) {
-        float dt = std::clamp((now_ms - m_last_anim_ms) / 1000.0f, 0.0f, 0.1f);
-        m_last_anim_ms = now_ms;
-
-        if (!IsAnyEditMode()) {
-            GLCanvasRoomMode(*this).UpdateAnimations(dt);
-        }
+    const long now = m_anim_stopwatch.Time();
+    const float dt = std::clamp((now - m_last_anim_ms) / 1000.0f, 0.0f, 0.1f);
+    m_last_anim_ms = now;
+    const bool sprites_changed = !IsAnyEditMode() && m_show_entities && m_sprite_opacity > 0.0f &&
+        GLCanvasRoomMode(*this).UpdateAnimations(dt);
+    if (sprites_changed || (m_mapRenderer.HasAnimatedTiles() &&
+        (!IsHeightmapEditMode() || m_heightmap_tilemap_underlay))) {
         Refresh(false);
     }
-
-    evt.RequestMore();
 }
 
 void GLCanvas::RecordRenderedFrame()
 {
-    m_last_frame_ms = m_anim_stopwatch.Time();
     m_frame_count++;
     if (m_fps_stopwatch.Time() >= 1000) {
         m_fps = (m_frame_count * 1000.0f) / m_fps_stopwatch.Time();
@@ -56,7 +44,7 @@ void GLCanvas::OnPaint(wxPaintEvent&)
         return;
     }
     if (!m_context) {
-        m_context = new wxGLContext(this);
+        m_context = std::make_unique<wxGLContext>(this);
     }
 
     // Set the current OpenGL context to this window. A failed SetCurrent is
@@ -84,10 +72,11 @@ void GLCanvas::OnPaint(wxPaintEvent&)
         m_initialized = true;
     }
 
-    long now_ms = m_anim_stopwatch.Time();
-    if (now_ms - m_last_frame_ms < kTargetFrameMs) {
-        return;
+    if (m_room_palette_dirty) {
+        m_spriteRenderer.LoadRoom(m_current_room);
+        m_room_palette_dirty = false;
     }
+    m_mapRenderer.FlushBlockChanges();
 
     // wx reports client size in logical pixels; OpenGL needs the backing framebuffer size.
     int w = 0;

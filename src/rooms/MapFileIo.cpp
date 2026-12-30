@@ -1,4 +1,5 @@
 #include <rooms/MapFileIo.h>
+#include <rooms/RoomRenderAssets.h>
 
 #include <exception>
 #include <filesystem>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include <landstalker/3d_maps/MapToTmx.h>
+#include <landstalker/3d_maps/Tilemap3DCompressor.h>
 #include <landstalker/main/ImageBuffer.h>
 #include <landstalker/misc/Utils.h>
 
@@ -55,7 +57,7 @@ bool MapFileIo::ImportCmp(const std::string& path, Landstalker::Tilemap3D& map)
 			return false;
 		}
 		Landstalker::Tilemap3D loaded;
-		if (loaded.Decode(bytes.data()) == 0 || loaded.GetWidth() == 0 || loaded.GetHeight() == 0)
+		if (Landstalker::Tilemap3DCompressor::Decode(loaded, bytes.data(), bytes.size()) == 0 || loaded.GetWidth() == 0 || loaded.GetHeight() == 0)
 		{
 			return false;
 		}
@@ -162,15 +164,14 @@ bool MapFileIo::RenderBlocksetPng(const std::string& path, const std::shared_ptr
 		return false;
 	}
 	const auto room_data = gd->GetRoomData();
-	const auto tileset_entry = room_data->GetTilesetForRoom(roomnum);
-	const auto palette_entry = room_data->GetPaletteForRoom(roomnum);
-	const auto blockset = room_data->GetCombinedBlocksetForRoom(roomnum);
-	if (!tileset_entry || !palette_entry || !blockset)
+	const RoomRenderAssets assets(*room_data, *room_data->GetRoom(roomnum));
+	const auto blockset = assets.CombinedBlocks();
+	if (!blockset)
 	{
 		return false;
 	}
-	const auto tileset = tileset_entry->GetData();
-	const std::vector<std::shared_ptr<Landstalker::Palette>> palette{ palette_entry->GetData() };
+	const auto tileset = assets.tileset->GetData();
+	const std::vector<std::shared_ptr<Landstalker::Palette>> palette{ assets.palette->GetData() };
 
 	const int block_width = static_cast<int>(Landstalker::MapBlock::GetBlockWidth() * tileset->GetTileWidth());
 	const int block_height = static_cast<int>(Landstalker::MapBlock::GetBlockHeight() * tileset->GetTileHeight());

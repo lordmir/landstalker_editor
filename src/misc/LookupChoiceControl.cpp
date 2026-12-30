@@ -127,6 +127,7 @@ void LookupChoiceControl::SetChoices(const wxArrayString& choices, int selection
     HidePopup();
     m_list_click_candidate = wxNOT_FOUND;
     m_choices = choices;
+    m_pending_selection = wxNOT_FOUND;
     if (selection >= 0 && selection < static_cast<int>(choices.GetCount()))
     {
         SetSelection(selection);

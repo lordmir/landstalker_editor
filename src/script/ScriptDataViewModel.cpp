@@ -15,14 +15,14 @@ ScriptDataViewModel::ScriptDataViewModel(std::shared_ptr<Landstalker::GameData> 
   : BaseDataViewModel(),
 	m_gd(gd),
 	m_start(start),
-	m_window_count(static_cast<int>(count))
+	m_window_count(static_cast<int>(std::min(count, 65536u)))
 {
 	Initialise();
 }
 
 void ScriptDataViewModel::Initialise()
 {
-	if (m_gd)
+	if (m_gd && m_gd->GetScriptData())
 	{
 		m_script = m_gd->GetScriptData()->GetScript();
 	}
@@ -35,6 +35,7 @@ void ScriptDataViewModel::Initialise()
 
 void ScriptDataViewModel::CommitData()
 {
+	// Edits are applied directly to the shared script.
 }
 
 unsigned int ScriptDataViewModel::GetColumnCount() const
@@ -44,7 +45,8 @@ unsigned int ScriptDataViewModel::GetColumnCount() const
 
 unsigned int ScriptDataViewModel::GetRowCount() const
 {
-	const unsigned int total = m_script->GetScriptLineCount();
+	if (!m_script) return 0;
+	const auto total = static_cast<unsigned int>(m_script->GetScriptLineCount());
 	if (m_window_count < 0)
 	{
 		return total;
@@ -123,6 +125,7 @@ bool ScriptDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int r
 	{
 	case 1:
 	{
+		if (!variant.IsType("long") || variant.GetLong() < 0 || variant.GetLong() > 0xFFFF) return false;
 		auto entry = Landstalker::ScriptTableEntry::FromBytes(static_cast<uint16_t>(variant.GetLong()));
 		if (!CanChangeRowType(row, entry->GetType()))
 		{
@@ -148,6 +151,7 @@ bool ScriptDataViewModel::ChangeRowType(unsigned int row, Landstalker::ScriptTab
 		return false;
 	}
 	const auto& old_entry = m_script->GetScriptLine(ToScriptLine(row));
+	if (old_entry.GetType() == new_type) return true;
 	auto new_entry = Landstalker::ScriptTableEntry::MakeEntry(new_type);
 	new_entry->SetClear(old_entry.GetClear());
 	new_entry->SetEnd(IsSegment() ? row + 1 == GetRowCount() : old_entry.GetEnd());
@@ -172,6 +176,9 @@ unsigned int ScriptDataViewModel::AppendPosition() const
 
 bool ScriptDataViewModel::CanAddRow(unsigned int row, Landstalker::ScriptTableEntryType type) const
 {
+	// Script references are 16-bit absolute line numbers.
+	if (!m_script || m_start > m_script->GetScriptLineCount() || m_script->GetScriptLineCount() >= 65536)
+		return false;
 	return row <= AppendPosition() && (!IsSegment() || type != Landstalker::ScriptTableEntryType::PLAY_CUTSCENE
 		|| row == GetRowCount());
 }
@@ -184,7 +191,7 @@ bool ScriptDataViewModel::CanChangeRowType(unsigned int row, Landstalker::Script
 
 bool ScriptDataViewModel::CanDeleteRow(unsigned int row) const
 {
-	return row < GetRowCount() && (!IsSegment() || GetRowCount() > 1);
+	return row < GetRowCount() && GetRowCount() > 1;
 }
 
 bool ScriptDataViewModel::CanSwapRows(unsigned int first, unsigned int second) const
@@ -199,6 +206,7 @@ bool ScriptDataViewModel::DeleteRow(unsigned int row)
 {
 	if (CanDeleteRow(row))
 	{
+		if (IsSegment()) m_window_count = static_cast<int>(GetRowCount());
 		ScriptLineEdits::Delete(*m_gd->GetScriptData(), ToScriptLine(row));
 		if (m_window_count > 0)
 		{
@@ -223,6 +231,7 @@ bool ScriptDataViewModel::AddRow(unsigned int row, Landstalker::ScriptTableEntry
 {
 	if (CanAddRow(row, type))
 	{
+		if (IsSegment()) m_window_count = static_cast<int>(GetRowCount());
 		ScriptLineEdits::Insert(*m_gd->GetScriptData(), ToScriptLine(row), type, m_window_count > 0 && row == 0);
 		if (m_window_count >= 0)
 		{

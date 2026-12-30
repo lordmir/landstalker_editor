@@ -22,8 +22,8 @@ class wxSpinCtrl;
 // at a 0x80 marker. A duration of 0xFE means "hold" (the input is held until the next sequence).
 //
 // Layout mirrors the entity editor: a left pane lists the sequences with add / remove / move
-// buttons, and the centre pane edits the selected sequence as one row per line - seven button
-// checkboxes (U/D/L/R/A/B/C), a duration spin (0..0xFD), a Hold checkbox and a Delete Line button.
+// buttons, and the centre pane edits the selected sequence as one row per line - a direction picker,
+// A/B/C checkboxes, a duration spin (1..0xFD), a Hold checkbox and a Delete Line button.
 // A blank line is always kept at the bottom for appending; it is only committed once edited.
 class InputTableFrame : public EditorFrame
 {
@@ -35,9 +35,7 @@ public:
 	// "PlaybackScriptNN" when unnamed. Shared with the cutscene editor's <Playback> hints/picker.
 	static wxString DisplayName(int index);
 
-	bool Open();
-	// Select and show a given input sequence (e.g. when opened from a <Playback>/PlaybackInput link).
-	void GoToSequence(int sequence);
+	bool Open(int sequence = -1);
 	// Hide/show the left "Sequences" list pane - hidden for the focused single-sequence popup.
 	void ShowSequenceListPane(bool show);
 	virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
@@ -49,11 +47,11 @@ public:
 private:
 	struct Line
 	{
-		// Controller bitfield: the low nibble is a direction (only "none" or a diagonal is valid;
+		// Controller bitfield: the low nibble is a direction (the standard scripts use diagonals;
 		// see DIRECTION_BITS) and bits 4-6 are A/B/C (BUTTON_BITS). Bit 7 (Start) never appears
 		// here - it is the end-of-sequence marker.
 		uint8_t buttons = 0;
-		uint8_t duration = 0;  // frame count, 0..0xFD excluding 0x80; ignored while hold is set
+		uint8_t duration = 1;  // frame count, 1..0xFD excluding 0x80; ignored while hold is set
 		bool hold = false;     // serialises the duration byte as 0xFE
 	};
 	using Sequence = std::vector<Line>;
@@ -62,11 +60,11 @@ private:
 	struct LineRow
 	{
 		wxStaticText* number = nullptr;  // row index, or "*" for the uncommitted blank line
-		wxChoice* direction = nullptr;   // None / NW / NE / SE / SW
+		wxChoice* direction = nullptr;   // all 16 direction bit patterns
 		wxCheckBox* buttons[3] = {};     // A / B / C
 		wxSpinCtrl* duration = nullptr;
 		wxCheckBox* hold = nullptr;
-		wxButton* del = nullptr;         // null on the trailing blank row
+		wxButton* del = nullptr;         // Add on the trailing blank row
 		int prev_duration = 0;           // last accepted duration, so 0x80 can be skipped either way
 		bool is_blank = false;
 	};
@@ -90,11 +88,15 @@ private:
 
 	// Centre line grid.
 	void RebuildLines();
+	void AddLine(wxSizer* grid, std::size_t r);
+	void UpdateLineButtons();
+	bool CanRemoveSequence() const;
 	Line ReadRow(const LineRow& row) const;
 	bool RowIsBlank(const LineRow& row) const;
-	void OnLineEdited(std::size_t row);
+	void OnLineEdited(std::size_t row, bool explicit_add = false);
 	void OnDeleteLine(std::size_t row);
 
+	std::vector<uint8_t> m_loaded_bytes;
 	std::vector<Sequence> m_sequences;
 	int m_selected = -1;                // selected sequence, or -1
 	std::vector<LineRow> m_rows;        // widgets for the selected sequence's lines + blank

@@ -12,6 +12,7 @@ RoomConstantsEditorFrame::RoomConstantsEditorFrame(wxWindow* parent, ImageList* 
 
 RoomConstantsEditorFrame::~RoomConstantsEditorFrame()
 {
+	m_mgr.UnInit();
 }
 
 bool RoomConstantsEditorFrame::Open(int row)
@@ -22,9 +23,8 @@ bool RoomConstantsEditorFrame::Open(int row)
 		// pick up any new entries in the room dropdown.
 		m_editor->RefreshData();
 		m_editor->Open(row);
-		m_reset_props = true;
+
 		FireEvent(EVT_PROPERTIES_UPDATE);
-		UpdateUI();
 		return true;
 	}
 	return false;
@@ -32,51 +32,25 @@ bool RoomConstantsEditorFrame::Open(int row)
 
 void RoomConstantsEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
-	m_gd = gd;
-	m_editor->SetGameData(gd);
+	m_gd = gd && gd->GetRoomData() ? gd : nullptr;
+	m_editor->SetGameData(m_gd);
 }
 
 void RoomConstantsEditorFrame::ClearGameData()
 {
 	m_editor->ClearGameData();
 	m_gd.reset();
-	m_reset_props = true;
+
 	FireEvent(EVT_PROPERTIES_UPDATE);
-	UpdateUI();
 }
 
-void RoomConstantsEditorFrame::UpdateUI() const
+void RoomConstantsEditorFrame::CommitPendingEdits()
 {
+	m_editor->CommitPendingEdits();
 }
 
 void RoomConstantsEditorFrame::InitProperties(wxPropertyGridManager& props) const
 {
-	if (m_gd && ArePropsInitialised() == false)
-	{
-		props.GetGrid()->Clear();
-		EditorFrame::InitProperties(props);
-		RefreshProperties(props);
-	}
-}
-
-void RoomConstantsEditorFrame::UpdateProperties(wxPropertyGridManager& props) const
-{
-	EditorFrame::UpdateProperties(props);
-	if (ArePropsInitialised() == true)
-	{
-		if (m_reset_props)
-		{
-			props.GetGrid()->ClearModifiedStatus();
-			m_reset_props = false;
-		}
-		RefreshProperties(props);
-	}
-}
-
-void RoomConstantsEditorFrame::RefreshProperties(wxPropertyGridManager& /*props*/) const
-{
-}
-
-void RoomConstantsEditorFrame::OnPropertyChange(wxPropertyGridEvent& /*evt*/)
-{
+	if (props.GetGrid()) props.GetGrid()->Clear();
+	EditorFrame::InitProperties(props);
 }

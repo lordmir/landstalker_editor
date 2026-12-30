@@ -14,7 +14,8 @@ public:
     void LoadRoom(uint16_t roomnum);
     void SetPreviewMap(std::shared_ptr<Landstalker::Tilemap3D> map);
     void ClearPreviewMap();
-    void Render(float opacity = 1.0f);
+    struct Bounds { float left, top, right, bottom; };
+    void Render(float opacity = 1.0f, const Bounds* bounds = nullptr);
     void RenderOverlay(float opacity);
     void BuildDepthStencil();
     void BuildEntityOcclusionStencil(
@@ -38,7 +39,7 @@ public:
     float GetZExtent() const { return m_z_extent; }
 
 private:
-    void RenderInternal(float opacity, bool show_cell_text);
+    void RenderInternal(float opacity, bool show_cell_text, const Bounds* bounds = nullptr);
     std::shared_ptr<Landstalker::Tilemap3D> CurrentMap() const;
     std::shared_ptr<Landstalker::GameData> m_gd;
     std::shared_ptr<Landstalker::Tilemap3D> m_preview_map;

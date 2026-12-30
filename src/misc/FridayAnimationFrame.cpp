@@ -1,10 +1,10 @@
 #include <misc/FridayAnimationFrame.h>
-#include <misc/SpinCtrlSize.h>
 
 #include <algorithm>
 #include <cmath>
 
 #include <wx/button.h>
+#include <wx/wupdlock.h>
 #include <wx/dcbuffer.h>
 #include <wx/listbox.h>
 #include <wx/settings.h>
@@ -36,6 +36,11 @@ FridayPathPreview::FridayPathPreview(wxWindow* parent)
 {
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
 	SetMinSize(wxSize(180, 180));
+	Bind(wxEVT_SYS_COLOUR_CHANGED, [this](wxSysColourChangedEvent& event) {
+		m_background = wxNullBitmap;
+		Refresh(false);
+		event.Skip();
+	});
 	Bind(wxEVT_PAINT, &FridayPathPreview::OnPaint, this);
 	Bind(wxEVT_TIMER, &FridayPathPreview::OnTimer, this);
 }
@@ -73,6 +78,8 @@ void FridayPathPreview::ComputeBounds()
 
 void FridayPathPreview::SetPath(const Landstalker::SpriteData::FridayAnimation& anim)
 {
+	m_background = wxNullBitmap;
+	m_canvas.clear();
 	m_anim = anim;
 	m_has_path = true;
 	m_total_frames = 0;
@@ -90,15 +97,17 @@ void FridayPathPreview::SetPath(const Landstalker::SpriteData::FridayAnimation& 
 		m_frame = 0.0;
 	}
 	UpdateTimerState();
-	Refresh();
+	Refresh(false);
 }
 
 void FridayPathPreview::Clear()
 {
+	m_background = wxNullBitmap;
+	m_canvas.clear();
 	m_has_path = false;
 	m_timer.Stop();
 	m_frame = 0.0;
-	Refresh();
+	Refresh(false);
 }
 
 void FridayPathPreview::Pause()
@@ -140,16 +149,22 @@ void FridayPathPreview::UpdateTimerState()
 
 void FridayPathPreview::OnTimer(wxTimerEvent&)
 {
-	if (m_total_frames <= 0)
+	if (!m_timer.IsRunning() || m_total_frames <= 0)
 	{
 		return;
 	}
+	const auto before = DotPosition();
 	m_frame += FRAMES_PER_TICK * m_speed;
 	if (m_frame >= m_total_frames)
 	{
 		m_frame = std::fmod(m_frame, static_cast<double>(m_total_frames));
 	}
-	Refresh();
+	const auto after = DotPosition();
+	if (before != after)
+	{
+		for (const auto& point : {before, after})
+			RefreshRect(wxRect(point.x - 6, point.y - 6, 13, 13), false);
+	}
 }
 
 wxPoint FridayPathPreview::ToCanvas(double x, double y, const wxSize& size) const
@@ -173,16 +188,39 @@ void FridayPathPreview::OnPaint(wxPaintEvent&)
 {
 	wxAutoBufferedPaintDC dc(this);
 	const wxSize size = GetClientSize();
-	dc.SetBackground(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW)));
-	dc.Clear();
+	if (size.x <= 0 || size.y <= 0) return;
 	if (!m_has_path)
 	{
+		dc.SetBackground(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW)));
+		dc.Clear();
 		return;
 	}
+	if (!m_background.IsOk() || m_canvas_size != size ||
+	    m_background.GetScaleFactor() != GetContentScaleFactor())
+	{
+		m_canvas_size = size;
+		m_background.CreateWithLogicalSize(size, GetContentScaleFactor());
+		if (!m_background.IsOk()) return;
+		wxMemoryDC background(m_background);
+		DrawPath(background, size);
+	}
+	dc.DrawBitmap(m_background, 0, 0, false);
+	if (m_total_frames > 0)
+	{
+		dc.SetPen(*wxTRANSPARENT_PEN);
+		dc.SetBrush(wxBrush(wxColour(220, 40, 40)));
+		dc.DrawCircle(DotPosition(), 4);
+	}
+}
 
+void FridayPathPreview::DrawPath(wxDC& dc, const wxSize& size)
+{
+	dc.SetBackground(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW)));
+	dc.Clear();
 	const wxColour fg = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
 	const auto pts = PathPoints();
-	std::vector<wxPoint> canvas;
+	auto& canvas = m_canvas;
+	canvas.clear();
 	canvas.reserve(pts.size());
 	for (const auto& p : pts)
 	{
@@ -205,30 +243,28 @@ void FridayPathPreview::OnPaint(wxPaintEvent&)
 	dc.SetPen(wxPen(wxColour(0, 160, 0), 2));
 	dc.SetBrush(*wxTRANSPARENT_BRUSH);
 	dc.DrawCircle(canvas.front(), 4);
+}
 
-	// Animated dot.
-	if (m_total_frames > 0 && canvas.size() >= 2)
+wxPoint FridayPathPreview::DotPosition() const
+{
+	const auto& canvas = m_canvas;
+	if (canvas.size() < 2) return {};
+	double f = m_frame;
+	std::size_t seg = 0;
+	for (; seg < m_anim.waypoints.size(); ++seg)
 	{
-		double f = m_frame;
-		std::size_t seg = 0;
-		for (; seg < m_anim.waypoints.size(); ++seg)
+		const double d = std::max<int>(1, m_anim.waypoints[seg].frames);
+		if (f < d || seg + 1 == m_anim.waypoints.size())
 		{
-			const double d = std::max<int>(1, m_anim.waypoints[seg].frames);
-			if (f < d || seg + 1 == m_anim.waypoints.size())
-			{
-				const double t = std::min(1.0, f / d);
-				const wxPoint& a = canvas[seg];
-				const wxPoint& b = canvas[seg + 1];
-				const wxPoint dot(static_cast<int>(std::lround(a.x + (b.x - a.x) * t)),
-					static_cast<int>(std::lround(a.y + (b.y - a.y) * t)));
-				dc.SetPen(*wxTRANSPARENT_PEN);
-				dc.SetBrush(wxBrush(wxColour(220, 40, 40)));
-				dc.DrawCircle(dot, 4);
-				break;
-			}
-			f -= d;
+			const double t = std::min(1.0, f / d);
+			const wxPoint& a = canvas[seg];
+			const wxPoint& b = canvas[seg + 1];
+			return wxPoint(static_cast<int>(std::lround(a.x + (b.x - a.x) * t)),
+				static_cast<int>(std::lround(a.y + (b.y - a.y) * t)));
 		}
+		f -= d;
 	}
+	return canvas.back();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -253,11 +289,11 @@ FridayAnimationFrame::FridayAnimationFrame(wxWindow* parent, ImageList* imglst)
 	wxBoxSizer* cv = new wxBoxSizer(wxVERTICAL);
 	wxBoxSizer* startrow = new wxBoxSizer(wxHORIZONTAL);
 	startrow->Add(new wxStaticText(center, wxID_ANY, "Start X:"), 0, wxALIGN_CENTER_VERTICAL | wxALL, 4);
-	m_start_x = new wxSpinCtrl(center, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(80),
+	m_start_x = new wxSpinCtrl(center, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, 0, MAX_COORD, 0);
 	startrow->Add(m_start_x, 0, wxALL, 4);
 	startrow->Add(new wxStaticText(center, wxID_ANY, "Start Y:"), 0, wxALIGN_CENTER_VERTICAL | wxALL, 4);
-	m_start_y = new wxSpinCtrl(center, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(80),
+	m_start_y = new wxSpinCtrl(center, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 		wxSP_ARROW_KEYS, 0, MAX_COORD, 0);
 	startrow->Add(m_start_y, 0, wxALL, 4);
 	cv->Add(startrow, 0, wxEXPAND);
@@ -305,6 +341,7 @@ FridayAnimationFrame::FridayAnimationFrame(wxWindow* parent, ImageList* imglst)
 
 FridayAnimationFrame::~FridayAnimationFrame()
 {
+	ClearGameData();
 	m_mgr.UnInit();
 }
 
@@ -327,9 +364,8 @@ bool FridayAnimationFrame::Open()
 
 void FridayAnimationFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
-	m_gd = gd;
-	m_selected = -1;
-	Open();
+	ClearGameData();
+	if (gd && gd->GetSpriteData()) m_gd = gd;
 }
 
 void FridayAnimationFrame::ClearGameData()
@@ -344,6 +380,8 @@ void FridayAnimationFrame::ClearGameData()
 		m_grid_panel->DestroyChildren();
 		m_grid_panel->SetSizer(nullptr);
 	}
+	m_start_x->Disable();
+	m_start_y->Disable();
 	if (m_preview) m_preview->Clear();
 }
 
@@ -359,7 +397,7 @@ bool FridayAnimationFrame::Show(bool show)
 
 void FridayAnimationFrame::CommitPendingEdits()
 {
-	if (!m_gd || m_selected < 0)
+	if (m_populating || !m_gd || m_selected < 0)
 	{
 		return;
 	}
@@ -374,7 +412,8 @@ void FridayAnimationFrame::CommitPendingEdits()
 	}
 	if (!m_rows.empty() && m_rows.back().is_blank && !RowIsBlank(m_rows.back()))
 	{
-		m_anim.waypoints.push_back(ReadRow(m_rows.back()));
+		OnRowEdited(m_rows.size() - 1);
+		return;
 	}
 	WriteBack();
 }
@@ -386,14 +425,13 @@ void FridayAnimationFrame::PopulateAnimationList()
 		return;
 	}
 	m_populating = true;
-	m_list->Freeze();
+	wxWindowUpdateLocker lock(m_list);
 	m_list->Clear();
 	const std::size_t count = m_gd->GetSpriteData()->GetFridayAnimationCount();
 	for (std::size_t i = 0; i < count; ++i)
 	{
 		m_list->Append(wxString::Format("Animation %u", static_cast<unsigned>(i + 1)));
 	}
-	m_list->Thaw();
 	m_populating = false;
 }
 
@@ -425,8 +463,10 @@ void FridayAnimationFrame::LoadSelected()
 	{
 		m_anim = FridayAnimation();
 	}
+	m_populating = true;
 	m_start_x->SetValue(m_anim.start_x);
 	m_start_y->SetValue(m_anim.start_y);
+	m_populating = false;
 	m_start_x->Enable(m_selected >= 0);
 	m_start_y->Enable(m_selected >= 0);
 	RebuildRows();
@@ -436,11 +476,14 @@ void FridayAnimationFrame::LoadSelected()
 
 void FridayAnimationFrame::WriteBack()
 {
-	if (!m_gd || m_selected < 0)
+	if (m_populating || !m_gd || m_selected < 0)
 	{
 		return;
 	}
-	m_gd->GetSpriteData()->SetFridayAnimationPath(m_selected, m_anim);
+	auto sprites = m_gd->GetSpriteData();
+	if (static_cast<std::size_t>(m_selected) >= sprites->GetFridayAnimationCount() ||
+	    sprites->GetFridayAnimation(m_selected) == m_anim.Serialise()) return;
+	sprites->SetFridayAnimationPath(m_selected, m_anim);
 	m_preview->SetPath(m_anim);
 }
 
@@ -450,7 +493,7 @@ void FridayAnimationFrame::RebuildRows()
 	{
 		return;
 	}
-	m_grid_panel->Freeze();
+	wxWindowUpdateLocker lock(m_grid_panel);
 	m_rows.clear();
 	m_grid_panel->DestroyChildren();
 
@@ -458,7 +501,6 @@ void FridayAnimationFrame::RebuildRows()
 	{
 		m_grid_panel->SetSizer(nullptr);
 		m_grid_panel->Layout();
-		m_grid_panel->Thaw();
 		return;
 	}
 
@@ -473,57 +515,55 @@ void FridayAnimationFrame::RebuildRows()
 	const std::size_t total = m_anim.waypoints.size() + 1; // waypoints plus the trailing blank
 	for (std::size_t r = 0; r < total; ++r)
 	{
-		const bool blank = (r == m_anim.waypoints.size());
-		const FridayAnimation::Waypoint wp = blank ? FridayAnimation::Waypoint{} : m_anim.waypoints[r];
-
-		WaypointRow lr;
-		lr.is_blank = blank;
-
-		lr.number = new wxStaticText(m_grid_panel, wxID_ANY,
-			blank ? wxString("*") : wxString::Format("%u", static_cast<unsigned>(r)));
-		grid->Add(lr.number, 0, wxALIGN_CENTER);
-
-		lr.x = new wxSpinCtrl(m_grid_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(80),
-			wxSP_ARROW_KEYS, 0, MAX_COORD, wp.x);
-		grid->Add(lr.x, 0, wxALIGN_CENTER);
-		lr.y = new wxSpinCtrl(m_grid_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(80),
-			wxSP_ARROW_KEYS, 0, MAX_COORD, wp.y);
-		grid->Add(lr.y, 0, wxALIGN_CENTER);
-		lr.frames = new wxSpinCtrl(m_grid_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, SpinCtrlSize(80),
-			wxSP_ARROW_KEYS, MIN_FRAMES, MAX_FRAMES, std::max<int>(MIN_FRAMES, wp.frames));
-		grid->Add(lr.frames, 0, wxALIGN_CENTER);
-
-		if (blank)
-		{
-			// Commit only when a field settles (spin buttons / focus loss), never per keystroke -
-			// a rebuild would otherwise destroy the control being edited.
-			for (auto* sp : { lr.x, lr.y, lr.frames })
-			{
-				sp->Bind(wxEVT_SPINCTRL, [this, r](wxSpinEvent&) { OnRowEdited(r); });
-				sp->Bind(wxEVT_KILL_FOCUS, [this, r](wxFocusEvent& e) { e.Skip(); OnRowEdited(r); });
-			}
-			grid->Add(new wxStaticText(m_grid_panel, wxID_ANY, wxEmptyString), 0);
-		}
-		else
-		{
-			for (auto* sp : { lr.x, lr.y, lr.frames })
-			{
-				sp->Bind(wxEVT_TEXT, [this, r](wxCommandEvent&) { OnRowEdited(r); });
-				sp->Bind(wxEVT_SPINCTRL, [this, r](wxSpinEvent&) { OnRowEdited(r); });
-			}
-			lr.del = new wxButton(m_grid_panel, wxID_ANY, "Delete", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
-			lr.del->Bind(wxEVT_BUTTON, [this, r](wxCommandEvent&) { OnDeleteRow(r); });
-			grid->Add(lr.del, 0, wxALIGN_CENTER);
-		}
-
-		m_rows.push_back(lr);
+		AddRow(grid, r);
 	}
 
 	top->Add(grid, 0, wxALL, 8);
 	m_grid_panel->SetSizer(top);
 	m_grid_panel->FitInside();
 	m_grid_panel->Layout();
-	m_grid_panel->Thaw();
+}
+
+void FridayAnimationFrame::AddRow(wxSizer* grid, std::size_t r)
+{
+	const bool blank = (r == m_anim.waypoints.size());
+	const FridayAnimation::Waypoint wp = blank ? FridayAnimation::Waypoint{} : m_anim.waypoints[r];
+
+	WaypointRow lr;
+	lr.is_blank = blank;
+
+	lr.number = new wxStaticText(m_grid_panel, wxID_ANY,
+		blank ? wxString("*") : wxString::Format("%u", static_cast<unsigned>(r)));
+	grid->Add(lr.number, 0, wxALIGN_CENTER);
+
+	lr.x = new wxSpinCtrl(m_grid_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+		wxSP_ARROW_KEYS, 0, MAX_COORD, wp.x);
+	grid->Add(lr.x, 0, wxALIGN_CENTER);
+	lr.y = new wxSpinCtrl(m_grid_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+		wxSP_ARROW_KEYS, 0, MAX_COORD, wp.y);
+	grid->Add(lr.y, 0, wxALIGN_CENTER);
+	lr.frames = new wxSpinCtrl(m_grid_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+		wxSP_ARROW_KEYS, MIN_FRAMES, MAX_FRAMES, std::max<int>(MIN_FRAMES, wp.frames));
+	grid->Add(lr.frames, 0, wxALIGN_CENTER);
+
+	for (auto* sp : { lr.x, lr.y, lr.frames })
+	{
+		sp->Bind(wxEVT_SPINCTRL, [this, r](wxSpinEvent&) { OnRowEdited(r); });
+		sp->Bind(wxEVT_KILL_FOCUS, [this, r](wxFocusEvent& e) {
+			e.Skip();
+			// Clicking Add also moves focus. Let the button commit the blank row once.
+			if (r < m_rows.size() && m_rows[r].is_blank && e.GetWindow() == m_rows[r].del) return;
+			OnRowEdited(r);
+		});
+	}
+	lr.del = new wxButton(m_grid_panel, wxID_ANY, blank ? "Add" : "Delete", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+	lr.del->Bind(wxEVT_BUTTON, [this, r](wxCommandEvent&) {
+		if (r >= m_rows.size()) return;
+		if (m_rows[r].is_blank) OnRowEdited(r, true);
+		else OnDeleteRow(r);
+	});
+	grid->Add(lr.del, 0, wxALIGN_CENTER);
+	m_rows.push_back(lr);
 }
 
 FridayAnimationFrame::FridayAnimation::Waypoint FridayAnimationFrame::ReadRow(const WaypointRow& row) const
@@ -548,13 +588,16 @@ void FridayAnimationFrame::OnAnimationSelected()
 		return;
 	}
 	const int row = m_list->GetSelection();
-	m_selected = (row == wxNOT_FOUND) ? -1 : row;
+	if (row == m_selected || !m_gd || row < 0 ||
+	    static_cast<std::size_t>(row) >= m_gd->GetSpriteData()->GetFridayAnimationCount()) return;
+	CommitPendingEdits();
+	m_selected = row;
 	LoadSelected();
 }
 
 void FridayAnimationFrame::OnStartChanged()
 {
-	if (!m_gd || m_selected < 0)
+	if (m_populating || !m_gd || m_selected < 0)
 	{
 		return;
 	}
@@ -563,7 +606,7 @@ void FridayAnimationFrame::OnStartChanged()
 	WriteBack();
 }
 
-void FridayAnimationFrame::OnRowEdited(std::size_t row)
+void FridayAnimationFrame::OnRowEdited(std::size_t row, bool explicit_add)
 {
 	if (!m_gd || m_selected < 0 || row >= m_rows.size())
 	{
@@ -572,13 +615,20 @@ void FridayAnimationFrame::OnRowEdited(std::size_t row)
 	WaypointRow& lr = m_rows[row];
 	if (lr.is_blank)
 	{
-		if (RowIsBlank(lr))
+		if (!explicit_add && RowIsBlank(lr))
 		{
 			return; // untouched blank - never committed
 		}
+		// Promote the row before focus events can re-enter. Keep all existing controls alive.
+		wxWindowUpdateLocker lock(m_grid_panel);
+		lr.is_blank = false;
+		lr.number->SetLabel(wxString::Format("%u", static_cast<unsigned>(row)));
+		lr.del->SetLabel("Delete");
 		m_anim.waypoints.push_back(ReadRow(lr));
+		AddRow(lr.number->GetContainingSizer(), row + 1);
+		m_grid_panel->FitInside();
+		m_grid_panel->Layout();
 		WriteBack();
-		CallAfter([this] { RebuildRows(); });
 		return;
 	}
 	if (row < m_anim.waypoints.size())
@@ -590,13 +640,14 @@ void FridayAnimationFrame::OnRowEdited(std::size_t row)
 
 void FridayAnimationFrame::OnDeleteRow(std::size_t row)
 {
-	if (!m_gd || m_selected < 0 || row >= m_anim.waypoints.size())
+	if (!m_gd || m_selected < 0 || row >= m_rows.size() || row >= m_anim.waypoints.size())
 	{
 		return;
 	}
 	m_anim.waypoints.erase(m_anim.waypoints.begin() + row);
 	WriteBack();
-	CallAfter([this] { RebuildRows(); });
+	m_rows.clear(); // Ignore focus events from the old row indices until the button handler returns.
+	CallAfter([this] { if (m_gd && m_rows.empty()) RebuildRows(); });
 }
 
 void FridayAnimationFrame::OnPlayPause()

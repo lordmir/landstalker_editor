@@ -19,6 +19,7 @@ public:
 
 	void Open(int id = 0);
 	int GetOpenScriptId() const;
+	void FinishEditing();
 
 	void AppendRow();
 	void InsertRow();
