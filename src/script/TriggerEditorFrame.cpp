@@ -149,7 +149,7 @@ void TriggerEditorFrame::BuildUI()
 	m_list->InsertColumn(3, "Summary", wxLIST_FORMAT_LEFT, 300);
 	left_sizer->Add(m_list, 1, wxEXPAND);
 
-	auto* btns = new wxWrapSizer(wxHORIZONTAL);
+	auto* btns = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 	m_add = new wxButton(left, ID_ADD, "Add");
 	m_remove = new wxButton(left, ID_REMOVE, "Remove");
 	m_rename = new wxButton(left, ID_RENAME, "Rename");

@@ -29,8 +29,6 @@ public:
 
     virtual void GetValueByRow(wxVariant& variant, unsigned int row, unsigned int col) const override;
 
-    virtual bool GetAttrByRow(unsigned int row, unsigned int col, wxDataViewItemAttr& attr) const override;
-
     virtual bool SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col) override;
 
     bool IsSegment() const { return m_window_count >= 0; }

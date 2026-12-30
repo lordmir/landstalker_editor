@@ -40,7 +40,7 @@ inline bool HasPopupAncestor(wxWindow* win)
 }
 }
 
-// Wires Escape (abandon the edit), Enter (confirm it), and focus-loss (abandon it, unless focus
+// Wires Escape (abandon the edit), Enter (confirm it), and focus-loss (cancel by default, unless focus
 // moved to the owning wxDataViewCtrl itself or one of `editor`'s own dropdown popups) into a
 // custom wxDataViewRenderer editor, recursively across every descendant of `editor` - a composite
 // editor (e.g. a panel holding a text field and a checkbox) can have focus on any one of its
@@ -55,7 +55,8 @@ inline bool HasPopupAncestor(wxWindow* win)
 // this. Without the focus-loss handling specifically, clicking on some other, unrelated control
 // entirely (outside both the editor and the dataview) previously just left the floating editor
 // open indefinitely, with no way to close it short of clicking back into the dataview.
-inline void BindDataViewEditorEscapeEnter(wxWindow* editor, wxDataViewRenderer* renderer)
+inline void BindDataViewEditorEscapeEnter(wxWindow* editor, wxDataViewRenderer* renderer,
+                                          bool commitOnFocusLoss = false)
 {
     // wx queues the editor for deletion, but ClearColumns() deletes its renderer
     // immediately. Only dispatch deferred keys to the still-active editor.
@@ -70,13 +71,13 @@ inline void BindDataViewEditorEscapeEnter(wxWindow* editor, wxDataViewRenderer* 
         }
         return false;
     };
-    editor->Bind(wxEVT_KILL_FOCUS, [editor, renderer, active](wxFocusEvent& evt)
+    editor->Bind(wxEVT_KILL_FOCUS, [editor, renderer, active, commitOnFocusLoss](wxFocusEvent& evt)
     {
         evt.Skip();
         // Deferred via CallAfter() - at the moment kill-focus fires, the *new* focus target hasn't
         // necessarily been established yet (e.g. mid-transition between two sub-controls of this
         // same composite editor), so checking synchronously here would misfire.
-        editor->CallAfter([editor, renderer, active]()
+        editor->CallAfter([editor, renderer, active, commitOnFocusLoss]()
         {
             if (!active()) return;
             using namespace DataViewEditorKeysDetail;
@@ -91,7 +92,8 @@ inline void BindDataViewEditorEscapeEnter(wxWindow* editor, wxDataViewRenderer* 
             {
                 return;
             }
-            renderer->CancelEditing();
+            if (commitOnFocusLoss) renderer->FinishEditing();
+            else renderer->CancelEditing();
         });
     });
     editor->Bind(wxEVT_CHAR_HOOK, [editor, renderer, active](wxKeyEvent& evt)
@@ -136,7 +138,7 @@ inline void BindDataViewEditorEscapeEnter(wxWindow* editor, wxDataViewRenderer* 
     });
     for (wxWindow* child : editor->GetChildren())
     {
-        BindDataViewEditorEscapeEnter(child, renderer);
+        BindDataViewEditorEscapeEnter(child, renderer, commitOnFocusLoss);
     }
 }
 

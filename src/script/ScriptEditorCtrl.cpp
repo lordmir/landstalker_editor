@@ -61,22 +61,22 @@ ScriptEditorCtrl::ScriptEditorCtrl(wxWindow* parent)
 	wxBoxSizer* vsizer = new wxBoxSizer(wxVERTICAL);
 	this->SetSizer(vsizer);
 
-	wxBoxSizer* button_sizer = new wxWrapSizer(wxHORIZONTAL);
-	m_append_button = new wxButton(this, wxID_ANY, "Append");
-	m_insert_button = new wxButton(this, wxID_ANY, "Insert");
-	m_delete_button = new wxButton(this, wxID_ANY, "Delete");
-	m_move_up_button = new wxButton(this, wxID_ANY, "Move Up");
-	m_move_down_button = new wxButton(this, wxID_ANY, "Move Down");
-	m_append_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { AppendRow(); });
-	m_insert_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { InsertRow(); });
-	m_delete_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { DeleteRow(); });
-	m_move_up_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { MoveRowUp(); });
-	m_move_down_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { MoveRowDown(); });
-	button_sizer->Add(m_append_button, 0, wxRIGHT, 4);
-	button_sizer->Add(m_insert_button, 0, wxRIGHT, 4);
-	button_sizer->Add(m_delete_button, 0, wxRIGHT, 4);
-	button_sizer->Add(m_move_up_button, 0, wxRIGHT, 4);
-	button_sizer->Add(m_move_down_button, 0);
+	wxBoxSizer* button_sizer = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
+	auto add_button = [this, button_sizer](const wxString& label, auto action)
+	{
+		auto* button = new wxButton(this, wxID_ANY, label);
+		button->Bind(wxEVT_BUTTON, [action](wxCommandEvent&) { action(); });
+		button_sizer->Add(button, 0, wxRIGHT, 4);
+		return button;
+	};
+	m_append_button = add_button("Append", [this] { AppendRow(); });
+	m_insert_above_button = add_button("Insert Above", [this] { ShowTypeMenu(m_insert_above_button, ID_CTX_ADD_ABOVE_BASE); });
+	m_insert_below_button = add_button("Insert Below", [this] { ShowTypeMenu(m_insert_below_button, ID_CTX_ADD_BELOW_BASE); });
+	m_edit_button = add_button("Edit", [this] { EditRowAt(RowFromItem(m_dvc_ctrl->GetSelection())); });
+	m_change_type_button = add_button("Change Type", [this] { ShowTypeMenu(m_change_type_button, ID_CTX_CHANGE_TYPE_BASE); });
+	m_delete_button = add_button("Delete", [this] { DeleteRow(); });
+	m_move_up_button = add_button("Move Up", [this] { MoveRowUp(); });
+	m_move_down_button = add_button("Move Down", [this] { MoveRowDown(); });
 	vsizer->Add(button_sizer, 0, wxALL | wxEXPAND, 4);
 
 	m_dvc_ctrl = new wxDataViewCtrl(this, wxID_ANY);
@@ -300,7 +300,10 @@ void ScriptEditorCtrl::UpdateButtonStates()
 	const int row = selected ? RowFromItem(m_dvc_ctrl->GetSelection()) : -1;
 	const auto type = Landstalker::ScriptTableEntryType::STRING;
 	m_append_button->Enable(loaded && m_model->CanAddRow(m_model->AppendPosition(), type));
-	m_insert_button->Enable(loaded && m_model->CanAddRow(std::max(row, 0), type));
+	m_insert_above_button->Enable(selected && m_model->CanAddRow(row, type));
+	m_insert_below_button->Enable(selected && m_model->CanAddRow(row + 1, type));
+	m_edit_button->Enable(selected);
+	m_change_type_button->Enable(selected);
 	m_delete_button->Enable(selected && m_model->CanDeleteRow(row));
 	m_move_up_button->Enable(row > 0 && m_model->CanSwapRows(row, row - 1));
 	m_move_down_button->Enable(selected && m_model->CanSwapRows(row, row + 1));
@@ -341,32 +344,48 @@ void ScriptEditorCtrl::OnContextMenu(wxDataViewEvent& evt)
 	UpdateUI();
 
 	wxMenu menu;
-	// "Add Above"/"Add Below" are pure submenus (like "Change Type" below), not a single click
-	// target - matches the "Change Type" pattern rather than defaulting silently to STRING; the
-	// Insert key/toolbar button still do that quick-insert for the common case.
-	wxMenu* add_above_menu = new wxMenu();
-	wxMenu* add_below_menu = new wxMenu();
-	wxMenu* type_menu = new wxMenu();
-	for (std::size_t i = 0; i < kTypeOptions.size(); ++i)
+	auto add_types = [&](const wxString& label, int base)
 	{
-		add_above_menu->Append(ID_CTX_ADD_ABOVE_BASE + static_cast<int>(i), kTypeOptions[i].label)
-			->Enable(m_model->CanAddRow(row, kTypeOptions[i].type));
-		add_below_menu->Append(ID_CTX_ADD_BELOW_BASE + static_cast<int>(i), kTypeOptions[i].label)
-			->Enable(m_model->CanAddRow(row + 1, kTypeOptions[i].type));
-		type_menu->Append(ID_CTX_CHANGE_TYPE_BASE + static_cast<int>(i), kTypeOptions[i].label)
-			->Enable(m_model->CanChangeRowType(row, kTypeOptions[i].type));
-	}
-	menu.AppendSubMenu(add_above_menu, "Add Above");
-	menu.AppendSubMenu(add_below_menu, "Add Below");
+		auto* types = new wxMenu();
+		PopulateTypeMenu(*types, row, base);
+		menu.AppendSubMenu(types, label);
+	};
+	add_types("Insert Above", ID_CTX_ADD_ABOVE_BASE);
+	add_types("Insert Below", ID_CTX_ADD_BELOW_BASE);
 	menu.Append(ID_CTX_DELETE, "Delete")->Enable(m_model->CanDeleteRow(row));
 	menu.AppendSeparator();
 	menu.Append(ID_CTX_MOVE_UP, "Move Up")->Enable(row > 0 && m_model->CanSwapRows(row, row - 1));
 	menu.Append(ID_CTX_MOVE_DOWN, "Move Down")->Enable(m_model->CanSwapRows(row, row + 1));
 	menu.AppendSeparator();
 	menu.Append(ID_CTX_EDIT, "Edit");
-	menu.AppendSubMenu(type_menu, "Change Type");
+	add_types("Change Type", ID_CTX_CHANGE_TYPE_BASE);
 
-	const int selection = GetPopupMenuSelectionFromUser(menu);
+	RunRowAction(row, GetPopupMenuSelectionFromUser(menu));
+}
+
+void ScriptEditorCtrl::PopulateTypeMenu(wxMenu& menu, int row, int base) const
+{
+	for (const auto& option : kTypeOptions)
+	{
+		const bool allowed = base == ID_CTX_CHANGE_TYPE_BASE
+			? m_model->CanChangeRowType(row, option.type)
+			: m_model->CanAddRow(row + (base == ID_CTX_ADD_BELOW_BASE ? 1 : 0), option.type);
+		menu.Append(base + static_cast<int>(menu.GetMenuItemCount()), option.label)->Enable(allowed);
+	}
+}
+
+void ScriptEditorCtrl::ShowTypeMenu(wxButton* button, int base)
+{
+	CommitPendingEdits();
+	if (!IsRowSelected()) return;
+	const int row = RowFromItem(m_dvc_ctrl->GetSelection());
+	wxMenu menu;
+	PopulateTypeMenu(menu, row, base);
+	RunRowAction(row, button->GetPopupMenuSelectionFromUser(menu, 0, button->GetSize().y));
+}
+
+void ScriptEditorCtrl::RunRowAction(int row, int selection)
+{
 	if (!m_model || selection < ID_CTX_DELETE)
 	{
 		return;

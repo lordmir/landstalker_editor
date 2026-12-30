@@ -10,40 +10,9 @@
 class ScriptDataViewRenderer : public wxDataViewCustomRenderer
 {
 public:
-    ScriptDataViewRenderer(wxDataViewCellMode mode, std::shared_ptr<Landstalker::GameData> gd);
+    ScriptDataViewRenderer(wxDataViewCellMode mode, std::shared_ptr<Landstalker::GameData> gd, int editor_height);
     virtual ~ScriptDataViewRenderer() {}
     virtual bool Render(wxRect rect, wxDC* dc, int state) override;
-    bool RenderLabel(wxRect rect, wxDC* dc, int state);
-
-    // `text_colour`: see InsertRenderBubble()'s comment - the same GTK caveat applies here.
-    void InsertRenderLabel(wxRect& rect, wxDC* dc, int state, const wxString& text, int min_width = 0, const wxFont* font = nullptr, const wxColour* text_colour = nullptr);
-    // Draws the row's cutscene/character display name: as an underlined, link-blue hyperlink
-    // (recording its cell-relative hit rect for ScriptEditorCtrl's click/cursor handling) when
-    // the row's entry resolves to another entry's own script tree (see ScriptEntryLink), or as
-    // the standard italic name label otherwise.
-    void InsertRenderName(wxRect& rect, wxDC* dc, int state, const wxString& name, int min_width = 0);
-    // `text_colour`, if given, forces the bubble's label to that colour - needed because
-    // wxDataViewCustomRenderer::RenderText() on GTK renders through a native GtkCellRendererText
-    // driven by GetAttr()/SetAttr(), ignoring `dc` entirely, so a plain dc->SetTextForeground()
-    // around this call has no effect on Linux (see the .cpp for the mechanism used instead).
-    void InsertRenderBubble(wxRect& rect, wxDC* dc, int state, const wxString& text, const wxColour& colour, int min_width = 0, const wxFont* font = nullptr, const wxColour* text_colour = nullptr);
-    void InsertRenderCheckbox(wxRect& rect, wxDC* dc, int state, const wxString& text, bool checkstate, int min_width = 0, const wxFont* font = nullptr);
-
-    bool RenderInvalidProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderStringProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderCutsceneProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderSetItemProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderSetNumberProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderGiveItemProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderGiveMoneyProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderSetFlagProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderPlayBGMProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderSetSpeakerProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderSetGlobalSpeakerProperties(wxRect& rect, wxDC* dc, int state);
-    bool RenderLoadGlobalSpeakerProperties(wxRect& rect, wxDC* dc, int state);
-
-    virtual bool ActivateCell(const wxRect& cell, wxDataViewModel* model, const wxDataViewItem& item,
-                              unsigned int col, const wxMouseEvent* mouseEvent) override;
     virtual wxSize GetSize() const override;
     virtual bool SetValue(const wxVariant& value) override;
     virtual bool GetValue(wxVariant& value) const override;
@@ -65,9 +34,36 @@ public:
     // rendered (i.e. visible) rows have entries, which is exactly the set a mouse can hit.
     std::optional<wxRect> GetLinkHitRect(long row) const;
 private:
+    void RenderLabel(wxRect rect, wxDC* dc, int state);
+
+    // `text_colour`: see InsertRenderBubble()'s comment - the same GTK caveat applies here.
+    void InsertRenderLabel(wxRect& rect, wxDC* dc, int state, const wxString& text, int min_width = 0, const wxFont* font = nullptr, const wxColour* text_colour = nullptr);
+    // Draws the row's cutscene/character display name: as an underlined, link-blue hyperlink
+    // (recording its cell-relative hit rect for ScriptEditorCtrl's click/cursor handling) when
+    // the row's entry resolves to another entry's own script tree (see ScriptEntryLink), or as
+    // the standard italic name label otherwise.
+    void InsertRenderName(wxRect& rect, wxDC* dc, int state, const wxString& name, int min_width = 0);
+    // `text_colour`, if given, forces the bubble's label to that colour - needed because
+    // wxDataViewCustomRenderer::RenderText() on GTK renders through a native GtkCellRendererText
+    // driven by GetAttr()/SetAttr(), ignoring `dc` entirely, so a plain dc->SetTextForeground()
+    // around this call has no effect on Linux (see the .cpp for the mechanism used instead).
+    void InsertRenderBubble(wxRect& rect, wxDC* dc, int state, const wxString& text, const wxColour& colour, int min_width = 0, const wxFont* font = nullptr, const wxColour* text_colour = nullptr);
+    void InsertRenderCheckbox(wxRect& rect, wxDC* dc, int state, const wxString& text, bool checkstate, int min_width = 0, const wxFont* font = nullptr);
+
+    void RenderInvalidProperties(wxRect& rect, wxDC* dc, int state);
+    void RenderStringProperties(wxRect& rect, wxDC* dc, int state);
+    void RenderCutsceneProperties(wxRect& rect, wxDC* dc, int state);
+    void RenderSetItemProperties(wxRect& rect, wxDC* dc, int state);
+    void RenderSetNumberProperties(wxRect& rect, wxDC* dc, int state);
+    void RenderSetFlagProperties(wxRect& rect, wxDC* dc, int state);
+    void RenderPlayBGMProperties(wxRect& rect, wxDC* dc, int state);
+    void RenderSetSpeakerProperties(wxRect& rect, wxDC* dc, int state);
+    void RenderSetGlobalSpeakerProperties(wxRect& rect, wxDC* dc, int state);
+    void RenderLoadGlobalSpeakerProperties(wxRect& rect, wxDC* dc, int state);
+
     const Landstalker::ScriptTableEntry* Entry(long index) const;
     const Landstalker::ScriptTableEntry* m_value = nullptr; // borrowed only during Render()
-    mutable int m_last_width = 800;
+    const int m_editor_height;
     long m_index;
     std::shared_ptr<Landstalker::GameData> m_gd;
     wxLongLong m_lastEditEndTimeMs = 0;

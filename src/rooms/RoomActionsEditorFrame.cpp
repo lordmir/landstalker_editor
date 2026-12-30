@@ -57,7 +57,7 @@ void RoomActionsEditorFrame::BuildUI()
 	m_list->InsertColumn(2, "Key", wxLIST_FORMAT_LEFT, 200);
 	left_sizer->Add(m_list, 1, wxEXPAND);
 
-	auto* btns = new wxWrapSizer(wxHORIZONTAL);
+	auto* btns = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 	m_add = new wxButton(left, ID_ADD, "Add");
 	m_remove = new wxButton(left, ID_REMOVE, "Remove");
 	btns->Add(m_add, 0, wxALL, 2);

@@ -21,6 +21,8 @@ ScriptActionEditorCtrl::ScriptActionEditorCtrl(wxWindow* parent, const wxRect& r
     : wxPanel(parent, wxID_ANY, rect.GetPosition(), rect.GetSize()),
       m_model(model)
 {
+    // wx destroys inline editors after the owning tree can switch models.
+    if (model) model->IncRef();
     wxArrayString choices;
     if (m_model)
     {
@@ -30,12 +32,8 @@ ScriptActionEditorCtrl::ScriptActionEditorCtrl(wxWindow* parent, const wxRect& r
         }
     }
 
-    m_mode = new wxChoice(this, wxID_ANY);
-    m_mode->Append("Script ID");
-    m_mode->Append("Function Name");
-    m_mode->Append("New Function");
-    m_mode->SetSelection(is_function ? 1 : 0);
-
+    // wxGTK forwards cell activation to the first editable native child.
+    // Creating the choice first would pop its menu on every edit.
     const wxSize id_text_size(GetTextExtent("0000").GetWidth() + 16, -1);
     m_id_text = new wxTextCtrl(this, wxID_ANY, StrPrintf("%04X", script_id), wxDefaultPosition, id_text_size, wxTE_PROCESS_ENTER);
     m_id_text->SetMaxLength(4);
@@ -50,6 +48,12 @@ ScriptActionEditorCtrl::ScriptActionEditorCtrl(wxWindow* parent, const wxRect& r
         validator.SetIncludes(hex_chars);
         m_id_text->SetValidator(validator);
     }
+
+    m_mode = new wxChoice(this, wxID_ANY);
+    m_mode->Append("Script ID");
+    m_mode->Append("Function Name");
+    m_mode->Append("New Function");
+    m_mode->SetSelection(is_function ? 1 : 0);
 
     m_id_spin = new wxSpinButton(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_VERTICAL | wxSP_ARROW_KEYS);
     m_id_spin->SetRange(0, 0xFFFF);
@@ -84,10 +88,13 @@ ScriptActionEditorCtrl::ScriptActionEditorCtrl(wxWindow* parent, const wxRect& r
 
     m_mode->Bind(wxEVT_CHOICE, &ScriptActionEditorCtrl::OnModeChanged, this);
     m_id_text->Bind(wxEVT_TEXT, &ScriptActionEditorCtrl::OnIdTextChanged, this);
-    m_id_spin->Bind(wxEVT_SPIN_UP, &ScriptActionEditorCtrl::OnSpinUp, this);
-    m_id_spin->Bind(wxEVT_SPIN_DOWN, &ScriptActionEditorCtrl::OnSpinDown, this);
+    m_id_spin->Bind(wxEVT_SPIN, &ScriptActionEditorCtrl::OnSpin, this);
     m_function_combo->Bind(wxEVT_TEXT, &ScriptActionEditorCtrl::OnFunctionTextChanged, this);
     m_new_function_text->Bind(wxEVT_TEXT, &ScriptActionEditorCtrl::OnNewFunctionTextChanged, this);
+    Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
+        if (!event.IsShown()) HidePreviewPopup();
+        event.Skip();
+    });
     m_preview_hide_timer.Bind(wxEVT_TIMER, &ScriptActionEditorCtrl::OnPreviewHideTimer, this);
 
     UpdateLayout();
@@ -96,25 +103,27 @@ ScriptActionEditorCtrl::ScriptActionEditorCtrl(wxWindow* parent, const wxRect& r
     UpdateNewFunctionColour();
 }
 
-uint16_t ScriptActionEditorCtrl::ParseId() const
+std::optional<uint16_t> ScriptActionEditorCtrl::GetScriptId() const
 {
-    try
-    {
-        return static_cast<uint16_t>(std::stoul(m_id_text->GetValue().ToStdString(), nullptr, 16));
-    }
-    catch (...)
-    {
-        return 0;
-    }
+    const auto text = m_id_text->GetValue();
+    unsigned long value;
+    if (text.empty() || text.size() > 4 || text.find_first_not_of("0123456789abcdefABCDEF") != wxString::npos
+        || !text.ToULong(&value, 16)) return std::nullopt;
+    return static_cast<uint16_t>(value);
 }
 
 void ScriptActionEditorCtrl::OnModeChanged(wxCommandEvent&)
 {
     UpdateLayout();
+    if (IsNewFunctionMode()) m_new_function_text->SetFocus();
+    else if (IsFunctionMode()) m_function_combo->SetFocus();
+    else m_id_text->SetFocus();
+    ShowPreviewPopup();
 }
 
 void ScriptActionEditorCtrl::OnIdTextChanged(wxCommandEvent&)
 {
+    m_id_spin->SetValue(GetScriptId().value_or(0));
     UpdateIdColour();
     ShowPreviewPopup();
 }
@@ -131,30 +140,11 @@ void ScriptActionEditorCtrl::OnNewFunctionTextChanged(wxCommandEvent&)
     ShowPreviewPopup();
 }
 
-void ScriptActionEditorCtrl::OnSpinUp(wxSpinEvent& event)
+void ScriptActionEditorCtrl::OnSpin(wxSpinEvent& event)
 {
-    uint16_t value = ParseId();
-    if (value != 0xFFFF)
-    {
-        ++value;
-    }
-    m_id_text->ChangeValue(StrPrintf("%04X", value));
+    m_id_text->ChangeValue(StrPrintf("%04X", event.GetPosition()));
     UpdateIdColour();
     ShowPreviewPopup();
-    event.Veto();
-}
-
-void ScriptActionEditorCtrl::OnSpinDown(wxSpinEvent& event)
-{
-    uint16_t value = ParseId();
-    if (value != 0)
-    {
-        --value;
-    }
-    m_id_text->ChangeValue(StrPrintf("%04X", value));
-    UpdateIdColour();
-    ShowPreviewPopup();
-    event.Veto();
 }
 
 void ScriptActionEditorCtrl::OnPreviewHideTimer(wxTimerEvent&)
@@ -170,11 +160,11 @@ void ScriptActionEditorCtrl::UpdateLayout()
     m_function_combo->Show(mode == 1);
     m_new_function_text->Show(mode == 2);
     Layout();
-    ShowPreviewPopup();
 }
 
 void ScriptActionEditorCtrl::ShowPreviewPopup()
 {
+    if (!IsShownOnScreen()) return;
     if (!m_preview_popup)
     {
         m_preview_popup = new wxPopupWindow(this, wxBORDER_SIMPLE);
@@ -230,19 +220,22 @@ void ScriptActionEditorCtrl::UpdatePreviewPopup()
     }
     else
     {
-        preview = m_model->GetScriptIdPreview(ParseId());
+        if (auto id = GetScriptId()) preview = m_model->GetScriptIdPreview(*id);
         empty_message = "(out of range)";
     }
-    m_preview_text->SetLabel(preview.empty() ? empty_message : preview);
+    const auto text = preview.empty() ? empty_message : preview;
+    if (m_preview_text->GetLabelText() == text) return;
+    m_preview_text->SetLabelText(text);
     m_preview_popup->GetSizer()->Fit(m_preview_popup);
 }
 
 void ScriptActionEditorCtrl::UpdateIdColour()
 {
-    const bool valid = m_model && m_model->IsValidScriptId(ParseId());
-    m_id_text->SetForegroundColour(valid ? wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT)
-        : wxSystemSettings::SelectLightDark(wxColour(200, 0, 0), wxColour(255, 90, 90)));
-    m_id_text->Refresh();
+    const auto id = GetScriptId();
+    const bool valid = id && m_model && m_model->IsValidScriptId(*id);
+    if (m_id_text->SetForegroundColour(valid ? wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT)
+        : wxSystemSettings::SelectLightDark(wxColour(200, 0, 0), wxColour(255, 90, 90))))
+        m_id_text->Refresh(false);
 }
 
 void ScriptActionEditorCtrl::UpdateFunctionColour()
@@ -255,9 +248,9 @@ void ScriptActionEditorCtrl::UpdateFunctionColour()
 void ScriptActionEditorCtrl::UpdateNewFunctionColour()
 {
     const bool valid = m_model && m_model->IsValidNewFunctionName(Trim(m_new_function_text->GetValue().ToStdString()));
-    m_new_function_text->SetForegroundColour(valid ? wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT)
-        : wxSystemSettings::SelectLightDark(wxColour(200, 0, 0), wxColour(255, 90, 90)));
-    m_new_function_text->Refresh();
+    if (m_new_function_text->SetForegroundColour(valid ? wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT)
+        : wxSystemSettings::SelectLightDark(wxColour(200, 0, 0), wxColour(255, 90, 90))))
+        m_new_function_text->Refresh(false);
 }
 
 bool ScriptActionEditorCtrl::IsFunctionMode() const
@@ -283,11 +276,6 @@ void ScriptActionEditorCtrl::CommitFunctionSelection()
 wxString ScriptActionEditorCtrl::GetNewFunctionName() const
 {
     return wxString(Trim(m_new_function_text->GetValue().ToStdString()));
-}
-
-uint16_t ScriptActionEditorCtrl::GetScriptId() const
-{
-    return ParseId();
 }
 
 ScriptActionRenderer::ScriptActionRenderer()
@@ -320,39 +308,28 @@ bool ScriptActionRenderer::GetValue(wxVariant& value) const
     return true;
 }
 
+wxFont ScriptActionRenderer::RowFont() const
+{
+    wxFont font = GetView()->GetFont();
+    if (GetAttr().GetBold()) font.MakeBold();
+    if (GetAttr().GetItalic()) font.MakeItalic();
+    return font;
+}
+
 bool ScriptActionRenderer::Render(wxRect rect, wxDC* dc, int state)
 {
-    if (!GetView())
-    {
-        return false;
-    }
-
+    if (!GetView() || !dc) return false;
     const bool selected = (state & wxDATAVIEW_CELL_SELECTED) != 0;
-
-    // Colour/font come entirely from ScriptTreeDataViewModel::GetAttr() - the model classifies by the row's
-    // actual ScriptTreeNodeType and typed payload (including the red invalid-value override), which the
-    // renderer can't see (it only ever receives the display text). Selection takes priority,
-    // for legibility against the highlight.
-    const wxDataViewItemAttr& attr = GetAttr();
-    wxFont font = GetView()->GetFont();
-    if (attr.GetBold())
-    {
-        font = font.Bold();
-    }
-    if (attr.GetItalic())
-    {
-        font = font.Italic();
-    }
+    const auto& attr = GetAttr();
     wxColour colour = attr.HasColour() ? attr.GetColour() : wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
     if (selected)
     {
         colour = wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHTTEXT);
     }
 
-    dc->SetTextForeground(colour);
-    dc->SetFont(font);
-    const wxSize extent = dc->GetTextExtent(m_value);
-    dc->DrawText(m_value, rect.x + 2, rect.y + (rect.height - extent.GetHeight()) / 2);
+    wxDCTextColourChanger text_colour(*dc, colour);
+    wxDCFontChanger font(*dc, RowFont());
+    dc->DrawText(m_value, rect.x + 2, rect.y + (rect.height - dc->GetCharHeight()) / 2);
     return true;
 }
 
@@ -362,10 +339,10 @@ wxSize ScriptActionRenderer::GetSize() const
     {
         return wxSize(80, 20);
     }
-    wxClientDC dc(GetView());
-    dc.SetFont(GetView()->GetFont());
-    const wxSize extent = dc.GetTextExtent(m_value);
-    return wxSize(extent.GetWidth() + 10, extent.GetHeight() + 6);
+    const auto font = RowFont();
+    int width, height;
+    GetView()->GetTextExtent(m_value, &width, &height, nullptr, nullptr, &font);
+    return {width + 10, height + 6};
 }
 
 bool ScriptActionRenderer::HasEditorCtrl() const
@@ -404,7 +381,7 @@ wxWindow* ScriptActionRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelR
             rename->SetValidator(validator);
         }
         rename->SelectAll();
-        BindDataViewEditorEscapeEnter(rename, this);
+        BindDataViewEditorEscapeEnter(rename, this, true);
         return rename;
     }
 
@@ -419,13 +396,14 @@ wxWindow* ScriptActionRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelR
         wxTextCtrl* label = new wxTextCtrl(editor, wxID_ANY, wxString(node->text_value),
             wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
         label->SetName("BranchLabel");
-        ScriptTreeDataViewModel* model = GetTreeModel();
+        wxObjectDataPtr<ScriptTreeDataViewModel> model(GetTreeModel());
+        if (model) model->IncRef();
         auto update_colour = [model, label]()
         {
             const bool valid = model && model->HasFunction(Trim(label->GetValue().ToStdString()));
-            label->SetForegroundColour(valid ? wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT)
-                : wxSystemSettings::SelectLightDark(wxColour(200, 0, 0), wxColour(255, 90, 90)));
-            label->Refresh();
+            if (label->SetForegroundColour(valid ? wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT)
+                : wxSystemSettings::SelectLightDark(wxColour(200, 0, 0), wxColour(255, 90, 90))))
+                label->Refresh(false);
         };
         label->Bind(wxEVT_TEXT, [update_colour](wxCommandEvent&) { update_colour(); });
         update_colour();
@@ -437,7 +415,7 @@ wxWindow* ScriptActionRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelR
         editor->SetSizer(sizer);
         editor->Layout();
         label->SelectAll();
-        BindDataViewEditorEscapeEnter(editor, this);
+        BindDataViewEditorEscapeEnter(editor, this, true);
         return editor;
     }
 
@@ -462,7 +440,7 @@ wxWindow* ScriptActionRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelR
         sizer->Add(progress_spin, 1, wxEXPAND);
         editor->SetSizer(sizer);
         editor->Layout();
-        BindDataViewEditorEscapeEnter(editor, this);
+        BindDataViewEditorEscapeEnter(editor, this, true);
         return editor;
     }
 
@@ -479,7 +457,7 @@ wxWindow* ScriptActionRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelR
         {
             spin->SetBase(16);
         }
-        BindDataViewEditorEscapeEnter(spin, this);
+        BindDataViewEditorEscapeEnter(spin, this, true);
         return spin;
     }
 
@@ -497,7 +475,7 @@ wxWindow* ScriptActionRenderer::CreateEditorCtrl(wxWindow* parent, wxRect labelR
         ? node->text_value : node->embedded_function_name;
     wxWindow* editor = new ScriptActionEditorCtrl(parent, labelRect, !function_name.empty(),
         node->numeric_value, wxString(function_name), GetTreeModel());
-    BindDataViewEditorEscapeEnter(editor, this);
+    BindDataViewEditorEscapeEnter(editor, this, true);
     return editor;
 }
 
@@ -549,7 +527,8 @@ bool ScriptActionRenderer::GetValueFromEditorCtrl(wxWindow* editorCtrl, wxVarian
 
     // The Script Action editor - the one payload that carries its own mode tag, since the
     // three commit modes can't be told apart from the node type.
-    auto* editor = static_cast<ScriptActionEditorCtrl*>(editorCtrl);
+    auto* editor = dynamic_cast<ScriptActionEditorCtrl*>(editorCtrl);
+    if (!editor) return false;
     if (editor->IsNewFunctionMode())
     {
         value = wxString(NEW_FUNC_PREFIX + editor->GetNewFunctionName().ToStdString());
@@ -561,7 +540,9 @@ bool ScriptActionRenderer::GetValueFromEditorCtrl(wxWindow* editorCtrl, wxVarian
     }
     else
     {
-        value = wxString(ID_PREFIX + StrPrintf("%04X", editor->GetScriptId()));
+        const auto id = editor->GetScriptId();
+        if (!id) return false;
+        value = wxString(ID_PREFIX + StrPrintf("%04X", *id));
     }
     return true;
 }

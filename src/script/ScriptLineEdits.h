@@ -24,12 +24,16 @@ public:
 		{
 			return;
 		}
-		for (auto& slot : *data.GetCharTable()) ShiftSlot(slot);
-		for (auto& slot : *data.GetCutsceneTable()) ShiftSlot(slot);
-		for (auto& shop : *data.GetShopTable())
-			for (auto& slot : shop.actions) ShiftSlot(slot);
-		for (auto& item : *data.GetItemTable())
-			for (auto& slot : item.actions) ShiftSlot(slot);
+		if (auto table = data.GetCharTable())
+			for (auto& slot : *table) ShiftSlot(slot);
+		if (auto table = data.GetCutsceneTable())
+			for (auto& slot : *table) ShiftSlot(slot);
+		if (auto table = data.GetShopTable())
+			for (auto& shop : *table)
+				for (auto& slot : shop.actions) ShiftSlot(slot);
+		if (auto table = data.GetItemTable())
+			for (auto& item : *table)
+				for (auto& slot : item.actions) ShiftSlot(slot);
 
 		for (const auto& table : { data.GetCharFuncs(), data.GetCutsceneFuncs(),
 			data.GetShopFuncs(), data.GetItemFuncs(), data.GetProgressFlagsFuncs() })
@@ -69,7 +73,7 @@ private:
 	void VisitFunction(Landstalker::ScriptFunction* function)
 	{
 		using namespace Landstalker::Statements;
-		if (!function || !m_visited.insert(function).second) return;
+		if (!function || !function->statements || !m_visited.insert(function).second) return;
 		for (auto& statement : *function->statements)
 		{
 			std::visit([this](auto& value)

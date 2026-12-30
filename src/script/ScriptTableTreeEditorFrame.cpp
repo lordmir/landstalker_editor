@@ -2,7 +2,8 @@
 
 #include <wx/propgrid/advprops.h>
 
-#include <fstream>
+#include <cmath>
+#include <wx/wupdlock.h>
 
 enum MENU_IDS
 {
@@ -19,20 +20,15 @@ enum MENU_IDS
 ScriptTableTreeEditorFrame::ScriptTableTreeEditorFrame(wxWindow* parent, ImageList* imglst)
     : EditorFrame(parent, wxID_ANY, imglst)
 {
-    m_mgr.SetManagedWindow(this);
+    auto* layout = new wxBoxSizer(wxVERTICAL);
     m_editor = new ScriptTableTreeEditorCtrl(this, imglst);
     m_editor->SetStateChangeCallback([this]()
     {
-        UpdateUI();
         FireEvent(EVT_PROPERTIES_UPDATE);
     });
 
-    m_mgr.AddPane(m_editor, wxAuiPaneInfo().CenterPane());
-    m_mgr.Update();
-}
-
-ScriptTableTreeEditorFrame::~ScriptTableTreeEditorFrame()
-{
+    layout->Add(m_editor, 1, wxEXPAND);
+    SetSizer(layout);
 }
 
 bool ScriptTableTreeEditorFrame::Open(ScriptTableTreeCategory category)
@@ -43,7 +39,6 @@ bool ScriptTableTreeEditorFrame::Open(ScriptTableTreeCategory category)
         m_editor->Open(category);
         m_reset_props = true;
         FireEvent(EVT_PROPERTIES_UPDATE);
-        UpdateUI();
         // All four categories share this frame. When it is already visible, Show() does not
         // run again to refresh the category-specific File menu.
         if (IsShown())
@@ -57,8 +52,8 @@ bool ScriptTableTreeEditorFrame::Open(ScriptTableTreeCategory category)
 
 void ScriptTableTreeEditorFrame::SetGameData(std::shared_ptr<Landstalker::GameData> gd)
 {
-    m_gd = gd;
-    m_editor->SetGameData(gd);
+    m_gd = gd && gd->GetScriptData() && gd->GetScriptData()->HasTables() ? gd : nullptr;
+    m_editor->SetGameData(m_gd);
 }
 
 void ScriptTableTreeEditorFrame::ClearGameData()
@@ -67,7 +62,6 @@ void ScriptTableTreeEditorFrame::ClearGameData()
     m_gd.reset();
     m_reset_props = true;
     FireEvent(EVT_PROPERTIES_UPDATE);
-    UpdateUI();
 }
 
 void ScriptTableTreeEditorFrame::CommitPendingEdits()
@@ -78,12 +72,6 @@ void ScriptTableTreeEditorFrame::CommitPendingEdits()
     }
 }
 
-void ScriptTableTreeEditorFrame::UpdateUI() const
-{
-    // No frame-level toolbar items to enable/disable - ScriptTableTreeEditorCtrl's own
-    // UpdateEditButtons() drives its embedded buttons' enabled state directly.
-}
-
 int ScriptTableTreeEditorFrame::GetSelectedTableIndex() const
 {
     if (!m_gd || !m_gd->GetScriptData()->HasTables())
@@ -91,13 +79,14 @@ int ScriptTableTreeEditorFrame::GetSelectedTableIndex() const
         return -1;
     }
     const int index = m_editor->GetSelectedEntry();
+    const auto size = [](const auto& table) { return table ? table->size() : 0u; };
     std::size_t table_size = 0;
     switch (m_category)
     {
-    case ScriptTableTreeCategory::SHOP: table_size = m_gd->GetScriptData()->GetShopTable()->size(); break;
-    case ScriptTableTreeCategory::ITEM: table_size = m_gd->GetScriptData()->GetItemTable()->size(); break;
-    case ScriptTableTreeCategory::CHARACTER: table_size = m_gd->GetScriptData()->GetCharTable()->size(); break;
-    case ScriptTableTreeCategory::CUTSCENE: table_size = m_gd->GetScriptData()->GetCutsceneTable()->size(); break;
+    case ScriptTableTreeCategory::SHOP: table_size = size(m_gd->GetScriptData()->GetShopTable()); break;
+    case ScriptTableTreeCategory::ITEM: table_size = size(m_gd->GetScriptData()->GetItemTable()); break;
+    case ScriptTableTreeCategory::CHARACTER: table_size = size(m_gd->GetScriptData()->GetCharTable()); break;
+    case ScriptTableTreeCategory::CUTSCENE: table_size = size(m_gd->GetScriptData()->GetCutsceneTable()); break;
     default: break;
     }
     // The synthesised "Other Functions" entry sits past the end of the real table.
@@ -156,7 +145,7 @@ void ScriptTableTreeEditorFrame::InitProperties(wxPropertyGridManager& props) co
 
 void ScriptTableTreeEditorFrame::RefreshLists() const
 {
-    if (m_gd)
+    if (m_gd && m_gd->GetRoomData() && m_gd->GetStringData())
     {
         m_rooms.Clear();
         m_rooms_plus_empty.Clear();
@@ -194,7 +183,8 @@ void ScriptTableTreeEditorFrame::RefreshProperties(wxPropertyGridManager& props)
     {
         const int index = GetSelectedTableIndex();
         const bool valid = index >= 0;
-        props.GetGrid()->Freeze();
+        if (!props.GetGrid() || !props.GetGrid()->GetProperty("ShopC") || !props.GetGrid()->GetProperty("ItemC")) return;
+        wxWindowUpdateLocker lock(props.GetGrid());
         props.GetGrid()->GetProperty("ShopC")->Hide(!valid || m_category != ScriptTableTreeCategory::SHOP);
         props.GetGrid()->GetProperty("ItemC")->Hide(!valid || m_category != ScriptTableTreeCategory::ITEM);
         if (valid && m_category == ScriptTableTreeCategory::SHOP)
@@ -215,20 +205,19 @@ void ScriptTableTreeEditorFrame::RefreshProperties(wxPropertyGridManager& props)
             props.GetGrid()->GetProperty("Extra Data")->Enable(item.other.has_value());
             props.GetGrid()->SetPropertyValue("Extra Data", static_cast<int>(item.other.value_or(0)));
         }
-        props.GetGrid()->Thaw();
     }
 }
 
 void ScriptTableTreeEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
 {
-    auto* ctrl = static_cast<wxPropertyGridManager*>(evt.GetEventObject());
     wxPGProperty* property = evt.GetProperty();
+    auto* ctrl = property ? property->GetGrid() : nullptr;
     const int index = GetSelectedTableIndex();
-    if (property == nullptr || m_gd == nullptr || index < 0)
+    if (!ctrl || property == nullptr || m_gd == nullptr || index < 0)
     {
         return;
     }
-    ctrl->GetGrid()->Freeze();
+    wxWindowUpdateLocker lock(ctrl);
     if (m_category == ScriptTableTreeCategory::SHOP)
     {
         auto& shop = m_gd->GetScriptData()->GetShopTable()->at(index);
@@ -241,12 +230,12 @@ void ScriptTableTreeEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
         }
         else if (property->GetName() == "Discount/Markup")
         {
-            shop.markup = static_cast<uint8_t>((property->GetValue().GetDouble() + 100.0) * 0.16);
+            shop.markup = static_cast<uint8_t>(std::lround((property->GetValue().GetDouble() + 100.0) * 0.16));
             FireEvent(EVT_PROPERTIES_UPDATE);
         }
         else if (property->GetName() == "Lifestock Discount/Markup")
         {
-            shop.lifestock_markup = static_cast<uint8_t>((property->GetValue().GetDouble() + 100.0) * 0.16);
+            shop.lifestock_markup = static_cast<uint8_t>(std::lround((property->GetValue().GetDouble() + 100.0) * 0.16));
             FireEvent(EVT_PROPERTIES_UPDATE);
         }
     }
@@ -267,21 +256,20 @@ void ScriptTableTreeEditorFrame::OnPropertyChange(wxPropertyGridEvent& evt)
         }
         else if (property->GetName() == "Extra" || property->GetName() == "Extra Data")
         {
-            uint16_t extra_data = static_cast<uint16_t>(ctrl->GetGrid()->GetPropertyByName("Extra Data")->GetValue().GetLong());
-            if (ctrl->GetGrid()->GetPropertyByName("Extra")->GetValue().GetBool())
+            uint16_t extra_data = static_cast<uint16_t>(ctrl->GetPropertyByName("Extra Data")->GetValue().GetLong());
+            if (ctrl->GetPropertyByName("Extra")->GetValue().GetBool())
             {
                 item.other = extra_data;
-                ctrl->GetGrid()->GetPropertyByName("Extra Data")->Enable();
+                ctrl->GetPropertyByName("Extra Data")->Enable();
             }
             else
             {
                 item.other = std::nullopt;
-                ctrl->GetGrid()->GetPropertyByName("Extra Data")->Enable(false);
+                ctrl->GetPropertyByName("Extra Data")->Enable(false);
             }
             FireEvent(EVT_PROPERTIES_UPDATE);
         }
     }
-    ctrl->GetGrid()->Thaw();
 }
 
 void ScriptTableTreeEditorFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/) const
@@ -290,7 +278,9 @@ void ScriptTableTreeEditorFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/)
     // list's Add/Remove/Move Up/Down and the script tree's Add Child/Add Sibling/Remove/Move Up/
     // Down) already cover these actions directly on the controls they act on.
     ClearMenu(menu);
-    auto& fileMenu = *menu.GetMenu(menu.FindMenu("File"));
+    const int file = menu.FindMenu("File");
+    if (file == wxNOT_FOUND) return;
+    auto& fileMenu = *menu.GetMenu(file);
     int position = 0;
     if (m_category == ScriptTableTreeCategory::CHARACTER ||
         m_category == ScriptTableTreeCategory::CUTSCENE)
@@ -305,8 +295,6 @@ void ScriptTableTreeEditorFrame::InitMenu(wxMenuBar& menu, ImageList& /*ilist*/)
     AddMenuItem(fileMenu, position++, ID_FILE_EXPORT_ASM, "Export Script Functions as ASM...");
     AddMenuItem(fileMenu, position, ID_FILE_IMPORT_ASM, "Import Script Functions from ASM...");
 
-    m_mgr.Update();
-    UpdateUI();
 }
 
 void ScriptTableTreeEditorFrame::OnMenuClick(wxMenuEvent& evt)
@@ -337,11 +325,7 @@ void ScriptTableTreeEditorFrame::OnMenuClick(wxMenuEvent& evt)
     case ID_FILE_IMPORT_ASM:
         m_editor->ImportScript(false);
         break;
+    default:
+        evt.Skip();
     }
-    UpdateUI();
-}
-
-void ScriptTableTreeEditorFrame::ClearMenu(wxMenuBar& menu) const
-{
-    EditorFrame::ClearMenu(menu);
 }

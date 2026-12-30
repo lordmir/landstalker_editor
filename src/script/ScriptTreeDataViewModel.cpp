@@ -9,9 +9,21 @@
 #include <wx/settings.h>
 
 #include <algorithm>
+#include <charconv>
 #include <sstream>
 
 using namespace Landstalker;
+
+namespace
+{
+template<typename T>
+bool ParseUnsigned(const std::string& text, T& value, int base = 10)
+{
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value, base);
+    return result.ec == std::errc() && result.ptr == end;
+}
+}
 
 void ScriptTreeDataViewModel::GetValue(wxVariant& variant, const wxDataViewItem& item, unsigned int /*col*/) const
 {
@@ -28,10 +40,10 @@ void ScriptTreeDataViewModel::GetValue(wxVariant& variant, const wxDataViewItem&
     variant = node->name;
 }
 
-bool ScriptTreeDataViewModel::SetValue(const wxVariant& variant, const wxDataViewItem& item, unsigned int /*col*/)
+bool ScriptTreeDataViewModel::SetValue(const wxVariant& variant, const wxDataViewItem& item, unsigned int col)
 {
     const ScriptTreeNode* target = reinterpret_cast<const ScriptTreeNode*>(item.GetID());
-    if (!target)
+    if (!target || !variant.IsType("string") || col != 0)
     {
         return false;
     }
@@ -49,34 +61,28 @@ bool ScriptTreeDataViewModel::SetValue(const wxVariant& variant, const wxDataVie
         return ApplyBranchLabel(item, text);
     case ScriptTreeNodeType::PROG_DEP_ACTION:
         // "<quest> <progress>", from the twin spin-control editor of a Progress Entry row.
-        try
-        {
-            std::size_t next = 0;
-            const uint16_t quest = static_cast<uint16_t>(std::stoul(text, &next));
-            const uint16_t progress = static_cast<uint16_t>(std::stoul(text.substr(next)));
-            return ApplyQuestProgress(item, quest, progress);
-        }
-        catch (...)
-        {
-            return false;
-        }
+    {
+        const auto split = text.find(' ');
+        uint8_t quest, progress;
+        return split != std::string::npos && ParseUnsigned(text.substr(0, split), quest)
+            && ParseUnsigned(Trim(text.substr(split + 1)), progress)
+            && ApplyQuestProgress(item, quest, progress);
+    }
     case ScriptTreeNodeType::PLAY_SOUND:
     case ScriptTreeNodeType::SET_FLAG:
     case ScriptTreeNodeType::CHECK_FLAG:
     case ScriptTreeNodeType::SLEEP:
     case ScriptTreeNodeType::CUSTOM_SHOP_ACTION:
         // A single decimal number from the spin-control editor.
-        try
-        {
-            return ApplyNumericValue(item, static_cast<uint16_t>(std::stoul(text)));
-        }
-        catch (...)
-        {
-            return false;
-        }
+    {
+        uint16_t value;
+        return ParseUnsigned(text, value) && ApplyNumericValue(item, value);
+    }
     default:
         break;
     }
+
+    if (target->action_label.empty()) return false;
 
     // Everything else is an action row; the Script Action editor's payload carries its own
     // mode tag, since "function reference"/"new function"/"raw script ID" can't be told apart
@@ -108,15 +114,9 @@ bool ScriptTreeDataViewModel::SetValue(const wxVariant& variant, const wxDataVie
     }
     if (text.rfind(id_prefix, 0) == 0)
     {
-        try
-        {
-            uint16_t id = static_cast<uint16_t>(std::stoul(Trim(text.substr(id_prefix.size())), nullptr, 16));
-            return ApplyScriptAction(item, false, "", id);
-        }
-        catch (...)
-        {
-            return false;
-        }
+        uint16_t id;
+        return ParseUnsigned(Trim(text.substr(id_prefix.size())), id, 16)
+            && ApplyScriptAction(item, false, "", id);
     }
     return false;
 }
@@ -300,8 +300,11 @@ bool ScriptTreeDataViewModel::ApplyCustomAsm(const wxDataViewItem& item, const w
         return false;
     }
 
+    // Item IDs are list node addresses. Keep them alive until wx has
+    // processed the deletion, even if replacements are allocated first.
     wxDataViewItemArray old_children = node->GetChildren();
-    node->children.clear();
+    std::list<ScriptTreeNode> retired;
+    retired.splice(retired.end(), node->children);
     for (const auto& line : lines)
     {
         node->AddChild(ScriptTreeNodeType::CUSTOM_ASM_LINE, wxString(line));
@@ -562,7 +565,7 @@ wxString ScriptTreeDataViewModel::GetScriptIdPreview(uint16_t id) const
     const std::size_t line_count = m_gd->GetScriptData()->GetScript()->GetScriptLineCount();
 
     wxString preview;
-    uint16_t line = id;
+    unsigned int line = id;
     int lines_shown = 0;
     bool hit_end = false;
     while (line < line_count && lines_shown < max_preview_lines)
@@ -581,7 +584,7 @@ wxString ScriptTreeDataViewModel::GetScriptIdPreview(uint16_t id) const
         }
         ++line;
     }
-    if (!hit_end)
+    if (!hit_end && line < line_count)
     {
         preview += "\n...";
     }
@@ -592,7 +595,7 @@ wxString ScriptTreeDataViewModel::GetFunctionPreview(const std::string& name) co
 {
     const ScriptFunctionTable* owner = FindOwningTable(name);
     const ScriptFunction* func = owner ? owner->GetMapping(name) : nullptr;
-    if (!func)
+    if (!func || !func->statements)
     {
         return wxString();
     }
@@ -797,7 +800,11 @@ bool ScriptTreeDataViewModel::ApplyScriptAction(const wxDataViewItem& item, bool
         return false;
     }
 
+    // Item IDs are list node addresses. Keep them alive until wx has
+    // processed the deletion, even if replacements are allocated first.
     wxDataViewItemArray old_children = node->GetChildren();
+    std::list<ScriptTreeNode> retired;
+    retired.splice(retired.end(), node->children);
 
     PopulateScriptAction(*node, is_function, function_name, script_id);
     if (node->write_back && is_function)
@@ -859,7 +866,7 @@ unsigned int ScriptTreeDataViewModel::GetChildren(const wxDataViewItem& parent, 
     {
         array.push_back(wxDataViewItem(const_cast<void*>(reinterpret_cast<const void*>(&c))));
     }
-    return array.size();
+    return static_cast<unsigned int>(node->children.size());
 }
 
 bool ScriptTreeDataViewModel::IsNodeValueValid(const ScriptTreeNode& node) const
@@ -1911,7 +1918,8 @@ bool ScriptTreeDataViewModel::RemoveItem(const wxDataViewItem& item)
         if (&(*it) == node)
         {
             const bool is_shop_action = parent->type == ScriptTreeNodeType::CUSTOM_ITEM_SHOP_TABLE;
-            siblings.erase(it);
+            std::list<ScriptTreeNode> retired;
+            retired.splice(retired.end(), siblings, it);
             ItemDeleted(parent_item, deleted_item);
             if (is_shop_action)
             {

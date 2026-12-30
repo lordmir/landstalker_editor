@@ -71,10 +71,12 @@ public:
 		if (previous >= 0 && previous < GetItemCount()) RefreshItem(previous);
 		if (row >= 0)
 		{
-			// Scroll only when playback leaves the visible page.
+			// Reveal the appropriate edge of the centred page without changing selection.
 			const long page = std::max(1, GetCountPerPage());
 			const long top = GetTopItem();
-			if (row < top || row >= top + page) EnsureVisible(row);
+			const long target = std::clamp(row - page / 2, 0L, std::max(0L, GetItemCount() - page));
+			if (target < top) EnsureVisible(target);
+			else if (target > top) EnsureVisible(target + page - 1);
 			RefreshItem(row);
 		}
 	}

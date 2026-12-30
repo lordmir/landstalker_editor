@@ -14,6 +14,7 @@ namespace
 // so the popup's title reads the same as the entry it was opened from.
 wxString MakeTitle(const std::shared_ptr<Landstalker::GameData>& gd, ScriptTableTreeCategory category, int entry)
 {
+	if (!gd || !gd->GetStringData() || entry < 0) return "Script unavailable";
 	switch (category)
 	{
 	case ScriptTableTreeCategory::CHARACTER:

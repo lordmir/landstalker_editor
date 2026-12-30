@@ -12,6 +12,7 @@
 #include <wx/popupwin.h>
 #include <wx/stattext.h>
 #include <wx/timer.h>
+#include <optional>
 
 class ScriptActionEditorCtrl : public wxPanel
 {
@@ -22,7 +23,7 @@ public:
     bool IsNewFunctionMode() const;
     wxString GetFunctionName() const;
     wxString GetNewFunctionName() const;
-    uint16_t GetScriptId() const;
+    std::optional<uint16_t> GetScriptId() const;
     // Resolves the function combo's pending (highlighted-but-not-yet-committed) popup selection,
     // if any - call before GetFunctionName() when reading the final committed value.
     void CommitFunctionSelection();
@@ -32,8 +33,7 @@ private:
     void OnIdTextChanged(wxCommandEvent& event);
     void OnFunctionTextChanged(wxCommandEvent& event);
     void OnNewFunctionTextChanged(wxCommandEvent& event);
-    void OnSpinUp(wxSpinEvent& event);
-    void OnSpinDown(wxSpinEvent& event);
+    void OnSpin(wxSpinEvent& event);
     void OnPreviewHideTimer(wxTimerEvent& event);
     void UpdateLayout();
     void UpdateIdColour();
@@ -42,9 +42,8 @@ private:
     void ShowPreviewPopup();
     void HidePreviewPopup();
     void UpdatePreviewPopup();
-    uint16_t ParseId() const;
 
-    ScriptTreeDataViewModel* m_model;
+    wxObjectDataPtr<ScriptTreeDataViewModel> m_model;
     wxChoice* m_mode;
     wxWindow* m_function_combo;
     wxTextCtrl* m_id_text;
@@ -79,6 +78,7 @@ private:
     ScriptTreeDataViewModel* GetTreeModel() const;
 
     wxString m_value;
+    wxFont RowFont() const;
 };
 
 #endif // _SCRIPT_TREE_ACTION_EDITORS_H_

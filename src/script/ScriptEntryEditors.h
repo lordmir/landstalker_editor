@@ -9,6 +9,33 @@
 #include <landstalker/script/ScriptTableEntry.h>
 #include <landstalker/main/GameData.h>
 
+// Horizontal space reserved by both the painted row and its inline editor.
+namespace ScriptRow
+{
+    struct BubbleStyle
+    {
+        wxString text;
+        wxColour bg;
+        wxColour fg;
+    };
+    const BubbleStyle& GetBubbleStyle(Landstalker::ScriptTableEntryType type);
+
+    constexpr int LABEL_WIDTH = 180;
+    constexpr int COLUMN_WIDTH = 88;
+    constexpr int SLOT_WIDTH = 148;
+    constexpr int STRING_ID_WIDTH = 148;
+    constexpr int CLEAR_WIDTH = 76;
+    constexpr int END_WIDTH = 68;
+    constexpr int GAP = 8;
+    constexpr int EDGE = 1;
+
+    inline void DrawSeparator(wxDC& dc, const wxRect& rect)
+    {
+        wxDCPenChanger pen(dc, wxPen(wxColour(128, 128, 128), 1, wxPENSTYLE_SHORT_DASH));
+        dc.DrawLine(rect.GetLeft(), rect.GetBottom(), rect.GetRight() + 1, rect.GetBottom());
+    }
+}
+
 // Base class for the Main Script Editor's per-entry-type floating editors: one concrete subclass
 // per ScriptTableEntryType "shape", each built once (in its constructor) around the entry it was
 // opened with and torn down when editing ends - unlike the old single shared editor, there's no
@@ -28,23 +55,14 @@ public:
         // on most platforms, but GTK needs it forced explicitly or gaps in the sizer let the
         // underlying text show through and clash with the editor's own controls.
         //
-        // GTK's own cell-editing placement for this window (confirmed via logging - not something
-        // this code can move; every attempt to override its position was silently reverted by GTK)
-        // starts a fixed, unrequested amount to the left of where the Index column actually ends on
-        // screen, so a strip on this window's own left edge always sits over the Index column's cell.
-        // A prior version of this code left that strip unpainted on the theory that the Index
-        // column's own (separately redrawn) content would keep showing through underneath it - that
-        // turned out not to hold in practice (confirmed by testing multiple precisely-measured margin
-        // values, all producing the same blank result), so there's no reliable way to know whether
-        // anything actually repaints that area once this window covers it. Instead of gambling on
-        // that, this window paints its own copy of the index number directly into that strip (see
-        // OnPaint()) - fully self-contained, not dependent on unverifiable GTK repaint behaviour.
+        // GTK may slide the editor over the Index column in a narrow viewport.
+        // Reserve that overlap inside the panel after native placement.
         SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         Bind(wxEVT_PAINT, &ScriptEntryEditorCtrl::OnPaint, this);
 
         // Unlike the old single-widget-per-editor design, this editor has genuinely blank areas
-        // (the leading/trailing spacers in CreateContentSizer()/FinishContentSizer()) with no child
+        // (the leading/trailing spacers in CreateContentSizer()) with no child
         // control to absorb clicks. A click landing there falls straight through to this panel with
         // nothing handling it, which can let it re-reach the underlying wxDataViewCtrl/GTK treeview
         // as a fresh activation on the same cell while this editor is still mid-teardown - racing
@@ -71,25 +89,26 @@ public:
         m_index_cell_item = item;
         m_index_cell_col = col;
         m_index_text = index_text;
+#ifdef __WXGTK__
+        Bind(wxEVT_SIZE, [this](wxSizeEvent& event) { AlignToCell(); event.Skip(); });
+        Bind(wxEVT_MOVE, [this](wxMoveEvent& event) { AlignToCell(); event.Skip(); });
+        CallAfter(&ScriptEntryEditorCtrl::AlignToCell);
+#endif
         Refresh(false);
     }
 
 protected:
-    // Matches ScriptDataViewRenderer's LABEL_WIDTH - the space its type bubble (e.g. "PLAY
-    // CUTSCENE") reserves before drawing the type-specific fields, so the editor's own bubble (see
-    // CreateContentSizer()) and fields line up with where the read-only view's do.
-    static constexpr int LEADING_OFFSET = 180;
-
     // Starts a horizontal content sizer with a real bubble control matching the row renderer's own
     // (colour/text looked up by entry type - see ScriptEntryEditors.cpp's kBubbleStyles), occupying
-    // the same LEADING_OFFSET width its read-only counterpart does.
+    // the same LABEL_WIDTH width its read-only counterpart does.
     wxBoxSizer* CreateContentSizer();
 
-    // Adds a trailing dummy (non-functional) field that soaks up roughly half of whatever space is
-    // left in the editor once GTK force-stretches its window (see ScriptDataViewRenderer::GetSize()'s
-    // comment) - without this the real fields, now fixed/natural-sized rather than wxEXPAND, would
-    // leave the other half looking empty/cut off rather than gracefully trailing into blank space.
-    void FinishContentSizer(wxBoxSizer* sizer);
+    void SetContentSizer(wxBoxSizer* content)
+    {
+        auto* row = new wxBoxSizer(wxVERTICAL);
+        row->Add(content, 1, wxEXPAND | wxTOP | wxBOTTOM, ScriptRow::EDGE);
+        SetSizer(row);
+    }
 
     Landstalker::ScriptTableEntryType m_type;
 
@@ -100,6 +119,33 @@ protected:
     bool m_end;
 
 private:
+    wxSizerItem* m_leading = nullptr;
+
+    bool HasActiveCell() const
+    {
+        return m_index_cell_dvc && !m_index_cell_dvc->IsBeingDeleted() &&
+            m_index_cell_dvc->GetColumnCount() >= 2 && m_index_cell_dvc->GetColumn(0) == m_index_cell_col &&
+            m_index_cell_dvc->GetColumn(1)->GetRenderer()->GetEditorCtrl() == this;
+    }
+
+    void AlignToCell()
+    {
+        if (!HasActiveCell() || !m_leading) return;
+        auto* view = m_index_cell_dvc.get();
+        const wxRect cell = view->GetItemRect(m_index_cell_item, view->GetColumn(1));
+        if (cell.IsEmpty()) return;
+        // GetItemRect is relative to the GTK tree, inside the scrolled
+        // window's frame. The generic border estimate includes extra padding.
+        const int border = view->GetWindowBorderSize().x ? view->FromDIP(1) : 0;
+        const int x = view->ClientToScreen(cell.GetPosition()).x + border;
+        const int offset = std::max(0, x - GetScreenPosition().x);
+        if (m_leading->GetMinSize().x != offset)
+        {
+            m_leading->SetMinSize(offset, 0);
+            Layout();
+        }
+    }
+
     void OnPaint(wxPaintEvent&)
     {
         wxPaintDC dc(this);
@@ -107,9 +153,7 @@ private:
 
         int margin = 0;
         int local_left = 0;
-        const bool valid_index = m_index_cell_dvc && !m_index_cell_dvc->IsBeingDeleted() &&
-            m_index_cell_dvc->GetColumnCount() >= 2 && m_index_cell_dvc->GetColumn(0) == m_index_cell_col &&
-            m_index_cell_dvc->GetColumn(1)->GetRenderer()->GetEditorCtrl() == this;
+        const bool valid_index = HasActiveCell();
         if (valid_index)
         {
             const wxRect cell_rect = m_index_cell_dvc->GetItemRect(m_index_cell_item, m_index_cell_col);
@@ -134,6 +178,9 @@ private:
             dc.SetPen(*wxTRANSPARENT_PEN);
             dc.DrawRectangle(margin, 0, size.GetWidth() - margin, size.GetHeight());
         }
+
+        if (m_end)
+            ScriptRow::DrawSeparator(dc, GetClientRect());
 
         if (valid_index && margin > 0 && !m_index_text.empty())
         {

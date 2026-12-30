@@ -12,6 +12,8 @@
 #include <wx/filedlg.h>
 #include <wx/msgdlg.h>
 #include <wx/textdlg.h>
+#include <wx/wupdlock.h>
+#include <wx/wrapsizer.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -34,9 +36,10 @@ namespace
     constexpr int ID_ADD_MENU_BASE = wxID_HIGHEST + 100;
 
     template <typename T>
-    std::size_t AddEntryGeneric(std::shared_ptr<std::vector<T>> table, T default_value)
+    int AddEntryGeneric(std::shared_ptr<std::vector<T>> table, T default_value)
     {
-        std::size_t index = table->size();
+        if (!table) return -1;
+        const auto index = static_cast<int>(table->size());
         table->push_back(std::move(default_value));
         return index;
     }
@@ -44,7 +47,7 @@ namespace
     template <typename T>
     bool RemoveEntryGeneric(std::shared_ptr<std::vector<T>> table, std::size_t index)
     {
-        if (index >= table->size())
+        if (!table || index >= table->size())
         {
             return false;
         }
@@ -56,7 +59,7 @@ namespace
     bool MoveEntryGeneric(std::shared_ptr<std::vector<T>> table, std::size_t index, int direction)
     {
         const int other = static_cast<int>(index) + direction;
-        if (other < 0 || static_cast<std::size_t>(other) >= table->size())
+        if (!table || index >= table->size() || other < 0 || static_cast<std::size_t>(other) >= table->size())
         {
             return false;
         }
@@ -69,17 +72,17 @@ namespace
         switch (category)
         {
         case ScriptTableTreeCategory::SHOP:
-            return static_cast<int>(AddEntryGeneric(gd->GetScriptData()->GetShopTable(), ScriptTable::Shop{}));
+            return AddEntryGeneric(gd->GetScriptData()->GetShopTable(), ScriptTable::Shop{});
         case ScriptTableTreeCategory::ITEM:
         {
             ScriptTable::Item item;
             item.actions.assign(3, ScriptTable::Action(uint16_t(0)));
-            return static_cast<int>(AddEntryGeneric(gd->GetScriptData()->GetItemTable(), item));
+            return AddEntryGeneric(gd->GetScriptData()->GetItemTable(), item);
         }
         case ScriptTableTreeCategory::CHARACTER:
-            return static_cast<int>(AddEntryGeneric(gd->GetScriptData()->GetCharTable(), ScriptTable::Action(uint16_t(0))));
+            return AddEntryGeneric(gd->GetScriptData()->GetCharTable(), ScriptTable::Action(uint16_t(0)));
         case ScriptTableTreeCategory::CUTSCENE:
-            return static_cast<int>(AddEntryGeneric(gd->GetScriptData()->GetCutsceneTable(), ScriptTable::Action(uint16_t(0))));
+            return AddEntryGeneric(gd->GetScriptData()->GetCutsceneTable(), ScriptTable::Action(uint16_t(0)));
         default:
             return -1;
         }
@@ -113,13 +116,15 @@ namespace
 ScriptTableTreeEditorCtrl::ScriptTableTreeEditorCtrl(wxWindow* parent, ImageList* imglst, bool show_entry_list)
     : wxPanel(parent),
       m_imglst(imglst),
-      m_show_entry_list(show_entry_list)
+      m_show_entry_list(show_entry_list && imglst)
 {
     BuildUi();
 }
 
 ScriptTableTreeEditorCtrl::~ScriptTableTreeEditorCtrl()
 {
+    m_on_state_change = {};
+    CancelTreeEditing();
 }
 
 void ScriptTableTreeEditorCtrl::BuildUi()
@@ -173,7 +178,7 @@ void ScriptTableTreeEditorCtrl::BuildUi()
     wxPanel* right_panel = new wxPanel(splitter ? static_cast<wxWindow*>(splitter) : this, wxID_ANY);
     wxBoxSizer* right_sizer = new wxBoxSizer(wxVERTICAL);
 
-    wxBoxSizer* edit_sizer = new wxBoxSizer(wxHORIZONTAL);
+    auto* edit_sizer = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
     wxButton* add_child_button = new wxButton(right_panel, ID_ADD_SCRIPT_CHILD, "Add Child");
     wxButton* add_button = new wxButton(right_panel, ID_ADD_SCRIPT_ITEM, "Add Sibling");
     wxButton* remove_button = new wxButton(right_panel, ID_REMOVE_SCRIPT_ITEM, "Remove");
@@ -197,11 +202,15 @@ void ScriptTableTreeEditorCtrl::BuildUi()
 
     m_dvc_ctrl = new wxDataViewCtrl(right_panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDV_SINGLE | wxDV_NO_HEADER);
     m_dvc_ctrl->AppendColumn(new wxDataViewColumn("Script", new ScriptActionRenderer(), 0, 500, wxALIGN_LEFT));
+    // Leave room for native spin controls in numeric and progress rows.
+    wxSpinCtrl spin(m_dvc_ctrl, wxID_ANY);
+    spin.Hide();
+    m_dvc_ctrl->SetRowHeight(spin.GetBestSize().y);
     m_dvc_ctrl->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, &ScriptTableTreeEditorCtrl::OnTreeSelectionChanged, this);
     m_dvc_ctrl->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED, &ScriptTableTreeEditorCtrl::OnTreeItemActivated, this);
     m_dvc_ctrl->Bind(wxEVT_DATAVIEW_ITEM_EDITING_DONE, &ScriptTableTreeEditorCtrl::OnTreeItemEditingDone, this);
 
-    right_sizer->Add(edit_sizer, 0, wxALL, 4);
+    right_sizer->Add(edit_sizer, 0, wxALL | wxEXPAND, 4);
     right_sizer->Add(m_dvc_ctrl, 1, wxGROW);
     right_panel->SetSizer(right_sizer);
 
@@ -219,12 +228,15 @@ void ScriptTableTreeEditorCtrl::BuildUi()
 
 void ScriptTableTreeEditorCtrl::SetGameData(std::shared_ptr<GameData> gd)
 {
-    m_gd = gd;
-    m_open = false;
+    if (m_gd) ClearGameData();
+    if (gd && gd->GetScriptData() && gd->GetScriptData()->HasTables()) m_gd = gd;
 }
 
 void ScriptTableTreeEditorCtrl::ClearGameData()
 {
+    ++m_tree_revision;
+    m_rebuild_pending = false;
+    m_open = false;
     CancelTreeEditing();
     if (m_dvc_ctrl)
     {
@@ -239,7 +251,8 @@ void ScriptTableTreeEditorCtrl::ClearGameData()
         m_entry_list->Clear();
     }
     m_gd.reset();
-    m_open = false;
+    m_selected_entry = -1;
+    UpdateEditButtons();
 }
 
 void ScriptTableTreeEditorCtrl::Open(ScriptTableTreeCategory category, int entry)
@@ -418,10 +431,9 @@ void ScriptTableTreeEditorCtrl::SelectScriptEntry(int entry_index)
     m_dvc_ctrl->UnselectAll();
     // Freeze while the model is swapped and the whole tree expanded - repainting row by row
     // during the expansion is by far the slowest (and most flickery) part of a rebuild.
-    m_dvc_ctrl->Freeze();
+    wxWindowUpdateLocker lock(m_dvc_ctrl);
     AssociateDataViewModel(m_dvc_ctrl, m_models[entry_index].get());
     ExpandTree();
-    m_dvc_ctrl->Thaw();
     UpdateEditButtons();
 }
 
@@ -435,6 +447,9 @@ void ScriptTableTreeEditorCtrl::RebuildCategory(int select_entry)
     // Commit any in-flight edit before the model it belongs to is destroyed below, or the
     // typed value would be silently lost.
     CommitTreeEditing();
+    ++m_tree_revision;
+    m_rebuild_pending = false;
+    wxWindowUpdateLocker lock(m_dvc_ctrl);
     m_dvc_ctrl->UnselectAll();
     AssociateDataViewModel(m_dvc_ctrl, nullptr);
     m_models.clear();
@@ -453,7 +468,7 @@ void ScriptTableTreeEditorCtrl::RebuildCategory(int select_entry)
     // position.
     if (m_entry_list)
     {
-        m_entry_list->Freeze();
+        wxWindowUpdateLocker list_lock(m_entry_list);
         unsigned int index_in_list = 0;
         for (const ScriptTreeNode* entry : m_entries)
         {
@@ -474,7 +489,6 @@ void ScriptTableTreeEditorCtrl::RebuildCategory(int select_entry)
         {
             m_entry_list->Delete(m_entry_list->GetCount() - 1);
         }
-        m_entry_list->Thaw();
     }
 
     if (!m_entries.empty())
@@ -486,8 +500,7 @@ void ScriptTableTreeEditorCtrl::RebuildCategory(int select_entry)
         }
         SelectScriptEntry(index);
     }
-
-    UpdateEditButtons();
+    else UpdateEditButtons();
 }
 
 void ScriptTableTreeEditorCtrl::RebuildCurrentCategory()
@@ -537,6 +550,7 @@ void ScriptTableTreeEditorCtrl::AddSiblingItem()
 
 void ScriptTableTreeEditorCtrl::ShowAddMenu(bool child)
 {
+    CommitTreeEditing();
     ScriptTreeDataViewModel* model = GetTreeModel();
     if (!model || !m_dvc_ctrl)
     {
@@ -561,7 +575,9 @@ void ScriptTableTreeEditorCtrl::ShowAddMenu(bool child)
         menu.Append(ID_ADD_MENU_BASE + static_cast<int>(i), options.at(i).label);
     }
 
+    const auto revision = m_tree_revision;
     int selection = GetPopupMenuSelectionFromUser(menu);
+    if (revision != m_tree_revision || model != GetTreeModel() || selected != m_dvc_ctrl->GetSelection()) return;
     if (selection < ID_ADD_MENU_BASE)
     {
         return;
@@ -601,6 +617,7 @@ void ScriptTableTreeEditorCtrl::AddSelectedItem(bool child, const ScriptTreeAddO
 
 void ScriptTableTreeEditorCtrl::RemoveSelectedItem()
 {
+    CommitTreeEditing();
     ScriptTreeDataViewModel* model = GetTreeModel();
     if (!m_dvc_ctrl || !model)
     {
@@ -615,10 +632,12 @@ void ScriptTableTreeEditorCtrl::RemoveSelectedItem()
         return;
     }
 
+    const auto revision = m_tree_revision;
     if (wxMessageBox("Remove the selected script item from this view?", "Remove", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
     {
         return;
     }
+    if (revision != m_tree_revision || model != GetTreeModel() || selected != m_dvc_ctrl->GetSelection()) return;
 
     // Removing a subtree can remove the only reference to an embedded function, so rebuild the
     // whole category to correctly move it back to "Other Functions" (or drop its reference
@@ -629,6 +648,7 @@ void ScriptTableTreeEditorCtrl::RemoveSelectedItem()
     // walk the subtree, so they must run before the node is destroyed.
     const bool need_rebuild = model->SubtreeAffectsReferences(selected)
         || !model->IsInsideStandaloneFunction(selected);
+    m_dvc_ctrl->UnselectAll();
     model->RemoveItem(selected);
     if (need_rebuild)
     {
@@ -642,6 +662,7 @@ void ScriptTableTreeEditorCtrl::RemoveSelectedItem()
 
 void ScriptTableTreeEditorCtrl::MoveSelectedItemUp()
 {
+    CommitTreeEditing();
     ScriptTreeDataViewModel* model = GetTreeModel();
     if (!m_dvc_ctrl || !model)
     {
@@ -660,6 +681,7 @@ void ScriptTableTreeEditorCtrl::MoveSelectedItemUp()
 
 void ScriptTableTreeEditorCtrl::MoveSelectedItemDown()
 {
+    CommitTreeEditing();
     ScriptTreeDataViewModel* model = GetTreeModel();
     if (!m_dvc_ctrl || !model)
     {
@@ -699,6 +721,7 @@ bool ScriptTableTreeEditorCtrl::CanMoveEntryDown() const
 
 void ScriptTableTreeEditorCtrl::AddEntry()
 {
+    CommitTreeEditing();
     if (!m_gd || !m_open)
     {
         return;
@@ -715,6 +738,7 @@ void ScriptTableTreeEditorCtrl::AddEntry()
 
 void ScriptTableTreeEditorCtrl::RemoveEntry()
 {
+    CommitTreeEditing();
     if (!m_gd || !m_open || !m_entry_list)
     {
         return;
@@ -727,10 +751,12 @@ void ScriptTableTreeEditorCtrl::RemoveEntry()
         return;
     }
 
+    const auto revision = m_tree_revision;
     if (wxMessageBox("Remove the selected entry? This cannot be undone.", "Remove Entry", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
     {
         return;
     }
+    if (revision != m_tree_revision || index != GetSelectedEntry()) return;
 
     if (!RemoveTableEntry(m_gd, m_category, static_cast<std::size_t>(index)))
     {
@@ -752,6 +778,7 @@ void ScriptTableTreeEditorCtrl::MoveEntryDown()
 
 void ScriptTableTreeEditorCtrl::MoveCurrentEntry(int direction)
 {
+    CommitTreeEditing();
     if (!m_gd || !m_open || !m_entry_list)
     {
         return;
@@ -806,7 +833,8 @@ void ScriptTableTreeEditorCtrl::OnTreeItemActivated(wxDataViewEvent& event)
             sizer->SetSizeHints(&dialog);
         }
         dialog.Centre();
-        if (dialog.ShowModal() == wxID_OK)
+        const auto revision = m_tree_revision;
+        if (dialog.ShowModal() == wxID_OK && revision == m_tree_revision && model == GetTreeModel())
         {
             if (model->ApplyCustomAsm(asm_block, dialog.GetValue()))
             {
@@ -888,10 +916,13 @@ void ScriptTableTreeEditorCtrl::OnTreeItemEditingDone(wxDataViewEvent& event)
                 break;
             }
         }
-        if (!value_only)
+        if (!value_only && !m_rebuild_pending)
         {
-            CallAfter([this]()
+            m_rebuild_pending = true;
+            CallAfter([this, revision = m_tree_revision]()
             {
+                if (revision != m_tree_revision || IsBeingDeleted()) return;
+                m_rebuild_pending = false;
                 RebuildCurrentCategory();
             });
         }
@@ -921,6 +952,7 @@ void ScriptTableTreeEditorCtrl::UpdateEditButtons()
     {
         move_down_button->Enable(CanMoveItemDown());
     }
+    if (auto* add_entry = FindWindow(ID_ADD_ENTRY)) add_entry->Enable(m_open && m_gd);
     if (wxWindow* remove_entry_button = FindWindow(ID_REMOVE_ENTRY))
     {
         remove_entry_button->Enable(CanRemoveEntry());
@@ -1065,10 +1097,12 @@ void ScriptTableTreeEditorCtrl::ExportScript(bool yaml)
     {
         try
         {
+            const auto content = functions->ToYaml(name.ToStdString());
             std::ofstream out(path, std::ios::binary);
             if (out)
             {
-                out << functions->ToYaml(name.ToStdString());
+                out << content;
+                out.close();
                 ok = out.good();
             }
         }
@@ -1125,6 +1159,7 @@ void ScriptTableTreeEditorCtrl::ImportTableYaml()
         std::ostringstream buffer;
         buffer << in.rdbuf();
         auto imported = ScriptTable::TableFromYaml(buffer.str());
+        if (imported.empty()) throw std::runtime_error("The file contains no table entries.");
 
         auto script_data = m_gd->GetScriptData();
         if (m_category == ScriptTableTreeCategory::CHARACTER)
@@ -1179,6 +1214,7 @@ void ScriptTableTreeEditorCtrl::ExportTableYaml()
             throw std::runtime_error("Unable to open the selected file for writing.");
         }
         out << yaml;
+        out.close();
         if (!out.good())
         {
             throw std::runtime_error("Unable to write the selected file.");

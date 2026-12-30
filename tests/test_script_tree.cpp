@@ -375,6 +375,8 @@ TEST_F(ScriptTreeEditorTest, ValueEditPreservesFunctionOrder)
     ASSERT_TRUE(slot.IsOk());
     wxDataViewItem snd = model->AddChild(slot, { ScriptTreeNodeType::PLAY_SOUND, "Play Sound", "Play Sound: 0" });
     ASSERT_TRUE(snd.IsOk());
+    for (const auto* invalid : {"-1", "65536", "3junk", ""})
+        EXPECT_FALSE(model->SetValue(wxVariant(wxString(invalid)), snd, 0));
     EXPECT_TRUE(model->SetValue(wxVariant(wxString("3")), snd, 0));
     EXPECT_EQ(before_order, char_funcs->GetFunctionNames());
 }
@@ -395,6 +397,8 @@ TEST_F(ScriptTreeEditorTest, ShopModelEditFlow)
     // shop table and its body displayed in place.
     wxDataViewItem target = FindItemByPrefix(model.get(), wxDataViewItem(), "Display Item Price:");
     ASSERT_TRUE(target.IsOk()) << "no 'Display Item Price:' node found in shop 0";
+    for (const auto* invalid : {"Script ID: 10000", "Script ID: -1", "Script ID: 1junk", "Script ID: "})
+        EXPECT_FALSE(model->SetValue(wxVariant(wxString(invalid)), target, 0));
     EXPECT_TRUE(model->SetValue(wxVariant(wxString("New Function: zztestfunc")), target, 0));
     EXPECT_NE(shop_funcs->GetMapping("zztestfunc"), nullptr);
 
@@ -457,6 +461,8 @@ TEST_F(ScriptTreeEditorTest, ShopModelEditFlow)
     ASSERT_TRUE(prog_table.IsOk());
     wxDataViewItem prog = model->AddChild(prog_table, { ScriptTreeNodeType::PROG_DEP_ACTION, "Progress Entry", "On Quest 0, Progress 0:" });
     ASSERT_TRUE(prog.IsOk());
+    for (const auto* invalid : {"256 0", "5 -1", "5 256", "5 12junk", "5", "5 12 1"})
+        EXPECT_FALSE(model->SetValue(wxVariant(wxString(invalid)), prog, 0));
     EXPECT_TRUE(model->SetValue(wxVariant(wxString("5 12")), prog, 0));
     EXPECT_NE(RowText(model.get(), prog).Find("5"), wxNOT_FOUND);
 
@@ -1015,4 +1021,29 @@ TEST(ScriptLineEditsTest, StaleSegmentAndInvalidValuesCannotWritePastScript)
     EXPECT_FALSE(full.DeleteRow(0));
     *script = Script(std::vector<uint8_t>(65536 * 2, 0));
     EXPECT_FALSE(full.AddRow(0));
+
+    ScriptTreeNode action;
+    AddAction(action, AsmFile::ScriptAction(static_cast<uint16_t>(0xFFFF)), gd, "Action:");
+    ASSERT_EQ(action.children.size(), 1u);
+    EXPECT_EQ(action.children.front().numeric_value, 0xFFFF);
+    ScriptTreeDataViewModel tree(action, gd->GetScriptData()->GetCharFuncs(), gd);
+    const auto preview = tree.GetScriptIdPreview(0xFFFF);
+    EXPECT_TRUE(preview.StartsWith("FFFF - "));
+    EXPECT_EQ(preview.Find("0000 - "), wxNOT_FOUND);
+}
+
+TEST(ScriptLineEditsTest, CustomTypePreservesEncodedCommandAndFlags)
+{
+    auto gd = LoadDisasm();
+    if (!gd) GTEST_SKIP() << "US assembly fixture unavailable";
+    const auto script = gd->GetScriptData()->GetScript();
+    ScriptDataViewModel full(gd);
+    for (const uint16_t word : {0xE012, 0x5401, 0x3012, 0x07FF, 0x1C04})
+    {
+        script->SetScriptLine(0, ScriptTableEntry::FromBytes(word));
+        ASSERT_TRUE(full.ChangeRowType(0, ScriptTableEntryType::INVALID));
+        EXPECT_EQ(script->GetScriptLine(0).ToBytes(), word);
+        ASSERT_TRUE(full.SetValueByRow(wxVariant(static_cast<long>(word)), 0, 1));
+        EXPECT_EQ(script->GetScriptLine(0).ToBytes(), word);
+    }
 }

@@ -84,7 +84,7 @@ void ItemUseEditorFrame::BuildUI()
 	m_list->InsertColumn(1, "Item", wxLIST_FORMAT_LEFT, 180);
 	m_list->InsertColumn(2, "Handler", wxLIST_FORMAT_LEFT, 150);
 	lv->Add(m_list, 1, wxEXPAND);
-	auto* btns = new wxWrapSizer(wxHORIZONTAL);
+	auto* btns = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 	m_add_pre = new wxButton(left, ID_ADD_PRE, "Add Pre-use...");
 	m_add_post = new wxButton(left, ID_ADD_POST, "Add Post-use...");
 	m_remove = new wxButton(left, ID_REMOVE, "Remove");

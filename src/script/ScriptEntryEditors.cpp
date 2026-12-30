@@ -9,32 +9,22 @@
 namespace
 {
 
-// Height/min-width used for embedded LookupEditor combos (see LookupDataViewRenderer.h) - position
-// is irrelevant since these are always placed by a sizer; kept modest since these editors also
-// have a label (and sometimes a slot choice) to their left sharing the same cell width, unlike
-// LookupDataViewRenderer's own use as a whole dataview column's sole editor.
+// Reserve space for the lookup text and let the native controls determine height.
 constexpr int LOOKUP_COMBO_WIDTH = 320;
-constexpr int LOOKUP_COMBO_HEIGHT = 24;
-// Narrower than LOOKUP_COMBO_WIDTH - the slot combo's own choices are always just "[N] Slot N+1",
-// far shorter than name lookups, so it doesn't need nearly as much room.
-constexpr int SLOT_COMBO_WIDTH = 140;
+using namespace ScriptRow;
+constexpr int SLOT_COMBO_WIDTH = SLOT_WIDTH - GAP;
 
-// TUNABLE: empirical fudge factor for how far right an editor's *content* starts within its own
-// window (independent of the window's own on-screen x - see ScriptDataViewRenderer::CreateEditorCtrl()
-// for that one). Adjust directly if the bubble/labels drift left or right of their read-only
-// counterparts.
-constexpr int CONTENT_LEFT_FUDGE_PX = 36;
-
-// Text/colours for the bubble ScriptEntryEditorCtrl::CreateContentSizer() draws at the start of
-// every editor - mirrors ScriptDataViewRenderer.cpp's Render*Properties() InsertRenderBubble()
-// calls exactly; keep in sync if those ever change.
-struct BubbleStyle
+void AddField(wxBoxSizer* sizer, wxWindow* field, int width)
 {
-	const char* text;
-	wxColour bg;
-	wxColour fg;
-};
+	const int space = std::max(width - GAP, field->GetBestSize().x);
+	field->SetMinSize(wxSize(space, -1));
+	sizer->Add(field, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, GAP);
+}
 
+} // namespace
+
+namespace ScriptRow
+{
 const BubbleStyle& GetBubbleStyle(Landstalker::ScriptTableEntryType type)
 {
 	using T = Landstalker::ScriptTableEntryType;
@@ -57,6 +47,10 @@ const BubbleStyle& GetBubbleStyle(Landstalker::ScriptTableEntryType type)
 	return it != styles.end() ? it->second : fallback;
 }
 
+} // namespace ScriptRow
+
+namespace
+{
 // A real (non-dataview-renderer) widget replicating InsertRenderBubble()'s look - plain wxPaintDC
 // drawing, so (unlike wxDataViewCustomRenderer::RenderText() on GTK) dc->SetTextForeground() works
 // perfectly normally here, no attribute-based workaround needed.
@@ -72,7 +66,7 @@ public:
 		SetBackgroundStyle(wxBG_STYLE_PAINT);
 		SetFont(GetFont().Bold());
 		// Sized to the text, like InsertRenderBubble() draws it (draw_rect.width = extent.width + 4)
-		// - NOT the full LEADING_OFFSET reservation, which is only a minimum *spacing* before the
+		// - NOT the full LABEL_WIDTH reservation, which is only a minimum *spacing* before the
 		// next field in the renderer, not the bubble's own drawn width. A bare wxWindow also has no
 		// content-based best-size of its own, so leaving height unset here would collapse to ~0 and
 		// the OnPaint below would have no visible area to draw into even though it still runs.
@@ -144,10 +138,8 @@ public:
 			static_cast<int>(current));
 		m_string_preview = new wxTextCtrl(this, wxID_PREVIEW, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxTE_PROCESS_ENTER | wxWANTS_CHARS);
-		// A bare wxTextCtrl reports a tiny natural minimum - without this, CreateScriptEntryEditor's
-		// Fit() would shrink the whole editor down to something too cramped to usefully preview or
-		// edit the string text in.
-		m_string_preview->SetMinSize(wxSize(220, -1));
+		// Keep the preview usable when the viewport is narrow.
+		m_string_preview->SetMinSize(wxSize(80, -1));
 		wxFont tt_font = m_string_preview->GetFont();
 		tt_font.SetFamily(wxFONTFAMILY_TELETYPE);
 		m_string_preview->SetFont(tt_font);
@@ -168,16 +160,19 @@ public:
 		m_clear_check->SetValue(entry.GetClear());
 		m_end_check->SetValue(entry.GetEnd());
 		m_end_check->Enable(!lock_end);
+		m_end_check->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& event)
+		{
+			m_end = event.IsChecked();
+			Refresh(false);
+			event.Skip();
+		});
 
-		sizer->Add(new wxStaticText(this, wxID_ANY, "String:"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-		sizer->Add(m_string_select, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-		sizer->Add(m_clear_check, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 8);
-		sizer->Add(m_end_check, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-		// Unlike every other editor, STRING is the one exception that should use all the available
-		// width rather than staying compact + a dummy filler (see FinishContentSizer()) - the preview
-		// text is the whole point of this editor, so let it take whatever room GTK gives the window.
-		sizer->Add(m_string_preview, 1, wxEXPAND | wxLEFT, 8);
-		SetSizer(sizer);
+		AddField(sizer, new wxStaticText(this, wxID_ANY, "String:"), COLUMN_WIDTH);
+		AddField(sizer, m_string_select, STRING_ID_WIDTH);
+		AddField(sizer, m_clear_check, CLEAR_WIDTH);
+		AddField(sizer, m_end_check, END_WIDTH);
+		sizer->Add(m_string_preview, 1, wxALIGN_CENTER_VERTICAL);
+		SetContentSizer(sizer);
 
 		m_string_select->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent& e) { RefreshPreviewText(); e.Skip(); });
 		m_string_select->Bind(wxEVT_TEXT, [this](wxCommandEvent& e) { RefreshPreviewText(); e.Skip(); });
@@ -248,18 +243,17 @@ public:
 		{
 			m_slot_choices.Add(wxString::Format("[%d] Slot %d", i, i + 1));
 		}
-		m_slot_combo = LookupEditor::Create(this, wxRect(wxPoint(0, 0), wxSize(SLOT_COMBO_WIDTH, LOOKUP_COMBO_HEIGHT)),
+		m_slot_combo = LookupEditor::Create(this, wxRect(wxPoint(0, 0), wxSize(SLOT_COMBO_WIDTH, wxDefaultCoord)),
 			LookupEditor::FormatLabel(m_slot_choices, slot), m_slot_choices, nullptr);
-		m_value_combo = LookupEditor::Create(this, wxRect(wxPoint(0, 0), wxSize(LOOKUP_COMBO_WIDTH, LOOKUP_COMBO_HEIGHT)),
+		m_value_combo = LookupEditor::Create(this, wxRect(wxPoint(0, 0), wxSize(LOOKUP_COMBO_WIDTH, wxDefaultCoord)),
 			LookupEditor::FormatLabel(m_choices, value), m_choices, nullptr);
 
-		sizer->Add(new wxStaticText(this, wxID_ANY, "Slot:"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-		sizer->Add(m_slot_combo, 0, wxLEFT, 4);
-		sizer->Add(new wxStaticText(this, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 8);
+		AddField(sizer, new wxStaticText(this, wxID_ANY, "Slot:"), COLUMN_WIDTH);
+		sizer->Add(m_slot_combo, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, GAP);
+		AddField(sizer, new wxStaticText(this, wxID_ANY, label), COLUMN_WIDTH);
 		// Proportion 0 - see ScriptStringEntryEditorCtrl's m_string_preview comment.
-		sizer->Add(m_value_combo, 0, wxLEFT, 4);
-		FinishContentSizer(sizer);
-		SetSizer(sizer);
+		sizer->Add(m_value_combo, 0, wxALIGN_CENTER_VERTICAL);
+		SetContentSizer(sizer);
 	}
 
 	void SetFocus() override
@@ -344,14 +338,13 @@ public:
 		  m_fallback_value(value)
 	{
 		auto* sizer = CreateContentSizer();
-		m_value_combo = LookupEditor::Create(this, wxRect(wxPoint(0, 0), wxSize(LOOKUP_COMBO_WIDTH, LOOKUP_COMBO_HEIGHT)),
+		m_value_combo = LookupEditor::Create(this, wxRect(wxPoint(0, 0), wxSize(LOOKUP_COMBO_WIDTH, wxDefaultCoord)),
 			LookupEditor::FormatLabel(m_choices, value), m_choices, nullptr);
 
-		sizer->Add(new wxStaticText(this, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
+		AddField(sizer, new wxStaticText(this, wxID_ANY, label), COLUMN_WIDTH);
 		// Proportion 0 - see ScriptStringEntryEditorCtrl's m_string_preview comment.
-		sizer->Add(m_value_combo, 0, wxLEFT, 8);
-		FinishContentSizer(sizer);
-		SetSizer(sizer);
+		sizer->Add(m_value_combo, 0, wxALIGN_CENTER_VERTICAL);
+		SetContentSizer(sizer);
 	}
 
 	void SetFocus() override
@@ -466,10 +459,9 @@ public:
 		m_value_select = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS | wxWANTS_CHARS, 0, 1023);
 		m_value_select->SetValue(entry.num);
-		sizer->Add(new wxStaticText(this, wxID_ANY, "Number:"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-		sizer->Add(m_value_select, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-		FinishContentSizer(sizer);
-		SetSizer(sizer);
+		AddField(sizer, new wxStaticText(this, wxID_ANY, "Number:"), COLUMN_WIDTH);
+		sizer->Add(m_value_select, 0, wxALIGN_CENTER_VERTICAL);
+		SetContentSizer(sizer);
 	}
 
 	std::unique_ptr<Landstalker::ScriptTableEntry> GetValue() const override
@@ -515,10 +507,9 @@ public:
 		m_value_select = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
 			wxSP_ARROW_KEYS | wxWANTS_CHARS, 0, 65535);
 		m_value_select->SetValue(entry.ToBytes());
-		sizer->Add(new wxStaticText(this, wxID_ANY, "Value:"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-		sizer->Add(m_value_select, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-		FinishContentSizer(sizer);
-		SetSizer(sizer);
+		AddField(sizer, new wxStaticText(this, wxID_ANY, "Value:"), COLUMN_WIDTH);
+		sizer->Add(m_value_select, 0, wxALIGN_CENTER_VERTICAL);
+		SetContentSizer(sizer);
 	}
 
 	std::unique_ptr<Landstalker::ScriptTableEntry> GetValue() const override
@@ -538,13 +529,10 @@ private:
 class ScriptNoParamsEntryEditorCtrl : public ScriptEntryEditorCtrl
 {
 public:
-	ScriptNoParamsEntryEditorCtrl(wxWindow* parent, const wxRect& rect, const Landstalker::ScriptTableEntry& entry, const wxString& label)
+	ScriptNoParamsEntryEditorCtrl(wxWindow* parent, const wxRect& rect, const Landstalker::ScriptTableEntry& entry)
 		: ScriptEntryEditorCtrl(parent, rect, entry)
 	{
-		auto* sizer = CreateContentSizer();
-		sizer->Add(new wxStaticText(this, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-		FinishContentSizer(sizer);
-		SetSizer(sizer);
+		SetContentSizer(CreateContentSizer());
 	}
 
 	std::unique_ptr<Landstalker::ScriptTableEntry> GetValue() const override
@@ -561,23 +549,13 @@ public:
 wxBoxSizer* ScriptEntryEditorCtrl::CreateContentSizer()
 {
 	wxBoxSizer* sizer = new wxBoxSizer(wxHORIZONTAL);
-	sizer->AddSpacer(CONTENT_LEFT_FUDGE_PX);
-	const BubbleStyle& style = GetBubbleStyle(m_type);
+	m_leading = sizer->Add(0, 0);
+	const auto& style = ScriptRow::GetBubbleStyle(m_type);
 	auto* bubble = new EntryBubbleCtrl(this, style.text, style.bg, style.fg);
-	sizer->Add(bubble, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
-	// The rest of LEADING_OFFSET is blank, matching InsertRenderBubble()'s own behaviour: the bubble
-	// itself is only ever as wide as its text, but it still reserves the full LABEL_WIDTH of space
-	// before whatever comes next - here, that's what keeps every field (e.g. "String:") lined up
-	// with its read-only counterpart regardless of how wide any particular bubble's text is.
-	const int reserved = LEADING_OFFSET - bubble->GetMinSize().GetWidth() - 4;
-	sizer->AddSpacer(std::max(reserved, 4));
+	sizer->Add(bubble, 0, wxEXPAND | wxTOP | wxBOTTOM, 1);
+	// The bubble draws its own two-pixel inset. Match the renderer's text inset.
+	sizer->AddSpacer(std::max(LABEL_WIDTH + 2 - bubble->GetMinSize().x, 0));
 	return sizer;
-}
-
-void ScriptEntryEditorCtrl::FinishContentSizer(wxBoxSizer* sizer)
-{
-	sizer->AddStretchSpacer(1);
-	sizer->Add(new wxStaticText(this, wxID_ANY, wxEmptyString), 1, wxEXPAND | wxLEFT, 8);
 }
 
 wxWindow* CreateScriptEntryEditor(wxWindow* parent, const wxRect& rect, const Landstalker::ScriptTableEntry& entry,
@@ -615,23 +593,19 @@ wxWindow* CreateScriptEntryEditor(wxWindow* parent, const wxRect& rect, const La
 		editor = new ScriptCutsceneEntryEditorCtrl(parent, rect, dynamic_cast<const Landstalker::ScriptInitiateCutsceneEntry&>(entry), gd);
 		break;
 	case T::GIVE_ITEM:
-		editor = new ScriptNoParamsEntryEditorCtrl(parent, rect, entry, "Give Item To Player");
-		break;
 	case T::GIVE_MONEY:
-		editor = new ScriptNoParamsEntryEditorCtrl(parent, rect, entry, "Give Money To Player");
+		editor = new ScriptNoParamsEntryEditorCtrl(parent, rect, entry);
 		break;
 	case T::INVALID:
 	default:
 		editor = new ScriptInvalidEntryEditorCtrl(parent, rect, entry);
 		break;
 	}
-	// Each subclass sets its own sizer but is constructed at the full (offset) column rect - shrink
-	// down to the sizer's natural minimum so the editor doesn't stretch across the whole remaining
-	// (auto-fill) column width when its content needs far less.
-	if (wxSizer* sizer = editor->GetSizer())
+	if (editor->GetSizer())
 	{
-		sizer->SetSizeHints(editor);
-		sizer->Fit(editor);
+		// Keep the overlay as wide as the cell, including on generic wx ports.
+		editor->SetClientSize(rect.GetSize());
+		editor->Layout();
 	}
 	return editor;
 }

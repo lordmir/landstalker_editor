@@ -128,6 +128,8 @@ private:
     std::shared_ptr<Landstalker::GameData> m_gd;
     ScriptTableTreeCategory m_category = ScriptTableTreeCategory::SHOP;
     bool m_open = false;
+    std::size_t m_tree_revision = 0;
+    bool m_rebuild_pending = false;
 
     // Built per Open()/rebuild and kept alive while displayed: m_entries holds raw pointers
     // into this tree, so it must outlive them.

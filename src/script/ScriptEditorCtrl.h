@@ -42,6 +42,9 @@ private:
 	void UpdateButtonStates();
 
 	void OnSelectionChange(wxDataViewEvent& evt);
+	void PopulateTypeMenu(wxMenu& menu, int row, int base) const;
+	void ShowTypeMenu(wxButton* button, int base);
+	void RunRowAction(int row, int selection);
 	void OnContextMenu(wxDataViewEvent& evt);
 
 	// Hyperlink support: cutscene/character names in the Value column are links to that entry's
@@ -85,7 +88,10 @@ private:
 	ScriptDataViewModel* m_model;
 
 	wxButton* m_append_button = nullptr;
-	wxButton* m_insert_button = nullptr;
+	wxButton* m_insert_above_button = nullptr;
+	wxButton* m_insert_below_button = nullptr;
+	wxButton* m_edit_button = nullptr;
+	wxButton* m_change_type_button = nullptr;
 	wxButton* m_delete_button = nullptr;
 	wxButton* m_move_up_button = nullptr;
 	wxButton* m_move_down_button = nullptr;

@@ -12,6 +12,7 @@ using namespace Landstalker;
 
 void AddFuncBody(ScriptTreeNode& node, const ScriptFunction& func, std::shared_ptr<GameData> gd)
 {
+    if (!func.statements) return;
     for (const auto& s : *func.statements)
     {
         std::visit([&node, &gd](const auto& e)
@@ -186,19 +187,18 @@ void AddAction(ScriptTreeNode& node, const Statements::Action& action, std::shar
                     node.name = label + StrPrintf(" Script ID %04X", e.script_id);
                     // The raw ID, so sync/validity/editors read the value instead of the label.
                     node.numeric_value = static_cast<uint16_t>(e.script_id);
-                    // Bounds-checked rather than relying on GetScriptLine() throwing once we run
-                    // past the table: a chain that never hits an "end" marker (e.g. a freshly
-                    // added entry defaulting to script ID 0) must not throw here, since this is
-                    // called directly from the initial tree build with no surrounding try/catch
-                    // (unlike ScriptTreeDataViewModel::PopulateScriptAction's edit-time equivalent).
-                    const std::size_t line_count = gd->GetScriptData()->GetScript()->GetScriptLineCount();
-                    uint16_t line = e.script_id;
-                    while (line < line_count)
+                    const auto script = gd && gd->GetScriptData() ? gd->GetScriptData()->GetScript() : nullptr;
+                    if (!script) return;
+                    // An unterminated final row at FFFF must advance past the
+                    // table instead of wrapping to 0000 and growing forever.
+                    const auto count = std::min<std::size_t>(script->GetScriptLineCount(), 65536);
+                    unsigned int line = e.script_id;
+                    while (line < count)
                     {
-                        const ScriptTableEntry& entry = gd->GetScriptData()->GetScript()->GetScriptLine(line);
+                        const auto& entry = script->GetScriptLine(line);
                         node.children.push_back(ScriptTreeNode{ ScriptTreeNodeType::SCRIPT_ENTRY, StrWPrintf("%04X - %ls", line,
                             entry.ToString(gd).c_str())});
-                        node.children.back().numeric_value = line;
+                        node.children.back().numeric_value = static_cast<uint16_t>(line);
                         if (IsSegmentTerminator(entry))
                         {
                             break;

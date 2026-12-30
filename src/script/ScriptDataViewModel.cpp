@@ -3,6 +3,7 @@
 #include <script/ScriptDataViewRenderer.h>
 
 #include <algorithm>
+#include <wx/spinctrl.h>
 
 ScriptDataViewModel::ScriptDataViewModel(std::shared_ptr<Landstalker::GameData> gd)
   : BaseDataViewModel(),
@@ -110,11 +111,6 @@ void ScriptDataViewModel::GetValueByRow(wxVariant& variant, unsigned int row, un
 	}
 }
 
-bool ScriptDataViewModel::GetAttrByRow(unsigned int /*row*/, unsigned int /*col*/, wxDataViewItemAttr& /*attr*/) const
-{
-	return false;
-}
-
 bool ScriptDataViewModel::SetValueByRow(const wxVariant& variant, unsigned int row, unsigned int col)
 {
 	if (row >= GetRowCount())
@@ -155,7 +151,10 @@ bool ScriptDataViewModel::ChangeRowType(unsigned int row, Landstalker::ScriptTab
 	auto new_entry = Landstalker::ScriptTableEntry::MakeEntry(new_type);
 	new_entry->SetClear(old_entry.GetClear());
 	new_entry->SetEnd(IsSegment() ? row + 1 == GetRowCount() : old_entry.GetEnd());
-	new_entry->SetData(old_entry.GetData());
+	// Custom edits the encoded word. GetData() omits the opcode and can
+	// turn a string or a flag into an unrelated item load when saved.
+	new_entry->SetData(new_type == Landstalker::ScriptTableEntryType::INVALID
+		? old_entry.ToBytes() : old_entry.GetData());
 	m_script->SetScriptLine(ToScriptLine(row), std::move(new_entry));
 	RowChanged(row);
 	return true;
@@ -270,16 +269,16 @@ bool ScriptDataViewModel::SwapRows(unsigned int r1, unsigned int r2)
 
 void ScriptDataViewModel::InitControl(wxDataViewCtrl* ctrl) const
 {
-	// Index
+	// GTK constrains the inline editor to the row height. Measure the native
+	// spin control once per view, outside the renderer's paint path.
+	wxSpinCtrl spin(ctrl, wxID_ANY);
+	spin.Hide();
+	const int height = spin.GetBestSize().y;
+	// Both cells paint their own part of the End separator within their clip.
 	ctrl->InsertColumn(0, new wxDataViewColumn(this->GetColumnHeader(0),
-		new wxDataViewTextRenderer("long"), 0, 64, wxALIGN_LEFT));
-	// Value (includes Clear/End, folded into the STRING editor/renderer specifically)
+		new ScriptDataViewRenderer(wxDATAVIEW_CELL_INERT, m_gd, height), 0, 64, wxALIGN_LEFT));
 	wxDataViewColumn* value_column = new wxDataViewColumn(this->GetColumnHeader(1),
-		new ScriptDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, m_gd), 1, -1, wxALIGN_LEFT);
-	// ScriptDataViewRenderer::GetSize() intentionally reports a modest per-type width (needed to
-	// keep the floating editor correctly positioned - see its comment), which would otherwise also
-	// pull in this auto-fill (-1) column's own grow-only natural width. Pin an explicit floor here,
-	// independent of that, so normal (non-editing) display stays comfortably wide regardless.
+		new ScriptDataViewRenderer(wxDATAVIEW_CELL_EDITABLE, m_gd, height), 1, -1, wxALIGN_LEFT);
 	value_column->SetMinWidth(800);
 	ctrl->InsertColumn(1, value_column);
 }

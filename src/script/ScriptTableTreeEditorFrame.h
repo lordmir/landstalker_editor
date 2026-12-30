@@ -13,14 +13,12 @@ class ScriptTableTreeEditorFrame : public EditorFrame
 {
 public:
     ScriptTableTreeEditorFrame(wxWindow* parent, ImageList* imglst);
-    virtual ~ScriptTableTreeEditorFrame();
 
     bool Open(ScriptTableTreeCategory category);
     virtual void SetGameData(std::shared_ptr<Landstalker::GameData> gd);
     virtual void ClearGameData();
     virtual void CommitPendingEdits();
 
-    void UpdateUI() const;
 private:
     virtual void InitProperties(wxPropertyGridManager& props) const;
     void RefreshLists() const;
@@ -29,7 +27,6 @@ private:
     virtual void OnPropertyChange(wxPropertyGridEvent& evt);
     virtual void InitMenu(wxMenuBar& menu, ImageList& ilist) const;
     virtual void OnMenuClick(wxMenuEvent& evt);
-    virtual void ClearMenu(wxMenuBar& menu) const;
     // The selected entry's index into the underlying script table, or -1 when the selection
     // isn't table-backed (the synthesised "Other Functions" entry, or nothing selected).
     int GetSelectedTableIndex() const;
@@ -41,7 +38,6 @@ private:
     mutable wxPGChoices m_rooms_plus_empty;
     mutable wxPGChoices m_items;
 
-    mutable wxAuiManager m_mgr;
     ScriptTableTreeEditorCtrl* m_editor = nullptr;
 };
 

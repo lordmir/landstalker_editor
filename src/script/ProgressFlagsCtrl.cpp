@@ -10,7 +10,7 @@ ProgressFlagsEditorCtrl::ProgressFlagsEditorCtrl(wxWindow* parent)
 	wxBoxSizer* vsizer = new wxBoxSizer(wxVERTICAL);
 	this->SetSizer(vsizer);
 
-	wxBoxSizer* button_sizer = new wxWrapSizer(wxHORIZONTAL);
+	wxBoxSizer* button_sizer = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 	m_append_button = new wxButton(this, wxID_ANY, "Append");
 	m_insert_button = new wxButton(this, wxID_ANY, "Insert");
 	m_delete_button = new wxButton(this, wxID_ANY, "Delete");
