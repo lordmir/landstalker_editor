@@ -87,6 +87,7 @@ protected:
     virtual void OnExit(wxCommandEvent& event);
     virtual void OnAbout(wxCommandEvent& event);
     virtual void OnBrowserSelect(wxTreeEvent& event);
+    void OnBrowserSelectionChanged(wxTreeEvent& event);
 private:
     enum class Mode
     {

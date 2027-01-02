@@ -333,6 +333,14 @@ TilesetManagerDialog::TilesetManagerDialog(wxWindow* parent, std::shared_ptr<Lan
 	}
 }
 
+TilesetManagerDialog::~TilesetManagerDialog()
+{
+	// On Windows the tree can report a selection change while deleting its items.
+	// Disconnect before wxDialog starts destroying the controls used by Layout().
+	m_tree->Unbind(wxEVT_TREE_SEL_CHANGED, &TilesetManagerDialog::OnSelectionChanged, this);
+	m_tree->Unbind(wxEVT_TREE_ITEM_ACTIVATED, &TilesetManagerDialog::OnItemActivated, this);
+}
+
 void TilesetManagerDialog::RunInitialAction(InitialAction action)
 {
 	wxCommandEvent dummy;

@@ -134,10 +134,7 @@ MainFrame::MainFrame(wxWindow* parent, const std::string& filename)
         navbar->Add(m_asset_manager, 0);
         m_panel_browser->GetSizer()->Insert(0, navbar, 0, wxLEFT | wxTOP | wxBOTTOM, 4);
         m_panel_browser->Layout();
-        m_browser->Bind(wxEVT_TREE_SEL_CHANGED, [this](wxTreeEvent& event) {
-            UpdateAssetButtons();
-            event.Skip();
-        });
+        m_browser->Bind(wxEVT_TREE_SEL_CHANGED, &MainFrame::OnBrowserSelectionChanged, this);
         UpdateNavButtons();
         UpdateAssetButtons();
     }
@@ -177,6 +174,8 @@ MainFrame::MainFrame(wxWindow* parent, const std::string& filename)
 
 MainFrame::~MainFrame()
 {
+    // The browser can send a final selection change after the asset buttons are gone.
+    m_browser->Unbind(wxEVT_TREE_SEL_CHANGED, &MainFrame::OnBrowserSelectionChanged, this);
     this->Disconnect(EVT_STATUSBAR_INIT, wxCommandEventHandler(MainFrame::OnStatusBarInit), nullptr, this);
     this->Disconnect(EVT_STATUSBAR_UPDATE, wxCommandEventHandler(MainFrame::OnStatusBarUpdate), nullptr, this);
     this->Disconnect(EVT_STATUSBAR_CLEAR, wxCommandEventHandler(MainFrame::OnStatusBarClear), nullptr, this);
@@ -1180,6 +1179,12 @@ MainFrame::AssetSelection MainFrame::GetAssetSelection()
         }
     }
     return sel;
+}
+
+void MainFrame::OnBrowserSelectionChanged(wxTreeEvent& event)
+{
+    UpdateAssetButtons();
+    event.Skip();
 }
 
 void MainFrame::UpdateAssetButtons()

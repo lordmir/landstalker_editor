@@ -274,6 +274,14 @@ BlocksetManagerDialog::BlocksetManagerDialog(wxWindow* parent,
 	}
 }
 
+BlocksetManagerDialog::~BlocksetManagerDialog()
+{
+	// On Windows the tree can report a selection change while deleting its items.
+	// Disconnect before wxDialog starts destroying the controls used by Layout().
+	m_tree->Unbind(wxEVT_TREE_SEL_CHANGED, &BlocksetManagerDialog::OnSelectionChanged, this);
+	m_tree->Unbind(wxEVT_TREE_ITEM_ACTIVATED, &BlocksetManagerDialog::OnItemActivated, this);
+}
+
 void BlocksetManagerDialog::RunInitialAction(InitialAction action)
 {
 	wxCommandEvent dummy;

@@ -31,6 +31,7 @@ public:
 
 	TilesetManagerDialog(wxWindow* parent, std::shared_ptr<Landstalker::GameData> gd,
 		const std::string& select, InitialAction initial_action = InitialAction::NONE);
+	~TilesetManagerDialog() override;
 
 	// True if any operation modified the game data, so the caller knows to refresh.
 	bool HasChanges() const { return m_changed; }
